@@ -47,6 +47,10 @@ frontier, publication and receipts unchanged; its retry commits once. A
 separate populated migration test checks unchanged prior schema and ledger
 entries and verifies that 025 rejects an unwitnessed positive-exception
 receipt even though the prior SQL guards accepted the same test input.
+The 15-file affected-path sweep recorded 94 passes and two initial-source
+timeouts while checks ran concurrently. Both unchanged tests passed on their
+isolated rerun (1.58 s and 2.16 s, respectively). Focused no-emit checks passed
+for the production code and new or changed test files.
 
 The ordinary Calendar realm remains 019. Neither a historical 022 issuer nor
 an edit-only 024 attachment authorizes this append. The profile has no public
