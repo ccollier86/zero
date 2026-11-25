@@ -18,6 +18,42 @@ This is feature-branch evidence, not a release certificate. No calendar backend
 archive has been selected by normal `zero-update`, and no application deployment
 or data migration is authorized by these checks.
 
+## Atomic single-occurrence edit writer
+
+The private023 source profile can move or cancel one qualified occurrence in a
+tracked transaction. It re-reads current selected facts, checks the original
+human key first, then uses fresh old-resource management, resulting-resource
+booking and canonical occupancy for replacement. Replacement requires an
+unstarted occurrence and a current source grant and policy. Withdrawal keeps the
+original interval, resources, bindings and creator; it needs current management
+and any required reason, not renewed eligibility for the old booking.
+
+One immutable edit declaration binds the exact old selected row vector, the new
+variant, the publication and the closing receipt. The source writer transfers
+phase counters, settles only the exact predecessor's working rows/claims,
+publishes the new selection behind the same logical ID, and records one redacted
+semantic audit fact when an audit source is installed. A failed audit or final
+guard rolls back all of it. A no-op is refused, not reported as saved. Exact
+replay reauthorizes management of the current child and returns only the retained
+receipt, without obtaining new booking or participant eligibility.
+
+023 extends the reviewed 022 guards without altering migrations 001–022. Native
+021 materialization retains its original path. A populated 022 view stays
+readable following the migration, with its original issuer and selected facts
+preserved; the migration alone does not adopt it for editing.
+
+The source fixture runs actual staged migration/SQLite MEMORY and tracked writes
+with an explicit synthetic in-process broker and commit guard. The focused
+writer suite passed **8 tests / 503 assertions** on pinned Bun 1.4.4 with the
+transpiler cache disabled; the affected no-emit TypeScript dependency closure
+reported zero diagnostics across 2,579 files. The fixture does **not** exercise
+a managed subprocess or real SYSTEM authority file at commit. This
+profile adds no managed mutation name, actor entry, SDK or UI/API activation.
+A parent must still supply a mandatory native commit fence, same-owner upgrade
+proof and trusted human audit attribution. Exception-aware continuation, bounded
+empty directory reclamation, populated adoption and physical/release qualification
+also remain open.
+
 ## Single-occurrence edit preparation
 
 Private F5 source work only. `series-child-edit-intent.ts` admits a closed

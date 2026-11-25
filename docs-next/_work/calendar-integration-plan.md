@@ -106,7 +106,7 @@ demo change is implied by framework completion.
 | F2 | **Working versus durable-history capacity.** Completed history must not exhaust a live-work quota. Preserve original schedule/receipt/Torrent identities and factual historical counters. Bound active/unknown/review occupancy, expose pressure, keep retirement/reconciliation headroom and use an explicit configurable storage/history budget. More than 1,000 completed reminders on one unchanged source must remain readable and permit new work. Scale resident owner/capability hydration separately from retained files. | Additive Jobs003/004, finite policy/writer conservation, native read-only attachment, physical pins, SYSTEM wake coverage, bounded resident eviction and demand hydration are source/MEMORY checked. Source-control and schedule pools have independent finite capacity. Historical evidence/identities survive idle release. Actual file/actor/performance qualification remains open. |
 | F3 | **Managed activation, adoption and controls.** Wire the existing dormant Calendar/Jobs/Torrent owner into normal startup, typed opt-in config, authorized operator API/SDK and clear readiness. Add read-only adoption planning, explicit prepare/retire/reactivate/disable procedure and Doctor checks. Unknown/nonterminal work prevents a false safe-disable result. | Private owner/inspection/audited acceptance and fresh/populated staged-migration repair are source implemented. Calendar now admits the original 001–016 boundaries with unchanged hashes and a retained pre-manifest016 pin. Public feature configuration/mount, adoption/disable procedure and Doctor remain gated on the actual F5/F7 capabilities, not the private observation exemplar. |
 | F4 | **Complete canonical scheduling commands.** Support the rich editor's persisted fields through one atomic update contract, current resource/type/visit/participant policy, receipts and semantic evidence. Independent override permission/reason; retain history. Add local-date all-day handling and reviewed effective eligibility where supported. No sequential saves presented as atomic or raw CRUD bypass. | Atomic016 rich edits, canonical017 untyped all-day appointments, canonical018 effective resource/location policy and canonical019 independently granted manual appointment-overlap review/save are source implemented through final writers, bounded queries, HTTP/SDK/live hooks and connected rich editor behavior. Final checking is recorded in qualification. Physical/browser qualification remains required; holds/blocks are still timed-only and later day-type/series contracts remain separate. |
-| F5 | **Series and coverage.** Standards-tested daily/weekly/monthly/yearly engine, nominal occurrence identity, exceptions, one/future/all edits and split lineage. Bounded all-resource materialization commits conflicts consistently; expose durable coverage, not unbounded free-time promises. Existing Jobs/Torrent extends horizons without a second Calendar timer system. | Private timed engine/cursor, initial source/grant/acceptance, detached compilation, native signed owner transport, immutable child versions, whole-resource pending claims, bounded day-cell staging, atomic publication and engine-free terminal cleanup are source/MEMORY checked together. Additive022 selected-child point/range/busy and ordinary read composition, forward conflict/review bridges and matching bounded native controller are source/MEMORY checked, including final query-plan/replay-pin regressions. Private021/022 and their matching actor profiles remain unregistered in the default realm. Actual exceptions/splits/one-future-all commands, populated-source promotion/adoption, sparse coverage, durable Jobs continuation, public facade/UI activation and physical qualification remain required. |
+| F5 | **Series and coverage.** Standards-tested daily/weekly/monthly/yearly engine, nominal occurrence identity, exceptions, one/future/all edits and split lineage. Bounded all-resource materialization commits conflicts consistently; expose durable coverage, not unbounded free-time promises. Existing Jobs/Torrent extends horizons without a second Calendar timer system. | Private timed engine/cursor, initial source/grant/acceptance, detached compilation, native signed owner transport, immutable child versions, whole-resource pending claims, bounded day-cell staging, atomic publication and engine-free terminal cleanup are source/MEMORY checked together. Additive022 selected-child point/range/busy and ordinary read composition, forward conflict/review bridges and matching bounded native controller are source/MEMORY checked, including final query-plan/replay-pin regressions. Private023 adds the source-only atomic single-occurrence replacement/withdrawal writer and retained receipt. These private profiles are not registered in the default realm. Managed single-occurrence admission/commit routing, future/all edits and split lineage, populated-source promotion/adoption, exception-aware and sparse coverage, durable Jobs continuation, public facade/UI activation and physical qualification remain required. |
 | F6 | **Authoritative self-booking and invitations.** Real bounded offers, member/invitation/approved-guest proof, notice/horizon/type/recipient policy, abuse limits, actual any-provider allocation, expiry and atomic confirmation. Explicit pending-review capacity semantics and approve/reject. Hash/revoke capabilities; no private busy/detail leak or staff-audit requirement for public artwork. | Authenticated subject-bound holds/confirm source checked. Offers/proofs/review/RSVP/public routes and native booking UI queued. |
 | F7 | **Actual effects and optional service adapters.** Versioned source-owned reminder/transition rules, immutable due/lateness, fresh recipient/domain checks after waits, native notification/email adapters and exact supersede/cancel/reconciliation. Partial acceptance and unknown SMTP remain distinct; manual review never invents provider evidence. Storage/presence/contact/AI adapters are optional and admitted explicitly. | Observation-only cutoff/recovery source checked. No actual reminder/channel, invitation or AI adapter is enabled. |
 | F8 | **Connected clinical and management experience.** Canonical optional progress/outcome/lobby/attention axes and current action/reason policy; online presence never implies arrival. Connect the reviewed rich editor, all card/agenda/context/status entry points, scoped geography, catalogs/hours/blocks/grants and public booking through the shared async controller. Day/week/month/list, fixed gutter, dense provider scrolling, empty/setup/denied/unknown states and native modal lifecycle work with real data. | Approved rich content composes one native async owner and is the connected workspace default, with whole-resource-set/type/visit/participant atomic writes. Lifecycle/receipt review and combined source checks passed. Management/clinical/booking completion remains required. |
@@ -1286,8 +1286,12 @@ The child-selection CAS witness does not treat an unrelated append as a change
 to the selected occurrence. An unchanged draft is a read-side result, not a saved
 receipt. See [source evidence](../backend/calendar/qualification.md#single-occurrence-edit-preparation).
 
-The next private forward family (after frozen022) must implement the actual
-writer, before any SDK or UI exposes this operation:
+The private023 forward family now implements the narrowly scoped **tracked
+writer transaction** for a series first qualified under the same 023 owner.
+It is not installed in a managed runtime and does not make any calendar UI
+button actionable. The [writer evidence](../backend/calendar/qualification.md#atomic-single-occurrence-edit-writer)
+records the distinction between that transaction and the still-open actor,
+owner continuity and public feature gates. The remaining sequence is:
 
 1. Separate **owner continuity** for an already-selected022 view from **content
    promotion** of an unpromoted021 source. Record predecessor-current admission,
@@ -1295,24 +1299,31 @@ writer, before any SDK or UI exposes this operation:
    full SYSTEM old-tuple CAS in a recoverable transition. Bind the selected view
    and original grant/publication to current provenance without rewriting the
    historical issuer. A fresh or migrated schema marker is not transition
-   evidence. Until complete promotion, retain authoritative021 occupancy fallback.
-2. Close the original human key, exact old head/vector, current resource grant,
-   canonical current policy and real Guardian/SYSTEM final guards together. For
-   one bounded static replacement, prefer one atomic transaction that admits and
-   stores the complete immutable variant; do not retain a human session or
-   treat mutable progress as authored input. If no-op is accepted, give it
-   explicit immutable evidence without fake publication or audit.
-3. Add forward SQL admissions for exact new-resource directory membership and
-   narrow tombstone withdrawal of retained old-resource facts. Close the exact
-   variant/grant/head/publication/effect chain and native receipt last. Move the
-   old rows out of selected counters, promote the new rows and settle any exact
-   predecessor native claims; do not drop unrelated claims or replay an old
-   envelope in a new realm. Keep one nominal/appointment ID throughout.
-4. Test atomic publication/rollback, exact-key replay under current rights,
-   receipt uncertainty, competing edits and ordinary bookings, phase counters,
-   after-wait revocation, and historical cancellation. An exception must not
-   let base-only horizon work recreate an old slot; preserve its existing guard
-   until continuation is exception-aware.
+   evidence. The successor's writable prepare must be pinned to the predecessor
+   file identity and binding **before** it can migrate. The ordinary owner bind
+   path is not this proof. Drain predecessor actors and hold exclusive ownership
+   during cutover; a SYSTEM owner metadata update alone does not advance the
+   authority revision checked by an already-dispatched actor. Until complete
+   promotion, retain authoritative021 occupancy fallback.
+2. Bind this write to the private managed actor path with live Guardian and
+   SYSTEM final-COMMIT authority, current replacement-policy identity and
+   human source-audit attribution. The fixed actor entry must refuse missing
+   commit authority before opening a writer; a coordinator flag alone cannot
+   prove actor-side enforcement. The actor verifies a signed command and the
+   exact current selection in its own transaction, without reconstructing a
+   fictional request or user session. A transport replay can return without
+   running the command, so reconcile the original domain key under current
+   rights instead of replaying an old envelope or blindly confirming success.
+3. Qualify unbounded-in-time use within finite storage limits. Edit-added,
+   non-base resource directory entries need verified bounded reclamation
+   after their last selected membership stops using them. Do not silently
+   bypass a work limit or change historical view publications to reclaim them.
+   The one edit transaction is bounded; historical sparse/empty partitions are
+   a separate availability concern before activation.
+4. Add exception-aware horizon continuation and the bounded future/all cutover.
+   Preserve the existing guard preventing base-only native materialization after
+   an exception. Then test real authority expiry, file/actor reopen, source
+   promotion, exact uncertain replay, concurrency and the connected UI paths.
 
 Historical issuer/root/realm facts remain historical. A qualified framework realm
 upgrade must not rewrite accepted source grants or pretend their old issuer was
