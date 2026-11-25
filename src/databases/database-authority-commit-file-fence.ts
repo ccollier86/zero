@@ -80,8 +80,12 @@ export class DatabaseAuthorityCommitFileFence {
   #lease: DatabaseAuthorityCommitFileLease | null = null;
   #turn: SynchronousFileTurn | null = null;
   readonly #spentTurns = new WeakSet<DatabaseAuthorityCommitFileLease>();
+  readonly #sharedOnly: boolean;
 
-  constructor(systemDatabasePath: string) {
+  constructor(systemDatabasePath: string, options: { readonly existingOnly?: boolean } = {}) {
+    // Strict writer actors consume the parent-prepared sidecar; they never
+    // install, repair, or take an exclusive authority-writer lease on it.
+    this.#sharedOnly = options.existingOnly === true;
     let canonicalSystemPath: string;
     try {
       canonicalSystemPath = canonicalizeDatabasePathCandidate(systemDatabasePath);
@@ -96,16 +100,16 @@ export class DatabaseAuthorityCommitFileFence {
       systemIdentity = openDatabaseFileIdentityGuard(canonicalSystemPath, {
         access: 'read',
       });
-      ensureFenceFile(path);
+      if (!this.#sharedOnly) ensureFenceFile(path);
       // Retain a no-follow proof before SQLite opens the pathname. The checks
       // immediately after open and before every acquisition prevent a replaced
       // sidecar from splitting Guardian and tenant writers across two inodes.
       fileIdentity = openDatabaseFileIdentityGuard(path, {
-        access: 'readwrite',
+        access: this.#sharedOnly ? 'read' : 'readwrite',
       });
       database = new Database(path, {
         create: false,
-        readwrite: true,
+        ...(this.#sharedOnly ? { readonly: true } : { readwrite: true }),
         strict: true,
       });
       fileIdentity.assertCurrent();
@@ -113,7 +117,7 @@ export class DatabaseAuthorityCommitFileFence {
       // for a currently active Guardian EXCLUSIVE lease to finish, then switch
       // to non-blocking acquisition before publishing this handle.
       database.run(`PRAGMA busy_timeout = ${FENCE_STARTUP_BUSY_TIMEOUT_MS}`);
-      initializeFence(database);
+      if (!this.#sharedOnly) initializeFence(database);
       validateFence(database);
       database.run('PRAGMA busy_timeout = 0');
       systemIdentity.assertCurrent();
@@ -155,6 +159,7 @@ export class DatabaseAuthorityCommitFileFence {
 
   /** Acquire the Guardian authority-writer side on the current stack. */
   tryAcquireExclusive(): DatabaseAuthorityCommitFileLease | null {
+    if (this.#sharedOnly) throw configInvalid();
     return this.#tryAcquire('exclusive');
   }
 

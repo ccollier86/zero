@@ -1,6 +1,5 @@
-/** Private tracked writer for one selected occurrence. There is deliberately no
- * JSON mutation registration: only a broker holding live request/owner authority
- * can construct a command and install its mandatory actual-COMMIT guard. */
+/** Private tracked writer for one selected occurrence. Only the native signed
+ * admission (or the in-process qualification seam) can invoke the transaction. */
 import { serviceDataScopeKey } from '../auth/service-data-scope';
 import { invokeSynchronousAuthCallback } from '../auth/auth-synchronous-callback';
 import { appendDatabaseCommandSourceAudit } from '../databases/database-command-source-audit';
@@ -12,21 +11,22 @@ import type { CalendarParticipantReference } from './contracts';
 import type { CalendarOwnerRecord } from './owner-schema';
 import { CalendarError } from './error';
 import { calendarNow } from './hold-time';
-import { readCalendarHumanKeyClaim } from './human-request-key';
+import { CALENDAR_HUMAN_RECEIPT_FAMILIES, readCalendarHumanKeyClaim } from './human-request-key';
 import { CALENDAR_SERIES_CHILD_TABLES as c } from './realm-series-children-migration';
 import { CALENDAR_SERIES_CHILD_EDIT_TABLES as e } from './realm-series-child-edit-migration';
 import { CALENDAR_SERIES_MATERIALIZATION_TABLES as n } from './realm-series-materialization-migration';
 import { calendarActor, nextCalendarRevision } from './realm-model';
 import { admitFreshCalendarSeriesChildEdit, type CalendarSeriesChildEditAdmission } from './series-child-edit-admission';
 import { normalizeCalendarSeriesChildEditRequest, type CalendarSeriesChildEditRequest } from './series-child-edit-intent';
-import { CALENDAR_SERIES_CHILD_MANAGE_TARGET_QUERY } from './series-child-reader';
+import { CALENDAR_SERIES_CHILD_MANAGE_TARGET_QUERY, readCalendarSeriesChildManageTarget } from './series-child-reader';
+import { CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT, CALENDAR_SERIES_CHILD_EDIT_RECEIPT, calendarSeriesChildEditHash, calendarSeriesChildEditLimits,
+  calendarSeriesChildEditOwner, type CalendarSeriesChildEditFrame, type CalendarSeriesChildEditLimits, type CalendarSeriesChildEditWitness } from './series-child-edit-wire';
 import { calendarHash as h, calendarInteger, calendarJson as json, calendarKey, calendarRecord } from './validation';
 
 export const CALENDAR_SERIES_CHILD_EDIT_READ = 'calendar.series.child.editPreparation';
-type Limits = Readonly<{ maxResources: number; maxParticipants: number }>;
 export interface CalendarSeriesChildEditDependencies {
   readonly owner: CalendarOwnerRecord;
-  readonly limits: Limits;
+  readonly limits: CalendarSeriesChildEditLimits;
   assertOwnerCurrent(owner: CalendarOwnerRecord): void;
   assertReplacementPolicyCurrent(policyGeneration: string): void;
   /** Trusted SYSTEM directory for the exact newly added references, not a client callback. */
@@ -69,12 +69,13 @@ function receipt(request: CalendarSeriesChildEditRequest, revision: number): Cal
   return Object.freeze({ operation: request.intent.operation === 'cancel' ? 'series.child.cancelled' : 'series.child.replaced',
     requestId: request.requestId, id: request.intent.appointmentId, revision });
 }
-function claimReplay(context: DatabaseWriteCommandContext, request: CalendarSeriesChildEditRequest, userId: string, accepted: Readonly<Row>): CalendarSeriesChildEditReceipt {
+type Lookup = (table: string, id: string) => Row | null;
+function claimReplay(get: Lookup, request: CalendarSeriesChildEditRequest, userId: string, accepted: Readonly<Row>): CalendarSeriesChildEditReceipt {
   const scope = request.scopeId, changeId = childChangeId(request.receiptId), batchId = childBatchId(changeId);
-  const declaration = required(context.db.get(e.declarations, batchId), scope), change = required(context.db.get(c.changes, changeId), scope);
-  const publication = required(context.db.get(c.publications, field(declaration.publication_id)), scope);
-  const variant = required(context.db.get(c.variants, field(declaration.variant_id)), scope), batch = required(context.db.get(c.batches, batchId), scope);
-  const grant = required(context.db.get(c.grants, field(declaration.grant_id)), scope);
+  const declaration = required(get(e.declarations, batchId), scope), change = required(get(c.changes, changeId), scope);
+  const publication = required(get(c.publications, field(declaration.publication_id)), scope);
+  const variant = required(get(c.variants, field(declaration.variant_id)), scope), batch = required(get(c.batches, batchId), scope);
+  const grant = required(get(c.grants, field(declaration.grant_id)), scope);
   const op = 'editOne.' + request.intent.operation, revision = nextCalendarRevision(request.intent.expectedChildRevision);
   if (accepted.id !== request.receiptId || accepted.operation !== op || accepted.change_id !== changeId
     || declaration.initiating_user_id !== userId || declaration.intent_digest !== request.intentDigest || declaration.receipt_id !== accepted.id
@@ -96,32 +97,118 @@ function claimReplay(context: DatabaseWriteCommandContext, request: CalendarSeri
 }
 const childChangeId = (id: string) => h(['calendar.series.child.editOne.change.v1', id]);
 const childBatchId = (id: string) => h(['calendar.series.child.editOne.batch.v1', id]);
+export const calendarSeriesChildEditReceiptBatchId = (id: string) => childBatchId(childChangeId(id));
 const field = (value: unknown) => calendarKey(value);
 
-function writeEdit(context: DatabaseWriteCommandContext, owner: CalendarOwnerRecord, plan: Exclude<CalendarSeriesChildEditAdmission, { kind: 'no-change' }>,
-  admitReplacementPolicy: (generation: string) => void) {
-  const { db } = context, { child, request, variant, oldMembers } = plan, scope = request.scopeId;
-  const head = required(db.get(c.heads, plan.headId), scope), view = required(db.get(c.views, child.viewId), scope), current = required(db.get(c.current, child.seriesId), scope);
-  const series = required(db.get('calendar_series', child.seriesId), scope);
+const RECEIPT_TABLES = new Set<string>(CALENDAR_HUMAN_RECEIPT_FAMILIES.map(family => family.table));
+const EDIT_READ_TABLES = new Set([...RECEIPT_TABLES, '_calendar_owner', 'calendar_series', '_calendar_series_generations',
+  '_calendar_series_grants', c.views, e.declarations, c.changes, c.publications, c.variants, c.batches, c.grants]);
+function editReadLookup(context: DatabaseReadQueryContext): Lookup {
+  return (table, id) => {
+    if (!EDIT_READ_TABLES.has(table)) return fail();
+    return context.database.query<Row>(`SELECT * FROM "${table}" WHERE id=? LIMIT 1`).get(id);
+  };
+}
+function assertPlacement(get: Lookup, owner: CalendarOwnerRecord): void {
+  const placement = get('_calendar_owner', 'application');
+  if (!placement || placement.scope_id !== owner.scope_id || placement.owner_id !== owner.owner_id) return fail('CALENDAR_NOT_READY');
+}
+function originalEditOutcome(get: Lookup, request: CalendarSeriesChildEditRequest, userId: string,
+  hasTable: (table: string) => boolean, authorizeTarget: () => void): CalendarSeriesChildEditReceipt | null {
+  const prior = readCalendarHumanKeyClaim({ hasTable, get }, request.scopeId, request.principal, request.requestId);
+  if (!prior) return null;
+  authorizeTarget();
+  if (prior.family !== 'series-child' || prior.row.digest !== request.intentDigest) return fail('CALENDAR_INTENT_CONFLICT');
+  return claimReplay(get, request, userId, prior.row);
+}
+
+type Fresh = Exclude<CalendarSeriesChildEditAdmission, { kind: 'no-change' }>;
+function currentEditSource(get: Lookup, owner: CalendarOwnerRecord, plan: Fresh) {
+  const scope = owner.scope_id, { child } = plan;
+  const view = required(get(c.views, child.viewId), scope), series = required(get('calendar_series', child.seriesId), scope);
   if (series.owner_id !== owner.owner_id || view.owner_id !== owner.owner_id || child.ownerId !== owner.owner_id
-    || view.root_hash !== owner.root_hash || view.realm_fingerprint !== owner.realm_fingerprint) return fail('CALENDAR_NOT_READY');
+    || view.root_hash !== owner.root_hash || view.realm_fingerprint !== owner.realm_fingerprint || series.active_preparation_id !== null) return fail('CALENDAR_NOT_READY');
+  const generation = required(get('_calendar_series_generations', field(view.generation_id)), scope);
+  if (plan.kind === 'replace') {
+    const grant = required(get('_calendar_series_grants', field(view.legacy_grant_id)), scope);
+    if (series.lifecycle !== 'active' || series.current_grant_id !== grant.id || series.grant_epoch !== grant.issued_epoch
+      || grant.series_id !== series.id || grant.generation_id !== generation.id || grant.owner_id !== owner.owner_id
+      || grant.authority_digest !== view.legacy_authority_digest) return fail('CALENDAR_POLICY_STALE');
+  }
+  return { view, series, generation };
+}
+type EditSource = ReturnType<typeof currentEditSource>;
+function freshEditWitness(owner: CalendarOwnerRecord, plan: Fresh, { view, generation }: EditSource): CalendarSeriesChildEditWitness {
+  const policyGeneration = plan.kind === 'replace' ? calendarSeriesChildEditHash(generation.policy_generation) : null;
+  const addedParticipants = plan.kind === 'replace' ? plan.addedParticipants : [];
+  // Do not make unrelated appended children invalidate this occurrence. Bind
+  // the actual selected occurrence, immutable source, policy and admitted facts.
+  const digest = h(['calendar.series.child.witness.v1', owner, plan.request.intentDigest, plan.oldSelectionDigest, view.source_publication_id,
+    generation.id, policyGeneration, h(plan.variant), plan.kind === 'replace' ? h(plan.resources) : plan.lifecyclePolicyRevision, h(addedParticipants)]);
+  return Object.freeze({ digest, policyGeneration, addedParticipants });
+}
+export type CalendarSeriesChildEditPreflight = { readonly kind: 'accepted'; readonly receipt: CalendarSeriesChildEditReceipt }
+  | { readonly kind: 'fresh'; readonly witness: CalendarSeriesChildEditWitness };
+function editRequestFromRead(input: unknown, mode: typeof CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT | typeof CALENDAR_SERIES_CHILD_EDIT_RECEIPT) {
+  const r = calendarRecord(input, mode === CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT
+    ? ['actor', 'owner', 'requestId', 'edit', 'limits'] : ['actor', 'owner', 'requestId', 'edit']);
+  const actor = calendarActor(r.actor), owner = calendarSeriesChildEditOwner(r.owner, actor);
+  const request = normalizeCalendarSeriesChildEditRequest(r.edit, () => ({ scopeId: actor.scopeId, principal: actor.principal, requestId: calendarKey(r.requestId) }));
+  return { r, actor, owner, request };
+}
+export function readCalendarSeriesChildEditReceipt(context: DatabaseReadQueryContext, input: unknown): CalendarSeriesChildEditReceipt | null {
+  const { actor, owner, request } = editRequestFromRead(input, CALENDAR_SERIES_CHILD_EDIT_RECEIPT);
+  const get = editReadLookup(context); assertPlacement(get, owner);
+  return originalEditOutcome(get, request, actor.userId, table => RECEIPT_TABLES.has(table), () => {
+    readCalendarSeriesChildManageTarget(context, { actor, id: request.intent.appointmentId });
+  });
+}
+export function preflightCalendarSeriesChildEdit(context: DatabaseReadQueryContext, input: unknown): CalendarSeriesChildEditPreflight {
+  const { r, actor, owner, request } = editRequestFromRead(input, CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT);
+  const get = editReadLookup(context); assertPlacement(get, owner);
+  const prior = originalEditOutcome(get, request, actor.userId, table => RECEIPT_TABLES.has(table),
+    () => { readCalendarSeriesChildManageTarget(context, { actor, id: request.intent.appointmentId }); });
+  if (prior) return Object.freeze({ kind: 'accepted', receipt: prior });
+  const plan = admitFreshCalendarSeriesChildEdit(context, actor, request, calendarSeriesChildEditLimits(r.limits));
+  if (plan.kind === 'no-change') return fail('CALENDAR_INPUT_INVALID');
+  return Object.freeze({ kind: 'fresh', witness: freshEditWitness(owner, plan, currentEditSource(get, owner, plan)) });
+}
+
+/** Only call from the fixed actor handler after verifying the native envelope.
+ * The actor reconstructs current database facts, never a Guardian session. */
+export function runAdmittedCalendarSeriesChildEdit(context: DatabaseWriteCommandContext, frame: CalendarSeriesChildEditFrame): CalendarSeriesChildEditReceipt {
+  const { actor, owner, request, limits, witness } = frame;
+  const get = context.db.get;
+  return context.db.transaction(() => {
+    assertPlacement(get, owner);
+    const prior = originalEditOutcome(get, request, actor.userId, context.db.hasTable,
+      () => { context.query(CALENDAR_SERIES_CHILD_MANAGE_TARGET_QUERY, cloneDatabaseSerializableValue({ actor, id: request.intent.appointmentId })); });
+    if (prior) return prior;
+    const plan = context.query(CALENDAR_SERIES_CHILD_EDIT_READ, cloneDatabaseSerializableValue({ actor, requestId: request.requestId,
+      edit: request.intent, limits })) as unknown as CalendarSeriesChildEditAdmission;
+    if (plan.request.intentDigest !== request.intentDigest || plan.request.receiptId !== request.receiptId || plan.initiatingUserId !== actor.userId) return fail();
+    if (plan.kind === 'no-change') return fail('CALENDAR_REVISION_CONFLICT');
+    const source = currentEditSource(get, owner, plan);
+    if (json(freshEditWitness(owner, plan, source)) !== json(witness)) return fail('CALENDAR_REVISION_CONFLICT');
+    return writeEdit(context, owner, plan, generation => {
+      if (generation !== witness.policyGeneration) return fail('CALENDAR_POLICY_STALE');
+    }, source);
+  });
+}
+
+function writeEdit(context: DatabaseWriteCommandContext, owner: CalendarOwnerRecord, plan: Exclude<CalendarSeriesChildEditAdmission, { kind: 'no-change' }>,
+  admitReplacementPolicy: (generation: string) => void, source = currentEditSource(context.db.get, owner, plan)) {
+  const { db } = context, { child, request, variant, oldMembers } = plan, scope = request.scopeId;
+  const head = required(db.get(c.heads, plan.headId), scope), current = required(db.get(c.current, child.seriesId), scope);
+  const { view, series, generation } = source;
   if (head.version_id !== child.versionId || head.selection_revision !== child.selectionRevision || head.child_revision !== child.childRevision
     || head.child_exception_revision !== child.childExceptionRevision || current.current_view_id !== view.id
     || current.pointer_revision !== child.viewPointerRevision || current.content_revision !== child.viewContentRevision
     || current.exception_revision !== child.viewExceptionRevision || view.phase !== 'current'
     || view.source_publication_id !== series.published_publication_id || view.generation_id !== series.published_generation_id
     || view.source_generation !== child.sourceGeneration) return fail('CALENDAR_REVISION_CONFLICT');
-  // No human edit overtakes an accepted but unfinished authored cutover.
-  if (series.active_preparation_id !== null) return fail('CALENDAR_NOT_READY');
-  const generation = required(db.get('_calendar_series_generations', field(view.generation_id)), scope);
   const replacement = plan.kind === 'replace', status = replacement ? 'confirmed' : 'cancelled';
-  if (replacement) {
-    const grant = required(db.get('_calendar_series_grants', field(view.legacy_grant_id)), scope);
-    if (series.lifecycle !== 'active' || series.current_grant_id !== grant.id || series.grant_epoch !== grant.issued_epoch
-      || grant.series_id !== series.id || grant.generation_id !== generation.id || grant.owner_id !== owner.owner_id
-      || grant.authority_digest !== view.legacy_authority_digest) return fail('CALENDAR_POLICY_STALE');
-    admitReplacementPolicy(field(generation.policy_generation));
-  }
+  if (replacement) admitReplacementPolicy(field(generation.policy_generation));
   const operation = 'editOne.' + request.intent.operation, changeId = childChangeId(request.receiptId), batchId = childBatchId(changeId);
   const grantId = h(['calendar.series.child.editOne.grant.v1', changeId]), variantId = h(['calendar.series.child.editOne.variant.v1', changeId]);
   const publicationId = h(['calendar.series.child.editOne.publication.v1', changeId]);
@@ -279,16 +366,13 @@ export function createCalendarSeriesChildEditCommand(dependencies: CalendarSerie
       if (entered) return fail('CALENDAR_FORBIDDEN'); entered = true;
       return context.db.transaction(() => {
         check();
-        const placement = context.db.get('_calendar_owner', 'application');
-        if (!placement || placement.scope_id !== scope || placement.owner_id !== owner.owner_id || !context.db.hasTable(e.declarations)) return fail('CALENDAR_NOT_READY');
+        assertPlacement(context.db.get, owner);
+        if (!context.db.hasTable(e.declarations)) return fail('CALENDAR_NOT_READY');
         // Resolve the original namespace before touching engines or eligibility.
-        const prior = readCalendarHumanKeyClaim(context.db, scope, actor.principal, request.requestId);
+        const prior = originalEditOutcome(context.db.get, request, actor.userId, context.db.hasTable,
+          () => { context.query(CALENDAR_SERIES_CHILD_MANAGE_TARGET_QUERY, { actor: cloneDatabaseSerializableValue(actor), id: request.intent.appointmentId }); });
         if (prior) {
-          // Require the target's current management before returning/reconciling private facts.
-          context.query(CALENDAR_SERIES_CHILD_MANAGE_TARGET_QUERY, { actor: cloneDatabaseSerializableValue(actor), id: request.intent.appointmentId });
-          if (prior.family !== 'series-child' || prior.row.digest !== request.intentDigest) return fail('CALENDAR_INTENT_CONFLICT');
-          const result = claimReplay(context, request, actor.userId, prior.row);
-          check(); ready = true; return result;
+          check(); ready = true; return prior;
         }
         const plan = context.query(CALENDAR_SERIES_CHILD_EDIT_READ, cloneDatabaseSerializableValue({ actor, requestId: request.requestId,
           edit: request.intent, limits })) as unknown as CalendarSeriesChildEditAdmission;

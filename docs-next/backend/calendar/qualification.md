@@ -18,10 +18,56 @@ This is feature-branch evidence, not a release certificate. No calendar backend
 archive has been selected by normal `zero-update`, and no application deployment
 or data migration is authorized by these checks.
 
+## Signed editOne actor path and owner continuity
+
+The private `single-child-edits-v1` profile now has a fixed actor entry and
+writer admission. The parent takes the current Guardian actor from a trusted
+request, reads the original request key before fresh booking checks, and signs
+the exact owner, intent and selected-occurrence witness. The actor rechecks
+that witness inside the tracked SQLite transaction and verifies the signature
+and deadline again before recording the transport receipt. Raw actor/intent
+JSON is not accepted as a mutation. A late permission failure cancels the edit,
+the audit append and the transport receipt together. If acceptance cannot be
+confirmed, reconcile the same domain key under current target permissions; a
+missing receipt is not proof an in-flight write cannot commit.
+
+The fixed actor requires and verifies the already-prepared SYSTEM commit fence
+before opening the target writer. It verifies the pinned SYSTEM revision and
+existing shared sidecar, without creating or repairing a sidecar. The
+private request composition uses the managed Guardian and logging-admission
+checks and carries human audit attribution into source acceptance. Normal
+Calendar startup, the public facade, HTTP/SDK, and UI do not register this
+profile or expose the edit. No new setting is available for applications.
+
+The separate SYSTEM continuity journal retains the exact 022 owner tuple and
+physical instance/device/inode. Given native proof, it compares the full
+predecessor tuple and settles the new fingerprint and journal status in one
+SYSTEM transaction. It does **not** provide native proof or move/edit state by
+itself. Physical adoption still needs predecessor drain, pinned successor
+prepare, immutable selected-view attachment and authority ordering across both
+databases. The private runtime refuses automatic preparation of an older owner.
+
+The Calendar build transform pins the same source migration identities for the
+ordinary and fixed private profiles. Its pure checks cover inherited immutable
+pins and conflicting replacements; an installed parent → packaged source actor
+handshake and populated restart still need verification.
+
+The actor path is exercised through the actual Fabric writer engine with an
+in-memory SQLite runtime. The fixture supplies the late authority refusal and
+source audit callback; it does not claim a subprocess, real Guardian SYSTEM file,
+managed logging source or packaged build was exercised. The final affected run
+passed **53 tests / 986 assertions across eight files**. The no-emit TypeScript
+check reported zero diagnostics across 2,594 files. An earlier signed-path
+fixture failed when it provisioned the synthetic audit table inside the
+rollback scenario; the final fixture provisions it up front and tests the
+audit row and edit under the same commit. The in-memory and no-file fixtures
+left no output artifacts. Release qualification is still blocked by the
+external-drive integrity hold.
+
 ## Atomic single-occurrence edit writer
 
-The private023 source profile can move or cancel one qualified occurrence in a
-tracked transaction. It re-reads current selected facts, checks the original
+The previous private023 source checkpoint moved or cancelled a qualified
+occurrence in a tracked transaction. It re-reads current selected facts, checks the original
 human key first, then uses fresh old-resource management, resulting-resource
 booking and canonical occupancy for replacement. Replacement requires an
 unstarted occurrence and a current source grant and policy. Withdrawal keeps the
@@ -48,11 +94,11 @@ writer suite passed **8 tests / 503 assertions** on pinned Bun 1.4.4 with the
 transpiler cache disabled; the affected no-emit TypeScript dependency closure
 reported zero diagnostics across 2,579 files. The fixture does **not** exercise
 a managed subprocess or real SYSTEM authority file at commit. This
-profile adds no managed mutation name, actor entry, SDK or UI/API activation.
-A parent must still supply a mandatory native commit fence, same-owner upgrade
-proof and trusted human audit attribution. Exception-aware continuation, bounded
-empty directory reclamation, populated adoption and physical/release qualification
-also remain open.
+checkpoint did not itself add a mutation name, actor entry, SDK or UI/API
+activation. See the newer source evidence above for the signed private actor
+path. Same-owner historical view adoption, exception-aware continuation,
+bounded empty directory reclamation and physical/release qualification remain
+open.
 
 ## Single-occurrence edit preparation
 

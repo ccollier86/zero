@@ -1,6 +1,20 @@
 /** Pure source transformation only; real bundle/compiled/installed actor qualification is deliberately separate. */
 import { expect, test } from 'bun:test';
 import { canonicalCalendarRealmSource } from './calendar-realm-build-plugin';
+import { hashMigration } from '../migrations/schema-snapshot';
+
+type ProfileFile = NonNullable<Parameters<typeof canonicalCalendarRealmSource>[2]>;
+type Migration = Parameters<typeof hashMigration>[0];
+type Definition = Readonly<{ migrations: readonly Migration[] }>;
+
+function transformedProfile(file: ProfileFile, name: string, migrations: string, snapshots: Parameters<typeof canonicalCalendarRealmSource>[1], prior?: Definition): Definition {
+  const source = `export const ${name} = defineDatabaseRealm({ migrations: ${migrations} });`;
+  const output = canonicalCalendarRealmSource(source, snapshots, file).replace(`export const ${name}`, `const ${name}`);
+  // Like defineDatabaseRealm, copy the migration entries but keep the exact
+  // up/down function references shared with the predecessor realm.
+  const define = (value: Definition) => Object.freeze({ migrations: Object.freeze(value.migrations.map(migration => Object.freeze({ ...migration }))) });
+  return new Function('defineDatabaseRealm', 'prior', output + `\nreturn ${name};`)(define, prior) as Definition;
+}
 
 function transformed(migrations: string, snapshots: Parameters<typeof canonicalCalendarRealmSource>[1]) {
   const source = `function defineDatabaseRealm(value) { return value; }
@@ -24,6 +38,7 @@ test('canonical calendar source admission rejects changed registries, down migra
   expect(() => transformed('[]', snapshot)).toThrow('registry changed');
   expect(() => transformed('[{version:"002",up(){}}]', snapshot)).toThrow('registry changed');
   expect(() => transformed('[{version:"001",up(){},down(){}}]', snapshot)).toThrow('registry changed');
+  expect(() => transformed('[{version:"001",up(){}},{version:"001",up(){}}]', { ...snapshot, '002': snapshot['001'] })).toThrow('registry changed');
   expect(() => canonicalCalendarRealmSource('export const unrelated = {};', snapshot)).toThrow('anchor');
   expect(() => canonicalCalendarRealmSource('export const calendarRealm = defineDatabaseRealm({});export const calendarRealm = defineDatabaseRealm({});', snapshot)).toThrow('anchor');
 });
@@ -48,4 +63,49 @@ export const calendarRealm = defineDatabaseRealm({ migrations: [
   expect(realm.migrations.map(migration => migration.up.toString())).toEqual([snapshots['001'].up, snapshots['002'].up]);
   expect(realm.migrations.map(migration => migration.up())).toEqual(['legacy-executed', 'scheduling-executed']);
   expect(Object.getOwnPropertyDescriptor(realm.migrations[1]!.up, 'toString')).toMatchObject({ configurable: false, writable: false });
+});
+
+test('fixed private 021, 022 and 023 transforms preserve inherited pins and source migration checksums', () => {
+  const sourceMigrations = [
+    { version: '019', description: 'ordinary', up() { throw new Error('source-only up 019'); }, down() { throw new Error('source-only down 019'); } },
+    { version: '020', description: 'series', up() { throw new Error('source-only up 020'); } },
+    { version: '021', description: 'materialization', up() { throw new Error('source-only up 021'); } },
+    { version: '022', description: 'selected', up() { throw new Error('source-only up 022'); } },
+    { version: '023', description: 'edit', up() { throw new Error('source-only up 023'); } },
+  ] satisfies Migration[];
+  const sources = (count: number) => Object.fromEntries(sourceMigrations.slice(0, count).map(migration => [migration.version, {
+    up: migration.up.toString(), down: migration.down?.toString() ?? null,
+  }]));
+  const expectChecksums = (definition: Definition, count: number) => {
+    expect(definition.migrations.map(hashMigration)).toEqual(sourceMigrations.slice(0, count).map(hashMigration));
+  };
+  const ordinary = transformedProfile('realm.ts', 'calendarRealm', `[{ version: '019', description: 'ordinary', up() {}, down() {} }]`, sources(1));
+  const native = transformedProfile('series-materialization-realm.ts', 'calendarSeriesMaterializationRealm', `[
+    ...prior.migrations, { version: '020', description: 'series', up() {} }, { version: '021', description: 'materialization', up() {} }
+  ]`, sources(3), ordinary);
+  const selected = transformedProfile('series-children-realm.ts', 'calendarSeriesChildrenRealm', `[
+    ...prior.migrations, { version: '022', description: 'selected', up() {} }
+  ]`, sources(4), native);
+  const edit = transformedProfile('series-child-edit-realm.ts', 'calendarSeriesChildEditRealm', `[
+    ...prior.migrations, { version: '023', description: 'edit', up() { return 'bundled edit ran' } }
+  ]`, sources(5), selected);
+  expectChecksums(ordinary, 1); expectChecksums(native, 3); expectChecksums(selected, 4); expectChecksums(edit, 5);
+  expect(edit.migrations[0]!.up).toBe(ordinary.migrations[0]!.up);
+  expect(edit.migrations[0]!.down).toBe(ordinary.migrations[0]!.down);
+  expect(edit.migrations[2]!.up).toBe(native.migrations[2]!.up);
+  expect(edit.migrations[3]!.up).toBe(selected.migrations[3]!.up);
+  expect(Reflect.apply(edit.migrations[4]!.up, undefined, [])).toBe('bundled edit ran');
+});
+
+test('private transforms refuse a conflicting inherited pin or an unrecognized source target', () => {
+  const trusted = { '019': { up: 'up() { original(); }', down: 'down() { original(); }' } };
+  const ordinary = transformedProfile('realm.ts', 'calendarRealm', `[{ version: '019', up() {}, down() {} }]`, trusted);
+  const native = '[...prior.migrations]';
+  const realm = { file: 'series-materialization-realm.ts', name: 'calendarSeriesMaterializationRealm' } as const;
+  expect(() => transformedProfile(realm.file, realm.name, native, { '019': { ...trusted['019'], up: 'up() { conflict(); }' } }, ordinary)).toThrow('source pin conflicts');
+  expect(() => transformedProfile(realm.file, realm.name, native, { '019': { ...trusted['019'], down: 'down() { conflict(); }' } }, ordinary)).toThrow('source pin conflicts');
+  expect(ordinary.migrations[0]!.up.toString()).toBe(trusted['019'].up);
+  expect(ordinary.migrations[0]!.down!.toString()).toBe(trusted['019'].down);
+  expect(() => canonicalCalendarRealmSource('export const calendarRealm = defineDatabaseRealm({});', trusted, 'series-children-realm.ts')).toThrow('anchor');
+  expect(() => canonicalCalendarRealmSource('export const calendarRealm = defineDatabaseRealm({});', trusted, 'series-child-edit-actor-entry.ts' as ProfileFile)).toThrow('target');
 });

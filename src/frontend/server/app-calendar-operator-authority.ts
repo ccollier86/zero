@@ -4,7 +4,6 @@ import { invokeSynchronousAuthCallback } from '../../auth/auth-synchronous-callb
 import { serviceDataScopeKey } from '../../auth/service-data-scope';
 import type { CalendarAuthority, CalendarRequestAuthority } from '../../calendar/authority';
 import { CalendarError } from '../../calendar/error';
-import type { CalendarIntegrationOperatorRequestReceipt } from '../../calendar/integration-operator-request-model';
 import { runWithLoggingAttribution } from '../../logging/logging-attribution';
 import { loggingAuthContext } from '../../logging/logging-auth-context';
 import type { LoggingRuntime } from '../../logging/logging-runtime';
@@ -37,9 +36,9 @@ export function createManagedCalendarOperatorAuthority(runtime: ZeroAppRuntime, 
 }
 
 /** Enter human attribution for the source-local acceptance only, never subsequent control/recovery work. */
-export async function runManagedCalendarOperatorAcceptance(loggingSnapshot: LoggingRuntime | null,
+export async function runManagedCalendarOperatorAcceptance<T>(loggingSnapshot: LoggingRuntime | null,
   request: CalendarAuthority, authority: CalendarRequestAuthority,
-  operation: () => Promise<CalendarIntegrationOperatorRequestReceipt>): Promise<CalendarIntegrationOperatorRequestReceipt> {
+  operation: () => Promise<T>): Promise<T> {
   authority.guard();
   if (!loggingSnapshot) return operation();
   const auth = request.access.requireUser(), attribution = loggingAuthContext(auth, loggingSnapshot.config.policyVersion);

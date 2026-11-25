@@ -119,6 +119,8 @@ export interface DatabaseActorRuntimeOptions {
   readonly role: DatabaseActorRole;
   /** Realm imported independently inside this actor process. */
   readonly realm: DatabaseRealm;
+  /** Code-owned writer opt-in; reject binds without the physical SYSTEM commit fence. */
+  readonly requireWriterCommitFence?: boolean;
   /** Closed actor lifecycle signals; never receives paths or raw errors. */
   readonly onEvent?: (event: DatabaseExecutorEvent) => void;
 }
@@ -160,6 +162,7 @@ export class DatabaseActorRuntime implements Disposable {
   private hotDurabilityFailureReported = false;
   private readonly identityProjectionSession =
     new DatabaseIdentityProjectionActorSession();
+  private readonly requireWriterCommitFence: boolean;
   private readonly onEvent: ((event: DatabaseExecutorEvent) => void) | null;
 
   constructor(options: DatabaseActorRuntimeOptions) {
@@ -171,12 +174,17 @@ export class DatabaseActorRuntime implements Disposable {
       || !SCHEMA_CHECKSUM_PATTERN.test(options.realm.schemaChecksum)) {
       throw new TypeError('Database actor realm must be a defined database realm.');
     }
+    if (options.requireWriterCommitFence !== undefined
+      && typeof options.requireWriterCommitFence !== 'boolean') {
+      throw new TypeError('Database actor writer commit fence requirement must be boolean.');
+    }
     if (options.onEvent !== undefined && typeof options.onEvent !== 'function') {
       throw new TypeError('Database actor event listener must be a function.');
     }
     this.role = options.role;
     this.realm = options.realm;
     this.catalog = createDatabaseRealmOperationCatalog(options.realm);
+    this.requireWriterCommitFence = options.requireWriterCommitFence === true;
     this.onEvent = options.onEvent ?? null;
   }
 
@@ -323,6 +331,7 @@ export class DatabaseActorRuntime implements Disposable {
               ),
               onFailure: () => this.failHotPeriodicDurability(),
             },
+            this.requireWriterCommitFence,
           )
         : openReaderBinding(payload, this.realm);
       establishInitialHotDurability(candidate, payload, this.realm);

@@ -39,6 +39,7 @@ import { CalendarIntegrationWakeCatalog, installCalendarIntegrationWakeCatalog, 
 import { normalizeCalendarResourceLocationPolicy } from './location-policy-model';
 import { normalizeCalendarAppointmentOverride, normalizeCalendarOverrideGrant } from './override-model';
 import { calendarSeriesNativeProfile, type CalendarSeriesNativeProfile } from './series-native-profile';
+import type { CalendarSeriesChildEditBroker } from './series-child-edit-broker';
 
 export interface CalendarRuntimeSource {
   prepare(owner: CalendarOwnerRecord): void;
@@ -107,13 +108,15 @@ export class CalendarRuntime implements CalendarServiceBroker {
     // The fixed native profile must use its matching source actor and actual
     // durable SYSTEM revision fence; a callback-only fallback is not supported.
     const profile = options.series ? calendarSeriesNativeProfile(options.series.profile) : null;
-    const realm = profile?.id === 'selected-children-v1' ? (await import('./series-children-realm')).calendarSeriesChildrenRealm
+    const realm = profile?.id === 'single-child-edits-v1' ? (await import('./series-child-edit-realm')).calendarSeriesChildEditRealm
+      : profile?.id === 'selected-children-v1' ? (await import('./series-children-realm')).calendarSeriesChildrenRealm
       : profile ? (await import('./series-materialization-realm')).calendarSeriesMaterializationRealm : calendarRealm;
     if (options.series) {
       const binding = options.series.transport.writerPolicy;
       if (!options.authority.actorContext || binding.realmFingerprint !== realm.fingerprint
         || binding.rootHash !== calendarHash(canonicalDatabaseRootIdentity(options.config.rootDirectory))
-        || options.persistence.defaultActorEntrypoint !== null && !options.persistence.defaultActorEntrypoint.endsWith('/' + profile!.actorEntrypoint)) {
+        || options.persistence.defaultActorEntrypoint !== null && !options.persistence.defaultActorEntrypoint.endsWith('/' + profile!.actorEntrypoint)
+        || profile?.id === 'single-child-edits-v1' && options.persistence.defaultActorEntrypoint === null) {
         throw new CalendarError('CALENDAR_CONFIG_INVALID');
       }
     }
@@ -461,6 +464,27 @@ export class CalendarRuntime implements CalendarServiceBroker {
     });
   }
 
+  /** @internal Existing owner only; no provisioning or profile upgrade from a
+   * human request. The caller must retain admitted Guardian and audit context. */
+  async forSeriesChildEdits(owner: CalendarOwnerRecord): Promise<CalendarSeriesChildEditBroker> {
+    const setup = this.options.series;
+    if (setup?.profile !== 'single-child-edits-v1' || !this.options.authority.actorContext) throw new CalendarError('CALENDAR_NOT_READY');
+    const selected = Object.freeze({ ...owner });
+    this.assertIntegrationOwner(selected);
+    const { createCalendarSeriesChildEditBroker } = await import('./series-child-edit-broker');
+    this.assertIntegrationOwner(selected);
+    return createCalendarSeriesChildEditBroker({ owner: selected, signal: this.stop.signal, transport: setup.transport,
+      limits: { maxResources: this.options.config.maxResources, maxParticipants: this.options.config.maxParticipants },
+      ...(setup.participants ? { participants: setup.participants } : {}),
+      assertOwnerCurrent: value => this.assertIntegrationOwner(value),
+      assertSeriesPolicyCurrent: (scope, generation) => setup.assertSeriesPolicyCurrent(scope, generation),
+      query: (name, input, options) => this.track(() => this.executePrivate(selected, 'query', name, input,
+        this.guard(options.guard, options.signal), undefined, false, options.signal)),
+      command: (name, input, options) => this.track(() => this.execute(selected, 'command', name, input, this.guard(options.guard, options.signal),
+        options.requestId, false, options.signal, this.guard(options.finalCommitGuard, options.signal))),
+    });
+  }
+
   close(): Promise<void> {
     if (this.closeTask) return this.closeTask;
     this.state = 'closing'; this.listeners.clear(); this.pendingHints.clear();
@@ -498,7 +522,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
   private startupOwners(): CalendarOwnerRecord[] {
     const records = this.records();
     for (const record of records) {
-      if (this.wakeCatalog) assertCalendarOwnerRecord(record, this.rootHash, this.realm.fingerprint, this.options.installAllowed);
+      if (this.wakeCatalog) assertCalendarOwnerRecord(record, this.rootHash, this.realm.fingerprint, this.canPrepareRetainedOwner());
       else this.assertRetained(record);
     }
     return records;
@@ -507,8 +531,13 @@ export class CalendarRuntime implements CalendarServiceBroker {
     return this.options.system.prepare('SELECT * FROM _calendar_owners WHERE id=?').get(id) as CalendarOwnerRecord | null;
   }
   private filePresent(id: string): boolean { return calendarFileIsPresent(this.options.config.rootDirectory, id); }
+  private canPrepareRetainedOwner(): boolean {
+    // Ordinary bind is not a proof of same-file continuity or historical issuer
+    // adoption. Do not automatically migrate a private022 owner into 023.
+    return this.options.installAllowed && this.options.series?.profile !== 'single-child-edits-v1';
+  }
   private assertRetained(record: CalendarOwnerRecord): void {
-    assertCalendarOwnerRecord(record, this.rootHash, this.realm.fingerprint, this.options.installAllowed);
+    assertCalendarOwnerRecord(record, this.rootHash, this.realm.fingerprint, this.canPrepareRetainedOwner());
     if (record.established === 1 && !this.filePresent(record.id)) throw new CalendarError('CALENDAR_STATE_INVALID');
   }
   private assertIntegrationOwner(owner: CalendarOwnerRecord): void {

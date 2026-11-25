@@ -99,7 +99,10 @@ export function openWriterBinding(
   payload: DatabaseActorBindPayload,
   realm: DatabaseRealm,
   callbacks: DatabaseActorHotSnapshotCallbacks,
+  requireWriterCommitFence = false,
 ): DatabaseActorWriterBinding {
+  if (requireWriterCommitFence && payload.authorityCommitFence === undefined) throw new DatabaseError(
+    'DATABASE_AUTHORITY_CHANGED', 'Database writer actor requires a commit authority fence.', { retryable: false, outcome: 'not-started' });
   if (realm.migrationTableStages && payload.openAdmission === undefined) throw new DatabaseError('DATABASE_CONFIG_INVALID',
     'Migration table stages require native readonly source admission.', { outcome: 'not-started' });
   const { ringBufferDepth, ...sqliteOptions } = payload.sqlite;
@@ -114,6 +117,9 @@ export function openWriterBinding(
   let fileGuard: DatabaseFileIdentityGuard | null = null;
   let openedFileIdentity: DatabaseFileIdentityProof | null = null;
   try {
+    // Prove the parent-prepared SYSTEM revision and fence before touching the
+    // target's liveness, writable SQLite initialization, or migrations.
+    if (requireWriterCommitFence) authorityCommitGuard = DatabaseActorAuthorityCommitGuard.prepare(payload.authorityCommitFence!);
     livenessGuard = acquireDatabaseActorLiveness(payload.actorLiveness);
     fileGuard = openDatabaseFileIdentityGuard(payload.filePath, {
       access: 'readwrite',
@@ -247,12 +253,8 @@ export function openWriterBinding(
     // Runtime startup may perform framework-owned maintenance transactions.
     // Install the request revision guard only after startup is complete so no
     // maintenance write can inherit or require ambient request authority.
-    authorityCommitGuard = payload.authorityCommitFence
-      ? DatabaseActorAuthorityCommitGuard.open(
-          runtime.db,
-          payload.authorityCommitFence,
-        )
-      : null;
+    if (authorityCommitGuard) authorityCommitGuard.attach(runtime.db);
+    else if (payload.authorityCommitFence) authorityCommitGuard = DatabaseActorAuthorityCommitGuard.open(runtime.db, payload.authorityCommitFence);
     return {
       role: 'writer',
       databaseRef: payload.databaseRef,

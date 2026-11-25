@@ -17,8 +17,8 @@ import { calendarHash as h, calendarJson } from '../validation';
 import type { CalendarOwnerRecord } from '../owner-schema';
 
 export function seriesMaterializationWriterFixture(options: { resources?: number; durationMs?: number; before?: number; after?: number; count?: number; start?: string; frequency?: 'daily' | 'monthly'; windowFrom?: string; windowUntil?: string; compilerLimit?: number; typed?: boolean } = {},
-  qualification?: { readonly realm: DatabaseRealm; install(database: Database): void }) {
-  const base = seriesMaterializationMemoryFixture(), reactive = createReactiveDB({ database: base.db, ownsDatabase: false });
+  qualification?: { readonly realm: DatabaseRealm; readonly database?: Database; install(database: Database): void }) {
+  const base = seriesMaterializationMemoryFixture('021', qualification?.database), reactive = createReactiveDB({ database: base.db, ownsDatabase: false });
   let transport: ReturnType<typeof createCalendarSeriesNativeTransport> | undefined;
   try {
     qualification?.install(base.db);

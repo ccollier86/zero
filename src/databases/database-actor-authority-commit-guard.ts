@@ -27,19 +27,19 @@ export class DatabaseActorAuthorityCommitGuard {
   readonly #systemIdentity: DatabaseFileIdentityGuard;
   readonly #revisionStatement: ReturnType<Database['prepare']>;
   readonly #fileFence: DatabaseAuthorityCommitFileFence;
-  readonly #removeCommitGuard: () => void;
+  readonly #existingOnly: boolean;
+  #removeCommitGuard: (() => void) | null = null;
   #operationContext: number | false | null = null;
   #closed = false;
 
   private constructor(
-    targetDB: ReactiveDB,
     config: DatabaseActorAuthorityCommitFenceConfig,
+    existingOnly: boolean,
   ) {
     let systemIdentity: DatabaseFileIdentityGuard | null = null;
     let systemDatabase: Database | null = null;
     let revisionStatement: ReturnType<Database['prepare']> | null = null;
     let fileFence: DatabaseAuthorityCommitFileFence | null = null;
-    let removeCommitGuard: (() => void) | null = null;
     try {
       systemIdentity = openDatabaseFileIdentityGuard(
         config.systemDatabasePath,
@@ -63,21 +63,18 @@ export class DatabaseActorAuthorityCommitGuard {
       assertAuthorityRevision(readRevision(revisionStatement));
       fileFence = new DatabaseAuthorityCommitFileFence(
         config.systemDatabasePath,
+        { existingOnly },
       );
+      if (existingOnly) assertCurrentStartupFence(systemIdentity, revisionStatement, fileFence);
 
       this.#systemDatabase = systemDatabase;
       this.#systemIdentity = systemIdentity;
       this.#revisionStatement = revisionStatement;
       this.#fileFence = fileFence;
-      removeCommitGuard = registerReactiveDBCommitGuard(targetDB, {
-        capture: () => this.#captureExpectedRevision(),
-        beforeCommit: (revision) => this.#beforeCommit(revision),
-      });
-      this.#removeCommitGuard = removeCommitGuard;
-      return;
+      this.#existingOnly = existingOnly;
     } catch (error) {
       const cleanupFailed = closePartialBinding({
-        removeCommitGuard,
+        removeCommitGuard: null,
         revisionStatement,
         systemDatabase,
         systemIdentity,
@@ -93,12 +90,35 @@ export class DatabaseActorAuthorityCommitGuard {
     targetDB: ReactiveDB,
     config: DatabaseActorAuthorityCommitFenceConfig,
   ): DatabaseActorAuthorityCommitGuard {
-    return new DatabaseActorAuthorityCommitGuard(targetDB, config);
+    const guard = new DatabaseActorAuthorityCommitGuard(config, false);
+    try {
+      guard.attach(targetDB);
+      return guard;
+    } catch (error) {
+      guard.close();
+      if (error instanceof DatabaseError) throw error;
+      throw openFailure();
+    }
+  }
+
+  /** Verify the already-prepared SYSTEM fence before opening a strict target. */
+  static prepare(config: DatabaseActorAuthorityCommitFenceConfig): DatabaseActorAuthorityCommitGuard {
+    return new DatabaseActorAuthorityCommitGuard(config, true);
+  }
+
+  /** Install the final-edge guard only after framework startup work completes. */
+  attach(targetDB: ReactiveDB): void {
+    if (this.#closed || this.#removeCommitGuard) throw closedFailure();
+    if (this.#existingOnly) assertCurrentStartupFence(this.#systemIdentity, this.#revisionStatement, this.#fileFence);
+    this.#removeCommitGuard = registerReactiveDBCommitGuard(targetDB, {
+      capture: () => this.#captureExpectedRevision(),
+      beforeCommit: (revision) => this.#beforeCommit(revision),
+    });
   }
 
   /** Run one protected actor operation with an explicitly supplied revision. */
   run<T>(authorityRevision: number | undefined, operation: () => T): T {
-    if (this.#closed) throw closedFailure();
+    if (this.#closed || !this.#removeCommitGuard) throw closedFailure();
     if (!Number.isSafeInteger(authorityRevision)
       || (authorityRevision as number) < 0) {
       throw new DatabaseError(
@@ -128,7 +148,7 @@ export class DatabaseActorAuthorityCommitGuard {
    * they never grant live Guardian authority.
    */
   runAuthorityNeutral<T>(operation: () => T): T {
-    if (this.#closed) throw closedFailure();
+    if (this.#closed || !this.#removeCommitGuard) throw closedFailure();
     if (this.#operationContext !== null) {
       throw new DatabaseError(
         'DATABASE_PROTOCOL_ERROR',
@@ -194,6 +214,34 @@ export class DatabaseActorAuthorityCommitGuard {
       lease.release();
       throw verificationFailure(error);
     }
+  }
+}
+
+/** Probe the same pinned handles under the real shared fence, without retaining
+ * a lock across target startup or treating the sampled revision as a request. */
+function assertCurrentStartupFence(
+  systemIdentity: DatabaseFileIdentityGuard,
+  revision: ReturnType<Database['prepare']>,
+  fileFence: DatabaseAuthorityCommitFileFence,
+): void {
+  try {
+    const lease = fileFence.tryAcquireShared();
+    if (!lease) throw new DatabaseError('DATABASE_AUTHORITY_CHANGED', 'Guardian authority fence is busy.', {
+      retryable: true, outcome: 'not-started',
+    });
+    try {
+      systemIdentity.assertCurrent();
+      fileFence.assertSystemDatabaseCurrent();
+      assertAuthorityRevision(readRevision(revision));
+    } finally {
+      lease.release();
+    }
+  } catch (error) {
+    if (!(error instanceof DatabaseError)) throw openFailure();
+    if (error.outcome !== 'not-committed') throw error;
+    throw new DatabaseError(error.code, 'Guardian authority fence failed startup verification.', {
+      retryable: error.retryable, outcome: 'not-started',
+    });
   }
 }
 

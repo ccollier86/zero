@@ -3,6 +3,10 @@
 import { expect, test } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import { trustedSystemServiceDataScope } from '../auth/service-data-scope';
+import { DatabaseError } from '../databases/database-error';
+import { DatabaseRuntime } from '../databases/database-runtime';
+import { DatabaseWriterOperationEngine } from '../databases/database-writer-engine';
+import { createPlatformSQLiteService } from '../persistence';
 import { registerDatabaseCommandSourceAudit } from '../databases/database-command-source-audit';
 import { createDatabaseReadQuerySession, withDatabaseReadQuerySession, type DatabaseReadQueryContext } from '../databases/database-read-query-capability';
 import { defineDatabaseRealm, runDatabaseRealmCommand, type DatabaseRealm } from '../databases/database-realm';
@@ -18,7 +22,9 @@ import { CALENDAR_SERIES_MATERIALIZATION_TABLES as n } from './realm-series-mate
 import { queryCalendarSeriesChildren, readCalendarSeriesChild, readCalendarSeriesChildTarget } from './series-child-reader';
 import { calendarSeriesChildEditRealm as realm } from './series-child-edit-realm';
 import { createCalendarSeriesChildEditCommand } from './series-child-edit-writer';
-import type { CalendarSeriesChildEditIntent } from './series-child-edit-intent';
+import { createCalendarSeriesChildEditBroker } from './series-child-edit-broker';
+import { CALENDAR_SERIES_CHILD_EDIT_COMMAND, CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT, type CalendarSeriesChildEditWitness } from './series-child-edit-wire';
+import { normalizeCalendarSeriesChildEditRequest, type CalendarSeriesChildEditIntent } from './series-child-edit-intent';
 import { readCalendarSelectedSeriesOccupancy } from './series-children-occupancy';
 import { calendarSeriesChildrenRealm } from './series-children-realm';
 import { CALENDAR_SERIES_SELECTED_PROJECTION_ROW_LIMIT } from './series-projection-budgets';
@@ -33,8 +39,8 @@ function migrate(database: Database, profile: DatabaseRealm, target: '022' | '02
     migrationTableStages: profile.migrationTableStages });
   try { return migrator.run(target); } finally { migrator.dispose(); }
 }
-function fixture(options: Parameters<typeof seriesMaterializationWriterFixture>[0] = {}, profile: DatabaseRealm = realm, drainClaims = true) {
-  const f = seriesMaterializationWriterFixture(options, { realm: profile, install(db) {
+function fixture(options: Parameters<typeof seriesMaterializationWriterFixture>[0] = {}, profile: DatabaseRealm = realm, drainClaims = true, database?: Database) {
+  const f = seriesMaterializationWriterFixture(options, { realm: profile, database, install(db) {
     expect(migrate(db, profile, '022')).toEqual(['022']);
     if (profile === realm) expect(migrate(db, profile, '023')).toEqual(['023']);
   } });
@@ -72,9 +78,8 @@ function execute(f: Fixture, requestId: string, edit: CalendarSeriesChildEditInt
     assertOwnerCurrent: options.assertOwnerCurrent ?? (current => { expect(current).toEqual(owner); }),
     assertReplacementPolicyCurrent: options.assertReplacementPolicyCurrent ?? (generation => { expect(generation).toBe(f.snapshot.policyGeneration); }),
     ...(options.assertParticipantsCurrent ? { assertParticipantsCurrent: options.assertParticipantsCurrent } : {}) }, authority, requestId, edit);
-  // The real private profile has the fixed queries but no actor-JSON edit
-  // mutation. This distinct local realm only carries a trusted closure. It is
-  // never used to mint or rebind the actual profile's owner or native source.
+  // Local closure regression only. Real signed dispatch and the writer engine
+  // are exercised separately; this seam is never available from a native actor.
   const broker = defineDatabaseRealm({ name: realm.name, version: realm.version, tables: realm.tables, migrations: realm.migrations,
     migrationTableStages: realm.migrationTableStages, writerAdmission: realm.writerAdmission, queries: realm.queries,
     commands: { ...realm.commands, [syntheticCommand]: context => command.run(context) } });
@@ -390,3 +395,125 @@ test('a populated selected 022 view survives the real 023 migration without bein
     assertCounts(f);
   } finally { f.close(); }
 }, 30_000);
+
+test('signed editOne runs through the actual private MEMORY writer, rolls back a late fence refusal, and reconciles missing acknowledgment without a second dispatch', async () => {
+  const sqlite = createPlatformSQLiteService({ mode: 'ephemeral', emitTelemetry: false });
+  let f: Fixture | undefined, runtime: DatabaseRuntime | undefined, engine: DatabaseWriterOperationEngine | undefined;
+  let stopAudit: (() => void) | undefined;
+  try {
+    const owned = f = fixture({ count: 1 }, realm, true, sqlite.raw);
+    runtime = DatabaseRuntime.open({ id: 'synthetic-series-edit-actor', role: 'service', sqlite, ownsSQLite: false,
+      tables: realm.tables, migrations: realm.migrations, migrationTableStages: realm.migrationTableStages });
+    const writer = engine = new DatabaseWriterOperationEngine({ runtime, realm, writerPolicy: owned.transport.writerPolicy as never });
+    const signal = new AbortController().signal, scope = trustedSystemServiceDataScope({ scopeKind: 'tenant', tenantId: owned.actor.scopeId.slice(7) });
+    const reference = { kind: 'guardian-user' as const, userId: 'synthetic-native-participant' }, base = replace(childId(owned), owned.resources);
+    const intent = { ...base, template: { ...base.template, participants: [reference] } };
+    let eligible = true, authorized = true, revokeAtCommit = true, loseAck = true, dispatches = 0, finalChecks = 0;
+    const audit: unknown[] = [];
+    runtime.db.exec('CREATE TABLE _synthetic_calendar_source_audit(id TEXT PRIMARY KEY,action TEXT NOT NULL)');
+    stopAudit = registerDatabaseCommandSourceAudit(runtime.db, event => {
+      // Synthetic source outbox, use the same transaction to prove rollback of
+      // both audit and business facts. The array only captures attempt evidence.
+      runtime!.sqlite.raw.run('INSERT INTO _synthetic_calendar_source_audit VALUES (?,?)', [event.id, event.action]);
+      audit.push(event);
+    });
+    const authority: CalendarRequestAuthority = { actor: owned.actor, scope, signal, guard() {
+      if (!authorized) throw new CalendarError('CALENDAR_FORBIDDEN');
+    }, async confirm() { this.guard(); } };
+    const broker = createCalendarSeriesChildEditBroker({ owner: owned.ownerRecord, signal, transport: owned.transport, limits: { maxResources: 16, maxParticipants: 100 },
+      assertOwnerCurrent: owner => { expect(owner).toEqual(owned.ownerRecord); },
+      assertSeriesPolicyCurrent: (current, generation) => { expect(current).toBe(scope); expect(generation).toBe(owned.snapshot.policyGeneration); },
+      participants: { assertBindable(current, refs) {
+        expect(current).toBe(scope); expect(refs).toEqual([reference]);
+        if (!eligible) throw new CalendarError('CALENDAR_FORBIDDEN');
+      } },
+      async query(name, input, options) {
+        options.guard();
+        try { return writer.execute({ type: 'query', name, input }).value; }
+        catch (error) { throw readCalendarRejection(error) ?? error; }
+      },
+      async command(name, input, options) {
+        dispatches++;
+        try {
+          const result = writer.execute({ type: 'command', name, input, idempotencyKey: options.requestId }, undefined, () => {
+            finalChecks++;
+            if (revokeAtCommit) eligible = false;
+            try { options.finalCommitGuard(); }
+            catch {
+              // Physical actor refusal uses this classification, not a raw
+              // parent callback exception crossing the writer boundary.
+              throw new DatabaseError('DATABASE_AUTHORITY_CHANGED', 'Synthetic final authority changed.', { outcome: 'not-committed' });
+            }
+            return undefined;
+          });
+          if (!loseAck) return (result.value as { output: { value: unknown } }).output.value;
+        } catch (error) {
+          if (error instanceof DatabaseError && error.code === 'DATABASE_AUTHORITY_CHANGED' && error.outcome === 'not-committed') {
+            throw new CalendarError('CALENDAR_FORBIDDEN', error.outcome);
+          }
+          if (error instanceof DatabaseError && error.code === 'DATABASE_OUTCOME_UNKNOWN' && error.cause) throw error.cause;
+          throw readCalendarRejection(error) ?? error;
+        }
+        throw new CalendarError('CALENDAR_OUTCOME_UNKNOWN');
+      },
+    });
+    // No valid signature, no transaction effect or native transport receipt.
+    const before = owned.db.serialize();
+    expect(() => writer.execute({ type: 'command', name: CALENDAR_SERIES_CHILD_EDIT_COMMAND, input: { actor: owned.actor }, idempotencyKey: 'unsigned-edit' }))
+      .toThrow(DatabaseError);
+    const limits = { maxResources: 16, maxParticipants: 100 };
+    const preflight = writer.execute({ type: 'query', name: CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT,
+      input: { actor: owned.actor, owner: owned.ownerRecord, requestId: 'signed-edit', edit: intent, limits } }).value as unknown as
+      { kind: 'fresh'; witness: CalendarSeriesChildEditWitness };
+    expect(preflight.kind).toBe('fresh');
+    const request = normalizeCalendarSeriesChildEditRequest(intent, () => ({ scopeId: owned.actor.scopeId, principal: owned.actor.principal, requestId: 'signed-edit' }));
+    const packet = owned.transport.sealChildEdit({ actor: owned.actor, owner: owned.ownerRecord, request, limits, witness: preflight.witness });
+    expect(() => owned.transport.assertPacketCurrent(packet)).not.toThrow();
+    refused(() => owned.transport.assertPacketCurrent({ ...packet }), 'CALENDAR_FORBIDDEN');
+    refused(() => writer.execute({ type: 'command', name: CALENDAR_SERIES_CHILD_EDIT_COMMAND,
+      input: { ...packet.envelope, logicalKey: 'tampered-edit' }, idempotencyKey: 'tampered-edit' }), 'CALENDAR_FORBIDDEN');
+    const clock = Date.now;
+    try {
+      Date.now = () => packet.envelope.expiresAtMs;
+      refused(() => owned.transport.assertPacketCurrent(packet), 'CALENDAR_FORBIDDEN');
+      refused(() => writer.execute({ type: 'command', name: CALENDAR_SERIES_CHILD_EDIT_COMMAND,
+        input: packet.envelope, idempotencyKey: packet.transportKey }), 'CALENDAR_FORBIDDEN');
+    } finally { Date.now = clock; }
+    const stale = owned.transport.sealChildEdit({ actor: owned.actor, owner: owned.ownerRecord, request, limits,
+      witness: { ...preflight.witness, digest: 'f'.repeat(64) } });
+    refused(() => writer.execute({ type: 'command', name: CALENDAR_SERIES_CHILD_EDIT_COMMAND,
+      input: stale.envelope, idempotencyKey: stale.transportKey }), 'CALENDAR_REVISION_CONFLICT');
+    expect(owned.db.serialize()).toEqual(before);
+    await expect(broker.editOne(authority, 'signed-edit', intent)).rejects.toMatchObject({ code: 'CALENDAR_FORBIDDEN' });
+    expect(dispatches).toBe(1); expect(finalChecks).toBe(1); expect(audit).toHaveLength(1);
+    expect(owned.db.serialize()).toEqual(before);
+    expect(await broker.reconcile(authority, 'signed-edit', intent)).toBeNull();
+    expect(writer.inspectAdmission().receipts.totalKeys).toBe(0);
+
+    revokeAtCommit = false; eligible = true;
+    await expect(broker.editOne(authority, 'signed-edit', intent)).rejects.toMatchObject({ code: 'CALENDAR_OUTCOME_UNKNOWN' });
+    expect(dispatches).toBe(2); expect(finalChecks).toBe(2); expect(audit).toHaveLength(2);
+    expect(owned.db.query('SELECT action FROM _synthetic_calendar_source_audit').all()).toEqual([{ action: 'calendar.series.child.replaced' }]);
+    const accepted = owned.db.serialize(), receipt = { operation: 'series.child.replaced', requestId: 'signed-edit', id: base.appointmentId, revision: 2 } as const;
+    eligible = false;
+    expect(await broker.reconcile(authority, 'signed-edit', intent)).toEqual(receipt);
+    expect(await broker.editOne(authority, 'signed-edit', intent)).toEqual(receipt);
+    expect(dispatches).toBe(2); expect(writer.inspectAdmission().receipts.totalKeys).toBe(1);
+    await expect(broker.reconcile(authority, 'signed-edit', { ...intent, template: { ...intent.template, title: 'Different intent' } }))
+      .rejects.toMatchObject({ code: 'CALENDAR_INTENT_CONFLICT' });
+    authorized = false;
+    await expect(broker.reconcile(authority, 'signed-edit', intent)).rejects.toMatchObject({ code: 'CALENDAR_FORBIDDEN' });
+    expect(owned.db.serialize()).toEqual(accepted);
+    // Once access is restored a withdrawal does not bind a new participant or
+    // require a new booking policy. It can return an ordinary accepted response.
+    authorized = true; loseAck = false;
+    const cancel = { operation: 'cancel', appointmentId: base.appointmentId, expectedChildRevision: 2 } as const;
+    expect(await broker.editOne(authority, 'signed-withdrawal', cancel)).toEqual({ operation: 'series.child.cancelled',
+      requestId: 'signed-withdrawal', id: base.appointmentId, revision: 3 });
+    expect(selected(owned, base.appointmentId).status).toBe('cancelled');
+    expect(await broker.reconcile(authority, 'signed-edit', intent)).toEqual(receipt);
+    expect(dispatches).toBe(3); expect(writer.inspectAdmission().receipts.totalKeys).toBe(2);
+  } finally {
+    stopAudit?.(); engine?.close(); runtime?.close(); f?.close(); sqlite.close();
+  }
+}, 45_000);

@@ -48,6 +48,8 @@ export interface RunDatabaseActorIfRequestedOptions {
   /** Private marker shared with the parent command factory. */
   readonly actorFlag?: string;
   readonly maxInFlight?: number;
+  /** Code-owned writer opt-in; readers never require this fence. */
+  readonly requireWriterCommitFence?: boolean;
   /** Default true: suppress path-bearing ambient events inside actor children. */
   readonly suppressAmbientObservability?: boolean;
 }
@@ -82,9 +84,10 @@ export async function runDatabaseActorIfRequested(
       { retryable: false, outcome: 'not-started' },
     );
   }
-  if (options.maxInFlight !== undefined
-    && (!Number.isSafeInteger(options.maxInFlight)
-      || options.maxInFlight <= 0)) {
+  if ((options.maxInFlight !== undefined
+      && (!Number.isSafeInteger(options.maxInFlight) || options.maxInFlight <= 0))
+    || (options.requireWriterCommitFence !== undefined
+      && typeof options.requireWriterCommitFence !== 'boolean')) {
     throw new DatabaseError(
       'DATABASE_CONFIG_INVALID',
       'Database actor launch configuration is invalid.',
@@ -106,6 +109,7 @@ export async function runDatabaseActorIfRequested(
       ...(options.maxInFlight === undefined
         ? {}
         : { maxInFlight: options.maxInFlight }),
+      requireWriterCommitFence: options.requireWriterCommitFence,
       ...(options.suppressAmbientObservability === undefined
         ? {}
         : {
@@ -146,6 +150,7 @@ export async function runDatabaseActorSubprocess(
       ...(options.maxInFlight === undefined
         ? {}
         : { maxInFlight: options.maxInFlight }),
+      requireWriterCommitFence: options.requireWriterCommitFence,
     });
     await created.server.run();
     return created;

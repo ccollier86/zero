@@ -12,8 +12,8 @@ export type MaterializationRow = Record<string, SQLQueryBindings>;
 export function insertMaterializationRow(db: Database, table: string, row: MaterializationRow, replace = false) {
   return db.run(`INSERT${replace ? ' OR REPLACE' : ''} INTO ${table}(${Object.keys(row).join(',')}) VALUES(${Object.keys(row).map(() => '?').join(',')})`, Object.values(row));
 }
-export function seriesMaterializationMemoryFixture(until = '021') {
-  const db = new Database(':memory:');
+export function seriesMaterializationMemoryFixture(until = '021', borrowed?: Database) {
+  const db = borrowed ?? new Database(':memory:');
   try {
     db.run('PRAGMA temp_store=MEMORY'); db.run('PRAGMA foreign_keys=ON');
     const migrate = (target = '021') => {
@@ -55,6 +55,6 @@ export function seriesMaterializationMemoryFixture(until = '021') {
       db.transaction(() => { insertMaterializationRow(db, t.runs, run); insertMaterializationRow(db, t.runState, state); insertMaterializationRow(db, t.receipts, receipt); })();
       return { run, state, receipt };
     };
-    return { db, scope, owner, principal, now, migrate, accept, begin, close: () => db.close() };
-  } catch (error) { db.close(); throw error; }
+    return { db, scope, owner, principal, now, migrate, accept, begin, close: () => { if (!borrowed) db.close(); } };
+  } catch (error) { if (!borrowed) db.close(); throw error; }
 }

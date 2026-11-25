@@ -15,6 +15,7 @@ import { calendarNow } from './hold-time';
 import { CalendarError } from './error';
 import type { CalendarOwnerRecord } from './owner-schema';
 import { inspectCalendarInitialSeriesCompilation, type CalendarInitialSeriesRequest, type CalendarInitialSeriesCompilation } from './series-source-writer';
+import { CALENDAR_SERIES_CHILD_EDIT_COMMAND, decodeCalendarSeriesChildEditFrame, type CalendarSeriesChildEditFrame } from './series-child-edit-wire';
 
 const DOMAIN = 'zero.calendar.native-transport-v1';
 const OPERATIONS = ['calendar.series.run.begin', 'calendar.series.run.stage', 'calendar.series.run.seal',
@@ -58,6 +59,11 @@ export interface CalendarInitialSeriesNativeEnvelope extends Omit<CalendarSeries
   };
 }
 export interface CalendarInitialSeriesNativePacket { readonly envelope: CalendarInitialSeriesNativeEnvelope; readonly transportKey: string }
+export interface CalendarSeriesChildEditEnvelope extends Omit<CalendarSeriesNativeEnvelope, 'kind' | 'command' | 'source'> {
+  readonly kind: 'calendar-series-child-edit-envelope-v1';
+  readonly command: typeof CALENDAR_SERIES_CHILD_EDIT_COMMAND;
+}
+export interface CalendarSeriesChildEditPacket { readonly envelope: CalendarSeriesChildEditEnvelope; readonly transportKey: string }
 export interface CalendarSeriesNativeTransport {
   readonly writerPolicy: CalendarSeriesNativeWriterPolicy;
   /** Code-owned controls only. Source capture must come from the native read boundary. */
@@ -73,10 +79,12 @@ export interface CalendarSeriesNativeTransport {
    * has no fabricated background session and cannot be reconstructed from JSON. */
   sealInitial(request: CalendarInitialSeriesRequest, compiled: CalendarInitialSeriesCompilation, owner: CalendarOwnerRecord,
     preparationTtlMs: number): CalendarInitialSeriesNativePacket;
+  /** This signer is private to the real request broker. No raw browser authority. */
+  sealChildEdit(frame: CalendarSeriesChildEditFrame): CalendarSeriesChildEditPacket;
   /** Fresh local work requires the exact minted packet, retaining its original
    * runtime-branded source/step engine proof. Copied envelopes are sufficient
    * only to reconcile a proven accepted receipt, never to authorize new work. */
-  assertPacketCurrent(packet: CalendarSeriesNativePacket): void;
+  assertPacketCurrent(packet: CalendarSeriesNativePacket | CalendarSeriesChildEditPacket): void;
   close(): void;
 }
 function forbidden(): never { throw new CalendarError('CALENDAR_FORBIDDEN'); }
@@ -149,7 +157,7 @@ export function createCalendarSeriesNativeTransport(input: CalendarSeriesNativeT
     policyGeneration: r.policyGeneration, keyId, verificationKey: secret.toString('hex'), maxAgeMs: r.maxAgeMs ?? 30_000 });
   let closed = false;
   const packetProofs = new WeakMap<object, () => void>();
-  const retain = (packet: CalendarSeriesNativePacket, assertCurrent: () => void): CalendarSeriesNativePacket => {
+  const retain = <P extends CalendarSeriesNativePacket | CalendarSeriesChildEditPacket>(packet: P, assertCurrent: () => void): P => {
     packetProofs.set(packet, assertCurrent); return packet;
   };
   const seal = (binding: CalendarSeriesCompilationBinding, command: CalendarSeriesNativeOperation, logicalInput: string, inputPayload: DatabaseSerializableValue): CalendarSeriesNativePacket => {
@@ -220,6 +228,25 @@ export function createCalendarSeriesNativeTransport(input: CalendarSeriesNativeT
       return Object.freeze({ envelope, transportKey: 'calendar-series-initial:' + createHash('sha256').update(keyId).update('\0')
         .update(frame.request.digest).update('\0').update(signature).digest('hex') });
     },
+    sealChildEdit(input) {
+      if (closed) return forbidden();
+      const frame = decodeCalendarSeriesChildEditFrame(input);
+      assertChildEditBinding(frame, selected);
+      const payload = cloneDatabaseSerializableValue(frame);
+      const issuedAtMs = calendarInteger(calendarNow(), 0, Number.MAX_SAFE_INTEGER - selected.maxAgeMs);
+      const body = { kind: 'calendar-series-child-edit-envelope-v1', command: CALENDAR_SERIES_CHILD_EDIT_COMMAND,
+        logicalKey: frame.request.requestId, keyId, issuedAtMs, expiresAtMs: issuedAtMs + selected.maxAgeMs, payload, payloadDigest: payloadHash(payload) } as const;
+      const signature = createHmac('sha256', secret).update(proofHash(body)).digest('hex');
+      const envelope = Object.freeze({ ...body, signature });
+      const transportKey = 'calendar-series-child-edit:' + createHash('sha256').update(keyId).update('\0').update(signature).digest('hex');
+      // The retained local packet is branded and deeply immutable. Keep the
+      // parent commit guard constant-time; the remote actor still verifies the
+      // entire signed payload before and after running the handler.
+      return retain(Object.freeze({ envelope, transportKey }), () => {
+        const now = calendarNow();
+        if (now < issuedAtMs || now >= envelope.expiresAtMs) return forbidden();
+      });
+    },
     assertPacketCurrent(packet) {
       if (closed) return forbidden();
       const proof = packet !== null && typeof packet === 'object' ? packetProofs.get(packet) : undefined;
@@ -227,6 +254,34 @@ export function createCalendarSeriesNativeTransport(input: CalendarSeriesNativeT
     },
     close() { if (closed) return; closed = true; secret.fill(0); },
   });
+}
+
+function assertChildEditBinding(frame: CalendarSeriesChildEditFrame, selected: CalendarSeriesNativeWriterPolicy) {
+  if (frame.owner.root_hash !== selected.rootHash || frame.owner.realm_fingerprint !== selected.realmFingerprint
+    || frame.witness.policyGeneration !== null && frame.witness.policyGeneration !== selected.policyGeneration) return forbidden();
+}
+
+/** The actor accepts the exact ephemeral parent packet, not JSON containing a
+ * plausible actor. Domain receipts are reconciled on a separate guarded read. */
+export function verifyCalendarSeriesChildEditEnvelope(writerPolicy: unknown, input: unknown): CalendarSeriesChildEditFrame {
+  const selected = policy(writerPolicy);
+  try {
+    const r = databaseOperationRecord(cloneDatabaseSerializableValue(input));
+    const fields = ['kind', 'command', 'logicalKey', 'keyId', 'issuedAtMs', 'expiresAtMs', 'payload', 'payloadDigest', 'signature'];
+    if (Object.keys(r).length !== fields.length || fields.some(field => !Object.hasOwn(r, field))
+      || r.kind !== 'calendar-series-child-edit-envelope-v1' || r.command !== CALENDAR_SERIES_CHILD_EDIT_COMMAND || r.keyId !== selected.keyId) return forbidden();
+    const issued = calendarInteger(r.issuedAtMs), expires = calendarInteger(r.expiresAtMs), now = calendarNow();
+    if (issued > now || expires <= now || expires <= issued || expires - issued > selected.maxAgeMs
+      || payloadHash(r.payload as DatabaseSerializableValue) !== r.payloadDigest) return forbidden();
+    const { signature: _signature, ...body } = r;
+    const expected = createHmac('sha256', Buffer.from(selected.verificationKey, 'hex'))
+      .update(proofHash(body as unknown as { payload: DatabaseSerializableValue })).digest();
+    if (!timingSafeEqual(expected, Buffer.from(hash(r.signature), 'hex'))) return forbidden();
+    const frame = decodeCalendarSeriesChildEditFrame(r.payload);
+    assertChildEditBinding(frame, selected);
+    if (r.logicalKey !== frame.request.requestId) return forbidden();
+    return frame;
+  } catch { return forbidden(); }
 }
 
 /** The actor reuses canonical initial-source admission only after verifying the
