@@ -20,12 +20,20 @@ import { calendarHash, calendarInteger, calendarJson, calendarKey, calendarRecor
 import { calendarSeriesNativeProfile, type CalendarSeriesNativeProfile } from './series-native-profile';
 
 export type CalendarSeriesNativeRead = 'calendar.series.run' | 'calendar.series.run.receipt';
+/** Trusted native execution lifetime. Historical settlement need not pass the
+ * policy/deadline for fresh booking, but still requires the actual attempt. */
+export interface CalendarSeriesNativeAttemptAuthority {
+  readonly signal: AbortSignal;
+  assertCurrent(): void;
+  assertFresh(): void;
+}
 export interface CalendarSeriesNativeOwnerDependencies {
   readonly profile?: CalendarSeriesNativeProfile;
   readonly owner: CalendarOwnerRecord;
   readonly transport: CalendarSeriesNativeTransport;
   readonly signal: AbortSignal;
   readonly participants?: Pick<CalendarParticipantDirectory, 'assertBindable'>;
+  readonly attempt?: CalendarSeriesNativeAttemptAuthority;
   assertOwnerCurrent(owner: CalendarOwnerRecord): void;
   assertSeriesPolicyCurrent(scope: ServiceDataScope, policyGeneration: string): void;
   execute<T>(kind: 'query' | 'command', name: string, input: DatabaseSerializableValue, options: {
@@ -74,11 +82,15 @@ export function createCalendarSeriesNativeOwner(dependencies: CalendarSeriesNati
     || !(dependencies.signal instanceof AbortSignal)) return notReady();
   const scope = trustedSystemServiceDataScope(scopeId === 'application' ? { scopeKind: 'application' } : { scopeKind: 'tenant', tenantId: scopeId.slice(7) });
   if (serviceDataScopeKey(scope) !== scopeId) return notReady();
-  const stop = new AbortController(), signal = AbortSignal.any([dependencies.signal, stop.signal]);
+  const attempt = dependencies.attempt;
+  if (attempt && (profile !== 'forward-child-append-v1' || !(attempt.signal instanceof AbortSignal)
+    || typeof attempt.assertCurrent !== 'function' || typeof attempt.assertFresh !== 'function')) return notReady();
+  const stop = new AbortController(), signal = AbortSignal.any([dependencies.signal, stop.signal, ...(attempt ? [attempt.signal] : [])]);
+  const checkAttempt = attempt?.assertCurrent.bind(attempt), checkFresh = attempt?.assertFresh.bind(attempt);
   const checkOwner = dependencies.assertOwnerCurrent.bind(dependencies), checkPolicy = dependencies.assertSeriesPolicyCurrent.bind(dependencies), execute = dependencies.execute.bind(dependencies);
   const directory = dependencies.participants, targetMethod = directory?.assertBindable, targets = targetMethod?.bind(directory);
-  const current = () => { signal.throwIfAborted(); synchronous(() => checkOwner(owner)); signal.throwIfAborted(); };
-  const policy = (generation: string) => { current(); synchronous(() => checkPolicy(scope, generation)); current(); };
+  const current = () => { signal.throwIfAborted(); synchronous(() => checkOwner(owner)); if (checkAttempt) synchronous(checkAttempt); signal.throwIfAborted(); };
+  const policy = (generation: string) => { current(); synchronous(() => checkPolicy(scope, generation)); if (checkFresh) synchronous(checkFresh); current(); };
   const targetGuard = (refs: readonly CalendarParticipantReference[]) => {
     if (!refs.length) return;
     if (dependencies.participants !== directory || directory?.assertBindable !== targetMethod) throw new CalendarError('CALENDAR_POLICY_STALE');
@@ -138,7 +150,7 @@ export function createCalendarSeriesNativeOwner(dependencies: CalendarSeriesNati
   const acceptInitial = async (authority: CalendarRequestAuthority, request: CalendarInitialSeriesRequest,
     compiled: CalendarInitialSeriesCompilation | undefined, preparationTtlMs: number): Promise<CalendarSeriesPlanAcceptance> => {
     current();
-    if (!(authority.signal instanceof AbortSignal)) return forbidden();
+    if (attempt || !(authority.signal instanceof AbortSignal)) return forbidden();
     synchronous(authority.guard.bind(authority));
     const facts = inspectCalendarInitialSeriesRequest(request), actor = authority.actor;
     if (serviceDataScopeKey(authority.scope) !== scopeId || !actor.manageAll

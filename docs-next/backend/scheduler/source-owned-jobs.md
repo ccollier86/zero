@@ -183,6 +183,19 @@ gate therefore preserves `JOBS_OUTCOME_UNKNOWN` once a write may have started;
 known completed transaction rejections keep their not-committed result. Reconcile
 the original key. Do not automatically replay unknown work with a new key.
 
+### Bounded native work over several one-off starts
+
+A source workflow that reports pending domain work is still terminal to the
+Jobs runner. The private [Calendar horizon worker](../calendar/qualification.md#durable-jobs-slices-for-a-retained-recurring-window-private-025)
+explicitly retains its original window and schedules the next bounded slice
+through the existing source-owned one-off API. Every slice has its own exact
+create key, while all slices retain the same Calendar run, frontier and
+deadline. Before mutating Calendar, a slice proves its exact Jobs occurrence
+and pinned Torrent instance. A lost create response uses the original receipt
+barrier plus its retained input and timing; it does not invent a replacement
+run. This is branch-source and MEMORY evidence, not automatic Calendar
+activation or a new generic recurrence engine.
+
 ## Capacity, evidence and upgrade
 
 Source work shares retained Jobs budgets: 10,000 schedules, 100,000 ordinary

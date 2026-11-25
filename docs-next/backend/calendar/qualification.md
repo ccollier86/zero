@@ -18,6 +18,51 @@ This is feature-branch evidence, not a release certificate. No calendar backend
 archive has been selected by normal `zero-update`, and no application deployment
 or data migration is authorized by these checks.
 
+## Durable Jobs slices for a retained recurring window: private 025
+
+A fixed, source-only Jobs definition starts a pinned Torrent workflow that
+materializes one bounded slice of a retained Calendar window. The Jobs input
+keeps the original run, publication, nominal and UTC endpoints, frontier,
+due instant and expiry. The worker checks the actual scoped Torrent instance
+and the exact Jobs start evidence; a direct workflow start with the same
+principal, graph and input does not qualify.
+
+One attempt can make at most eight native Calendar commands. When more work
+remains, it first submits the next one-off Jobs schedule with a deterministic
+key for the same run and the next ordinal. An unknown create acknowledgment
+is reconciled against that original key and its retained admission. No service
+leases are held across the handoff. The workflow result distinguishes a
+scheduled continuation from a published window, an exhausted source and a
+review outcome. It never extends the original due/expiry or treats thirty-two
+slices as an unlimited retry loop.
+
+Calendar checks the original run before loading or compiling the source.
+The fixed actor's existing-only source projection rechecks the selected
+frontier and keeps earlier realm fingerprints and migration identities
+unchanged. A verified stale or expired active window can withdraw its own
+work under its original run identity; a late accepted publication can be
+reconciled without fresh source policy or the recurrence engine. Review
+does not imply unresolved native claims or physical work have drained.
+The attempt must match the exact Calendar owner, and a cleanup operation must
+match the original run kind, deadline, and checkpoint and exception identity.
+
+The combined SQLite MEMORY fixture runs actual source Jobs, two sealed
+Torrent slices and the signed Calendar writer. It publishes once and
+preserves the moved occurrence. Targeted tests separately cover lost create
+acknowledgments, direct-lookalike refusal, deadline and policy changes, and
+engine-free cleanup and terminal replay. After the final owner and retirement
+checks, 22 focused tests passed, with 4,673 assertions. The no-emit check
+reported zero diagnostics across 2,608 files. The MEMORY transport simulates the
+parent-side authorization and physical placement. File-backed restart and
+physical stop/drain qualification remain separate: the parent attempt guard
+fences dispatch, and a runtime callback is not a durable cross-process
+revocation guarantee for a command already admitted to an actor.
+
+The path admits only a retained window supplied by trusted native composition.
+It does not discover due series, install a production source hydrator, start a
+new timer or enable public routes or normal application startup. It does not
+certify sparse UTC availability or ship through `zero-update`.
+
 ## Forward-only recurring append after edits: private 025
 
 The fixed `forward-child-append-v1` profile can extend a timed series
@@ -54,9 +99,9 @@ for the production code and new or changed test files.
 
 The ordinary Calendar realm remains 019. Neither a historical 022 issuer nor
 an edit-only 024 attachment authorizes this append. The profile has no public
-config, schedule job registration or automatic adoption. Separate work remains
-for real-file actor/Guardian recovery, durable Jobs activation, DST-aware sparse
-coverage, future/all edits and exact-package qualification.
+config or automatic adoption. The private Jobs worker above uses this writer;
+managed activation, real-file actor/Guardian recovery, DST-aware sparse
+coverage, future/all edits and exact-package qualification remain separate.
 
 ## Adopted recurring occurrence: signed private 024
 

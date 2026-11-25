@@ -1,8 +1,8 @@
 /** Fixed private025 profile. No application configuration selects this realm. */
-import { defineDatabaseRealm } from '../databases/database-realm';
+import { defineDatabaseRealm, type DatabaseReadQueryHandler } from '../databases/database-realm';
 import type { DatabaseSerializableValue } from '../databases/database-operations';
 import type { DatabaseWriterAdmissionDefinition } from '../databases/database-writer-admission';
-import { calendarCommand, CalendarError } from './error';
+import { calendarCommand, calendarRead, CalendarError } from './error';
 import { CALENDAR_SERIES_FORWARD_APPEND_MIGRATION, CALENDAR_SERIES_FORWARD_APPEND_TABLES, calendarSeriesForwardAppendTables } from './realm-series-forward-append-migration';
 import { calendarSeriesAdoptedEditRealm as prior } from './series-adopted-edit-realm';
 import { calendarSeriesChildEditRealm } from './series-child-edit-realm';
@@ -11,9 +11,15 @@ import { runAdmittedCalendarSeriesChildEdit } from './series-child-edit-writer';
 import { verifyCalendarSeriesChildEditEnvelope } from './series-native-transport';
 import { beginCalendarSeriesForwardMaterialization, stageCalendarSeriesForwardMaterialization } from './series-materialization-writer';
 import { sealCalendarSeriesForwardMaterialization, publishCalendarSeriesForwardMaterialization } from './series-materialization-publication';
+import { CALENDAR_SERIES_FORWARD_SOURCE_KIND, CALENDAR_SERIES_FORWARD_SOURCE_QUERY, readCalendarSeriesForwardSourceProjection } from './series-forward-source-projection';
+import { calendarRecord } from './validation';
 
 const tables = calendarSeriesForwardAppendTables();
 const previousAdmission = prior.writerAdmission!;
+const readRun: DatabaseReadQueryHandler = (context, value) => calendarRead(() => {
+  if (calendarRecord(value).kind !== CALENDAR_SERIES_FORWARD_SOURCE_KIND) return prior.queries[CALENDAR_SERIES_FORWARD_SOURCE_QUERY]!(context, value);
+  return readCalendarSeriesForwardSourceProjection(context, value, calendarSeriesForwardAppendRealm.fingerprint) as unknown as DatabaseSerializableValue;
+});
 const admission: DatabaseWriterAdmissionDefinition = Object.freeze<DatabaseWriterAdmissionDefinition>({
   id: 'zero.calendar.series.children.forward-append.native.v1',
   normalizeBinding: previousAdmission.normalizeBinding,
@@ -47,5 +53,6 @@ export const calendarSeriesForwardAppendRealm = defineDatabaseRealm({
       return runAdmittedCalendarSeriesChildEdit(context, frame);
     }) as unknown as DatabaseSerializableValue,
   },
-  queries: { ...prior.queries, [CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT]: calendarSeriesChildEditRealm.queries[CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT]! },
+  queries: { ...prior.queries, [CALENDAR_SERIES_FORWARD_SOURCE_QUERY]: readRun,
+    [CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT]: calendarSeriesChildEditRealm.queries[CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT]! },
 });

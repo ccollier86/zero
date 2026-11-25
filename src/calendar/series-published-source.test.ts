@@ -2,17 +2,20 @@
  * physical actor, durable Jobs installation or UTC coverage qualification. */
 import { expect, spyOn, test } from 'bun:test';
 import { createDatabaseReadQuerySession, withDatabaseReadQuerySession } from '../databases/database-read-query-capability';
+import { cloneDatabaseSerializableValue } from '../databases/database-operations';
+import { runDatabaseRealmQuery } from '../databases/database-realm';
 import { Migrator } from '../migrations/migrator';
 import { captureCalendarSeriesCompilationSource, compileCalendarSeriesBatch, continueCalendarSeriesCompilationWindow,
   restoreCalendarSeriesCompilationCursor } from './series-compilation';
 import { CALENDAR_SERIES_FORWARD_APPEND_TABLES as forward } from './realm-series-forward-append-migration';
 import { calendarSeriesChildrenRealm } from './series-children-realm';
 import { calendarSeriesForwardAppendRealm as forwardRealm } from './series-forward-append-realm';
+import { CALENDAR_SERIES_FORWARD_SOURCE_QUERY, calendarSeriesForwardSourceProjectionInput } from './series-forward-source-projection';
 import { createCalendarSeriesForwardPublishedSourceReader, createCalendarSeriesPublishedSourceReader,
   type CalendarSeriesForwardPublishedFrontier, type CalendarSeriesPublishedWindow } from './series-native-source';
 import { CALENDAR_SERIES_SELECTED_PROJECTION_ROW_LIMIT } from './series-projection-budgets';
 import { calendarJson } from './validation';
-import { CalendarError, type CalendarErrorCode } from './error';
+import { CalendarError, readCalendarRejection, type CalendarErrorCode } from './error';
 import { seriesMaterializationWriterFixture as fixture } from './test-support/series-materialization-writer-fixture';
 
 function publish(f: ReturnType<typeof fixture>, rowLimit?: number) {
@@ -146,6 +149,22 @@ test('the fixed 025 reader detaches the actual view and continuation frontier wi
     expect(result.snapshot.preparationId).toBe(window.runId);
     expect(result.snapshot.preparationExpiresAtMs).toBe(window.expiresAtMs);
     expect(Object.isFrozen(result.frontier)).toBe(true); expect(Object.isFrozen(result.continuation.checkpoint)).toBe(true);
+    // The private tagged branch reuses the historical registered name. There
+    // is no new actor query capability and no change to accepted owner tuples.
+    expect(forwardRealm.fingerprint).toBe('sha256:73e8db600b9cf4a8651eee61a5f870bd3159d2f189b317004c131a1e9b566bec');
+    const projectedInput = calendarSeriesForwardSourceProjectionInput(f.ownerRecord, f.snapshot.policyGeneration, window, forwardRealm.fingerprint);
+    const runActorQuery = (input: Parameters<typeof runDatabaseRealmQuery>[3]) => {
+      try { return withDatabaseReadQuerySession(createDatabaseReadQuerySession(f.db), context => runDatabaseRealmQuery(forwardRealm, context,
+        CALENDAR_SERIES_FORWARD_SOURCE_QUERY, input)); }
+      catch (error) { throw readCalendarRejection(error) ?? error; }
+    };
+    expect(runActorQuery(projectedInput)).toEqual(cloneDatabaseSerializableValue(result));
+    expect(runActorQuery({ scopeId: f.ownerRecord.scope_id, ownerId: f.ownerRecord.owner_id, seriesId: window.seriesId, runId: f.runId }))
+      .toMatchObject({ status: 'known' });
+    rejects(() => runActorQuery({ ...projectedInput, legacy: true }), 'CALENDAR_INPUT_INVALID');
+    rejects(() => runActorQuery({ ...projectedInput, owner: { ...projectedInput.owner,
+      realm_fingerprint: calendarSeriesChildrenRealm.fingerprint } }), 'CALENDAR_FORBIDDEN');
+    rejects(() => runActorQuery({ ...projectedInput, window: { ...projectedInput.window, createdAtMs: 1, expiresAtMs: 2 } }), 'CALENDAR_NOT_READY');
     expect(checks).toBe(2); expect(f.db.serialize()).toEqual(before);
   } finally {
     if (temporal) Object.defineProperty(globalThis, 'Temporal', temporal); else Reflect.deleteProperty(globalThis, 'Temporal');

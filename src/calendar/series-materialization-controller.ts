@@ -56,12 +56,17 @@ function parsed(value: unknown): Record<string, unknown> {
  * physical scope remain mandatory; published occupancy is never withdrawn. */
 export async function settleCalendarSeriesMaterialization(owner: CalendarSeriesNativeOwner, input: {
   readonly seriesId: string; readonly runId: string; readonly maxCommands?: number; readonly window?: CalendarSeriesMaterializationWindow;
+  /** Optional exact retained Jobs identity: checked before touching working rows. */
+  readonly horizon?: Readonly<{ expiresAtMs: number; initialProgressDigest: string; exceptionRevision: number }>;
 }): Promise<CalendarSeriesMaterializationSettlement> {
-  const r = calendarRecord(cloneDatabaseSerializableValue(input), ['seriesId', 'runId', 'maxCommands', 'window']);
+  const r = calendarRecord(cloneDatabaseSerializableValue(input), ['seriesId', 'runId', 'maxCommands', 'window', 'horizon']);
   const seriesId = calendarKey(r.seriesId), runId = calendarKey(r.runId), maximum = calendarInteger(r.maxCommands ?? 32, 0, 256);
   const window = r.window === undefined ? undefined : calendarRecord(r.window,
     ['runId', 'sourcePublicationId', 'windowFromMs', 'windowUntilMs', 'nominalFrom', 'nominalUntil']);
-  if (window && calendarKey(window.runId) !== runId) return invalid();
+  const horizon = r.horizon === undefined ? undefined : calendarRecord(r.horizon, ['expiresAtMs', 'initialProgressDigest', 'exceptionRevision']);
+  if (window && calendarKey(window.runId) !== runId || horizon && !window) return invalid();
+  const expected = horizon && { expiresAtMs: calendarInteger(horizon.expiresAtMs, 1), initialProgressDigest: hash(horizon.initialProgressDigest),
+    exceptionRevision: calendarInteger(horizon.exceptionRevision) };
   let commands = 0;
   for (;;) {
     owner.assertCurrent();
@@ -78,6 +83,9 @@ export async function settleCalendarSeriesMaterialization(owner: CalendarSeriesN
       || run.window_until_ms !== window.windowUntilMs || run.nominal_from !== window.nominalFrom || run.nominal_until !== window.nominalUntil)) {
       throw new CalendarError('CALENDAR_REVISION_CONFLICT');
     }
+    if (expected && (run.kind !== 'horizon' || run.expires_ms !== expected.expiresAtMs || run.source_preparation_id !== null
+      || run.base_source_publication_id !== run.source_publication_id || run.initial_progress_digest !== expected.initialProgressDigest
+      || parsed(run.source_binding_json).exceptionRevision !== expected.exceptionRevision)) throw new CalendarError('CALENDAR_REVISION_CONFLICT');
     if (head.state !== 'published' && head.state !== 'aborted') {
       if (!['preparing', 'blocked', 'sealed'].includes(String(head.state))) return invalid();
       return Object.freeze({ state: 'active', runId, commands, revision, cleanupPending: observed.cleanupPending });

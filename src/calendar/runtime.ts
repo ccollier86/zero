@@ -23,14 +23,16 @@ import type { ResolvedCalendarPersistenceConfig } from './persistence-config';
 import { calendarRealm } from './realm';
 import type { DatabaseRealm } from '../databases/database-realm';
 import type { CalendarSeriesNativeTransport } from './series-native-transport';
-import { createCalendarSeriesNativeOwner, type CalendarSeriesNativeOwner, type CalendarSeriesNativeOwnerDependencies } from './series-runtime-owner';
+import { createCalendarSeriesNativeOwner, type CalendarSeriesNativeAttemptAuthority, type CalendarSeriesNativeOwner,
+  type CalendarSeriesNativeOwnerDependencies } from './series-runtime-owner';
 import type { CalendarParticipantDirectory } from './participants-directory';
 import { calendarActor, calendarSelection, CALENDAR_LIMITS } from './realm-model';
+import { calendarNow } from './hold-time';
 import { CALENDAR_DEFAULT_LIFECYCLE_POLICY, calendarLifecyclePolicyFields, requireCalendarLifecycleManager } from './lifecycle-model';
 import type { CalendarServiceBroker } from './service';
 import { calendarAppointmentTypeInput, calendarAppointmentTypePageQuery, calendarAppointmentTransportInput, calendarLocationInput, calendarPageQuery, calendarRange, calendarDateRange, calendarResourcePageQuery, calendarVisitLocationQuery } from './service-validation';
 import { normalizeCalendarInstant, normalizeCalendarTimeZone } from './time';
-import { calendarHash, calendarInteger, calendarKey, calendarRecord, calendarScope, calendarText, calendarValue } from './validation';
+import { calendarHash, calendarInteger, calendarJson, calendarKey, calendarRecord, calendarScope, calendarText, calendarValue } from './validation';
 import { calendarParticipantReferences, requireCalendarParticipantManager } from './participant-bindings';
 import { calendarIntegrationInput, calendarIntegrationOptions, type CalendarIntegrationCommandOptions,
   type CalendarIntegrationOwner, type CalendarIntegrationReadOptions } from './integration-runtime';
@@ -42,6 +44,9 @@ import { normalizeCalendarAppointmentOverride, normalizeCalendarOverrideGrant } 
 import { calendarSeriesNativeProfile, type CalendarSeriesNativeProfile } from './series-native-profile';
 import type { CalendarSeriesChildEditBroker } from './series-child-edit-broker';
 import type { CalendarSeriesOwnerAttachmentTransition } from './series-owner-attachment';
+import type { CalendarSeriesForwardPublishedSourceSnapshot, CalendarSeriesPublishedWindow } from './series-native-source';
+import type { CalendarSeriesHorizonAttemptAuthority, CalendarSeriesHorizonSliceResult } from './series-horizon-jobs';
+import type { CalendarSeriesHorizonJobInput } from './series-horizon-job-input';
 
 type AdoptedOwnerReader = (owner: CalendarOwnerRecord, expected?: CalendarSeriesOwnerAttachmentTransition) => CalendarSeriesOwnerAttachmentTransition | null;
 
@@ -464,7 +469,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
 
   /** @internal Native series only. The facade is never returned by the request
    * Calendar service. Reuses this provider's exact physical coordinator/root. */
-  forSeriesOwner(owner: CalendarOwnerRecord): CalendarSeriesNativeOwner {
+  forSeriesOwner(owner: CalendarOwnerRecord, attempt?: CalendarSeriesNativeAttemptAuthority): CalendarSeriesNativeOwner {
     const setup = this.options.series;
     if (!setup || !this.options.authority.actorContext) throw new CalendarError('CALENDAR_NOT_READY');
     this.assertIntegrationOwner(owner);
@@ -478,6 +483,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
         operation.finalCommitGuard ? this.guard(operation.finalCommitGuard, signal) : undefined);
     });
     return createCalendarSeriesNativeOwner({ owner: selected, transport: setup.transport, signal: this.stop.signal, profile: setup.profile,
+      ...(attempt ? { attempt } : {}),
       ...(setup.participants ? { participants: setup.participants } : {}),
       assertOwnerCurrent: value => { this.assertIntegrationOwner(value); },
       assertSeriesPolicyCurrent: (scope, generation) => setup.assertSeriesPolicyCurrent(scope, generation),
@@ -505,6 +511,84 @@ export class CalendarRuntime implements CalendarServiceBroker {
         this.guard(options.guard, options.signal), undefined, false, options.signal)),
       command: (name, input, options) => this.track(() => this.execute(selected, 'command', name, input, this.guard(options.guard, options.signal),
         options.requestId, false, options.signal, this.guard(options.finalCommitGuard, options.signal))),
+    });
+  }
+
+  /** @internal Managed 025 only. The caller retains the original Jobs window
+   * and its live authority; neither a callback nor a raw query crosses IPC.
+   * The detached snapshot returns only after the existing writer lease ends. */
+  readSeriesForwardSource(owner: CalendarOwnerRecord, window: CalendarSeriesPublishedWindow,
+    authority: { readonly signal: AbortSignal; assertCurrent(): void }): Promise<CalendarSeriesForwardPublishedSourceSnapshot> {
+    return this.track(async () => {
+      const setup = this.options.series, actorContext = this.options.authority.actorContext;
+      if (setup?.profile !== 'forward-child-append-v1' || !actorContext) throw new CalendarError('CALENDAR_NOT_READY');
+      const authoritySignal = authority.signal;
+      if (!(authoritySignal instanceof AbortSignal) || typeof authority.assertCurrent !== 'function') throw new CalendarError('CALENDAR_CONFIG_INVALID');
+      const assertCurrent = authority.assertCurrent.bind(authority);
+      const signal = AbortSignal.any([this.stop.signal, authoritySignal]);
+      const selected = Object.freeze({ ...owner });
+      const retainedWindow = calendarValue(window) as unknown as CalendarSeriesPublishedWindow;
+      const scope = trustedSystemServiceDataScope(selected.scope_id === 'application' ? { scopeKind: 'application' }
+        : { scopeKind: 'tenant', tenantId: calendarScope(selected.scope_id).slice(7) });
+      const generation = setup.transport.writerPolicy.policyGeneration;
+      const guard = this.guard(() => {
+        actorContext.assertSystemHandle(this.options.system);
+        assertDatabaseFileAuthorityCommitAdmission(this.options.system, this.options.authority.coordinator);
+        this.assertIntegrationOwner(selected);
+        const admitted: unknown = assertCurrent();
+        if (admitted !== undefined) return admitted;
+        const eligible: unknown = setup.assertSeriesPolicyCurrent(scope, generation);
+        if (eligible !== undefined) return eligible;
+        signal.throwIfAborted();
+        return undefined;
+      }, signal);
+      guard();
+      const { CALENDAR_SERIES_FORWARD_SOURCE_QUERY, calendarSeriesForwardSourceProjectionInput } = await import('./series-forward-source-projection');
+      guard();
+      const input = calendarSeriesForwardSourceProjectionInput(selected, generation, retainedWindow, this.realm.fingerprint);
+      const readGuard = () => {
+        guard();
+        const now = calendarNow();
+        if (now < input.window.createdAtMs || now >= input.window.expiresAtMs) throw new CalendarError('CALENDAR_NOT_READY');
+      };
+      readGuard();
+      const projected = await this.executePrivate<CalendarSeriesForwardPublishedSourceSnapshot>(selected, 'query', CALENDAR_SERIES_FORWARD_SOURCE_QUERY,
+        input, readGuard, undefined, false, signal);
+      // executePrivate has released the pinned native lease. Repeat the
+      // caller's guard before exposing actionable compilation data.
+      readGuard();
+      const r = calendarRecord(projected, ['snapshot', 'continuation', 'frontier']);
+      const snapshot = calendarRecord(r.snapshot), frontier = calendarRecord(r.frontier);
+      calendarRecord(r.continuation);
+      if (snapshot.scopeId !== selected.scope_id || snapshot.ownerId !== selected.owner_id || snapshot.rootHash !== selected.root_hash
+        || snapshot.realmFingerprint !== selected.realm_fingerprint || snapshot.policyGeneration !== generation || snapshot.seriesId !== input.window.seriesId
+        || snapshot.preparationId !== input.window.runId || snapshot.basePublicationId !== input.window.sourcePublicationId
+        || snapshot.preparationExpiresAtMs !== input.window.expiresAtMs || snapshot.exceptionRevision !== frontier.exceptionRevision) {
+        throw new CalendarError('CALENDAR_STATE_INVALID');
+      }
+      return projected;
+    });
+  }
+
+  /** @internal One exact Jobs/Torrent attempt against the existing, fixed
+   * series owner. This never registers Jobs, schedules a timer or enables a route. */
+  runSeriesHorizonSlice(owner: CalendarOwnerRecord, input: CalendarSeriesHorizonJobInput,
+    attempt: CalendarSeriesHorizonAttemptAuthority): Promise<CalendarSeriesHorizonSliceResult> {
+    return this.track(async () => {
+      const setup = this.options.series;
+      if (setup?.profile !== 'forward-child-append-v1') throw new CalendarError('CALENDAR_NOT_READY');
+      if (calendarJson(attempt.owner) !== calendarJson(owner)) throw new CalendarError('CALENDAR_FORBIDDEN');
+      const { runCalendarSeriesHorizonSlice } = await import('./series-horizon-task');
+      const native = this.forSeriesOwner(owner, attempt);
+      try {
+        native.assertCurrent();
+        return await runCalendarSeriesHorizonSlice({ owner: native, transport: setup.transport, authority: attempt,
+          limits: { maxResources: this.options.config.maxResources, maxParticipants: this.options.config.maxParticipants },
+          readSource: window => this.readSeriesForwardSource(native.owner, window, {
+            signal: native.signal, assertCurrent: () => attempt.assertFresh(),
+          }),
+        }, input);
+      } finally { native.close(); }
     });
   }
 

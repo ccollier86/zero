@@ -22,11 +22,15 @@ import { readCalendarSeriesChildTarget } from './series-child-reader';
 import { readCalendarSelectedSeriesOccupancy } from './series-children-occupancy';
 import { captureCalendarSeriesCompilationSource } from './series-compilation';
 import { calendarSeriesForwardAppendRealm as realm } from './series-forward-append-realm';
+import { CALENDAR_SERIES_FORWARD_SOURCE_QUERY, calendarSeriesForwardSourceProjectionInput } from './series-forward-source-projection';
+import type { CalendarSeriesHorizonJobInput } from './series-horizon-job-input';
+import type { CalendarSeriesHorizonAttemptAuthority, CalendarSeriesHorizonJobResult } from './series-horizon-jobs';
+import { runCalendarSeriesHorizonSlice } from './series-horizon-task';
 import {
   createCalendarSeriesMaterializationController, settleCalendarSeriesMaterialization,
   type CalendarSeriesMaterializationWindow,
 } from './series-materialization-controller';
-import { createCalendarSeriesForwardPublishedSourceReader, type CalendarSeriesPublishedWindow } from './series-native-source';
+import { createCalendarSeriesForwardPublishedSourceReader, type CalendarSeriesForwardPublishedSourceSnapshot, type CalendarSeriesPublishedWindow } from './series-native-source';
 import { CALENDAR_SERIES_SELECTED_PROJECTION_ROW_LIMIT } from './series-projection-budgets';
 import { createCalendarSeriesNativeOwner, type CalendarSeriesNativeOwnerDependencies } from './series-runtime-owner';
 import { seriesMaterializationWriterFixture } from './test-support/series-materialization-writer-fixture';
@@ -98,14 +102,16 @@ function fixture(options: { resources?: number; count?: number } = {}) {
     };
     const ownerCurrent = (current: typeof f.ownerRecord) => { expect(current).toEqual(f.ownerRecord); };
     const policyCurrent = (generation: string) => { expect(generation).toBe(f.snapshot.policyGeneration); };
-    const owner = nativeOwner = createCalendarSeriesNativeOwner({ profile: 'forward-child-append-v1', owner: f.ownerRecord,
+    const makeOwner = (attempt?: CalendarSeriesHorizonAttemptAuthority) => createCalendarSeriesNativeOwner({ profile: 'forward-child-append-v1', owner: f.ownerRecord,
       transport: f.transport, signal: stop.signal, assertOwnerCurrent: ownerCurrent,
       assertSeriesPolicyCurrent: (_scope, value) => policyCurrent(value),
+      ...(attempt ? { attempt } : {}),
       async execute<T>(...args: Parameters<CalendarSeriesNativeOwnerDependencies['execute']>): Promise<T> {
         const [kind, name, input, op] = args; op.guard();
         return (kind === 'query' ? query(name, input) : command(name, input, op)) as T;
       },
     });
+    const owner = nativeOwner = makeOwner();
     const scope = trustedSystemServiceDataScope({ scopeKind: 'tenant', tenantId: f.actor.scopeId.slice(7) });
     const authority: CalendarRequestAuthority = { actor: f.actor, scope, signal: stop.signal, guard() {}, async confirm() { this.guard(); } };
     const edits = createCalendarSeriesChildEditBroker({ owner: f.ownerRecord, transport: f.transport, signal: stop.signal, limits,
@@ -138,7 +144,29 @@ function fixture(options: { resources?: number; count?: number } = {}) {
       const window = { runId, sourcePublicationId: retained.sourcePublicationId, nominalFrom: from, nominalUntil: until,
         windowFromMs: day(from), windowUntilMs: day(until), ...patch };
       const controller = () => createCalendarSeriesMaterializationController({ owner, transport: f.transport, source, window, continuation: sourceRead.continuation });
-      return { ...sourceRead, window, run: (maxCommands = 32) => controller().run({ maxCommands }) };
+      const job: CalendarSeriesHorizonJobInput = { kind: 'calendar-series-horizon-v1', seriesId: retained.seriesId, window,
+        createdAtMs: retained.createdAtMs, dueAtMs: retained.createdAtMs, expiresAtMs: retained.expiresAtMs, slice: 0,
+        frontier: { headId: sourceRead.continuation.headId, headRevision: sourceRead.continuation.headRevision,
+          progressDigest: sourceRead.continuation.progressDigest, viewId: sourceRead.frontier.viewId, pointerRevision: sourceRead.frontier.pointerRevision,
+          contentRevision: sourceRead.frontier.contentRevision, exceptionRevision: sourceRead.frontier.exceptionRevision } };
+      return { ...sourceRead, window, job, run: (maxCommands = 32) => controller().run({ maxCommands }) };
+    };
+    const runJob = async (input: CalendarSeriesHorizonJobInput,
+      options: { now?: number; forbidSource?: boolean; authority?: CalendarSeriesHorizonAttemptAuthority } = {}) => {
+      const attempt = options.authority ?? { owner: f.ownerRecord, signal: stop.signal, assertCurrent() {}, assertFresh() {
+        if (options.forbidSource) throw new Error('Terminal or expired work attempted fresh Calendar authority.');
+      } };
+      const bounded = makeOwner(attempt);
+      try {
+        return await runCalendarSeriesHorizonSlice({ owner: bounded, transport: f.transport, limits, authority: attempt,
+          ...(options.now === undefined ? {} : { now: () => options.now! }),
+          async readSource(window) {
+            attempt.assertFresh();
+            return query(CALENDAR_SERIES_FORWARD_SOURCE_QUERY, calendarSeriesForwardSourceProjectionInput(f.ownerRecord, f.snapshot.policyGeneration,
+              window, realm.fingerprint)) as unknown as CalendarSeriesForwardPublishedSourceSnapshot;
+          },
+        }, input);
+      } finally { bounded.close(); }
     };
     const retire = async (runId: string) => {
       await owner.retire({ runId, seriesId: f.snapshot.seriesId, expectedRevision: state(runId)!.revision, logicalKey: `abort-${runId}`, limit: 1 });
@@ -152,7 +180,7 @@ function fixture(options: { resources?: number; count?: number } = {}) {
       expect(runDatabaseRealmCommand(realm, appRuntime.db, name, previous.input, f.transport.writerPolicy as never)).toEqual({ ok: true, value: previous.result });
     };
     function refusePublish(observe: () => void) { refuseNextPublish = observe; }
-    return { f, owner, rows, state, identity, child, occupancy, move, cancel, snapshot, horizon, retire, replay, refusePublish, calls, close };
+    return { f, owner, rows, state, identity, child, occupancy, move, cancel, snapshot, horizon, retire, replay, refusePublish, calls, runJob, close };
   } catch (error) { close(); throw error; }
 }
 
@@ -307,3 +335,102 @@ test('025 cannot advance an old exception epoch after staging but the exact rece
     expect(f.f.db.query('PRAGMA foreign_key_check').all()).toEqual([]);
   } finally { f.close(); }
 }, 60_000);
+
+test('a scheduled Calendar slice retires only its stale or expired original run and reconciles publication without fresh authority', async () => {
+  const subject = fixture();
+  try {
+    const first = subject.identity(jan1), second = subject.identity(jan2);
+    await subject.move('horizon-slice-first-exception', first, 1, jan1, 14);
+    const stale = subject.horizon('horizon-slice-staled', jan3, jan4);
+    expect(await stale.run(2)).toMatchObject({ state: 'pending' });
+    expect(subject.rows(n.claims)).toHaveLength(2);
+    await subject.cancel('horizon-slice-second-exception', second, 1);
+    const originalHead = subject.rows(n.continuationHeads);
+    expect(await subject.runJob(stale.job)).toEqual({ state: 'needs-review', reason: 'stale' });
+    expect(subject.state(stale.window.runId)).toMatchObject({ state: 'aborted' });
+    expect(subject.rows(n.claims)).toEqual([]);
+    expect(subject.rows(n.continuationHeads)).toEqual(originalHead);
+
+    const expired = subject.horizon('horizon-slice-expired', jan3, jan4);
+    expect(await expired.run(2)).toMatchObject({ state: 'pending' });
+    const beforeWrongDeadline = subject.snapshot(), wrongDeadline = expired.job.expiresAtMs - 1;
+    await expect(subject.runJob({ ...expired.job, expiresAtMs: wrongDeadline }, { now: wrongDeadline, forbidSource: true }))
+      .rejects.toMatchObject({ code: 'CALENDAR_REVISION_CONFLICT' });
+    expect(subject.snapshot()).toEqual(beforeWrongDeadline);
+    expect(await subject.runJob(expired.job, { now: expired.job.expiresAtMs, forbidSource: true })).toEqual({ state: 'needs-review', reason: 'expired' });
+    expect(subject.state(expired.window.runId)).toMatchObject({ state: 'aborted' });
+    expect(subject.rows(n.claims)).toEqual([]);
+    expect(subject.rows(n.continuationHeads)).toEqual(originalHead);
+
+    const fresh = subject.horizon('horizon-slice-current', jan3, jan4);
+    const beforeForeign = subject.snapshot();
+    await expect(subject.runJob(fresh.job, { authority: { owner: { ...subject.owner.owner, owner_id: 'synthetic-foreign-owner' },
+      signal: subject.owner.signal, assertCurrent() {}, assertFresh() {},
+    } })).rejects.toMatchObject({ code: 'CALENDAR_FORBIDDEN' });
+    expect(subject.snapshot()).toEqual(beforeForeign);
+    expect(await subject.runJob(fresh.job)).toEqual({ state: 'published' });
+    const published = subject.snapshot();
+    expect(await subject.runJob(fresh.job, { now: fresh.job.expiresAtMs, forbidSource: true })).toEqual({ state: 'published' });
+    expect(subject.snapshot()).toEqual(published);
+    expect(subject.child(first)).toMatchObject({ booking: { interval: { startAt: slot(jan1, 14) } } });
+    expect(subject.child(second).status).toBe('cancelled');
+    expect(subject.rows(n.receipts).filter(row => row.run_id === fresh.window.runId && row.phase === 'publish')).toHaveLength(1);
+    expect(subject.f.db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally { subject.close(); }
+}, 60_000);
+
+test('native Jobs starts real Torrent slices that extend one signed 025 series and publish exactly once', async () => {
+  const [{ memorySourceJobsFixture, untilMemoryJobs }, { createTrustedJobSource }, { jobSourceId, jobSourcePrincipal }, horizonJobs] =
+    await Promise.all([import('../jobs/test-support/memory-source-fixture'), import('../jobs/source-authority'),
+      import('../jobs/source-model'), import('./series-horizon-jobs')]);
+  const subject = fixture({ resources: 8, count: 30 });
+  let scheduling: Awaited<ReturnType<typeof memorySourceJobsFixture>> | undefined;
+  try {
+    const moved = subject.identity(jan1);
+    await subject.move('jobs-native-retained-exception', moved, 1, jan1, 14);
+    const planned = subject.horizon('jobs-native-retained-run', jan3, '2030-01-23'), work = planned.job;
+    let execute: Parameters<typeof horizonJobs.registerCalendarSeriesHorizonWorkflow>[1] | undefined;
+    const memory = scheduling = await memorySourceJobsFixture({ tenancy: 'multi', nativeWriter: true, definition: horizonJobs.CALENDAR_SERIES_HORIZON_JOB,
+      registerWorkflow(registry) {
+        horizonJobs.registerCalendarSeriesHorizonWorkflow(registry, context => {
+          if (!execute) throw new Error('Synthetic Calendar worker is not installed.');
+          return execute(context);
+        });
+      },
+    });
+    const scope = subject.owner.scope, record = subject.owner.owner, policyVersion = subject.f.snapshot.policyGeneration;
+    const identity = { domain: 'calendar.series-horizon', databaseId: record.id, ownerId: record.owner_id, rootHash: record.root_hash, scopeId: record.scope_id };
+    const pin = memory.bridge.pinRegistered(memory.bridge.system({ principal: jobSourcePrincipal(jobSourceId(identity)),
+      scope, reason: 'Synthetic Jobs to signed Calendar qualification' }), horizonJobs.CALENDAR_SERIES_HORIZON_WORKFLOW, work, 1);
+    const source = horizonJobs.calendarSeriesHorizonSourceContract(record, policyVersion, pin);
+    const verify = () => {
+      subject.owner.assertCurrent();
+      expect(memory.stats()).toMatchObject({ activeLeases: 0, backendLeases: 0 });
+    };
+    const jobs = memory.service.forSource(createTrustedJobSource({ ...source, scope, definition: horizonJobs.CALENDAR_SERIES_HORIZON_JOB,
+      signal: subject.owner.signal, assertOwnerCurrent: verify, async confirmOwnerCurrent() { verify(); },
+      assertEligible: verify, async confirmEligible() { verify(); } }));
+    execute = context => horizonJobs.executeCalendarSeriesHorizonJob({ source, jobs, inspect: (id, selected) => memory.workflows.getInstance(id, selected),
+      now: memory.now, assertCurrent: verify, assertFresh: verify, run: (input, authority) => subject.runJob(input, { authority }),
+    }, context);
+    memory.advance(work.dueAtMs - memory.now());
+    const registration = await jobs.registration.activate({ expectedRevision: 0, idempotencyKey: 'synthetic-native-horizon-policy', pinInput: work });
+    await horizonJobs.scheduleCalendarSeriesHorizon(jobs, registration, work);
+    const outcomes: CalendarSeriesHorizonJobResult[] = [];
+    for (let slice = 0; slice < 8; slice++) {
+      await memory.tick();
+      const instance = () => memory.torrentDb.list('workflow_instances').find(row => typeof row.input === 'string' && JSON.parse(row.input).slice === slice);
+      await untilMemoryJobs(() => ['completed', 'failed', 'cancelled'].includes(String(instance()?.status)), 20_000);
+      expect(instance()!.status).toBe('completed');
+      outcomes.push(JSON.parse(String(instance()!.output)) as CalendarSeriesHorizonJobResult);
+      if (outcomes.at(-1)?.state !== 'advanced') break;
+    }
+    expect(outcomes[0]).toEqual({ state: 'advanced', runId: work.window.runId, slice: 0 });
+    expect(outcomes.at(-1)).toEqual({ state: 'published', runId: work.window.runId, slice: outcomes.length - 1 });
+    expect(memory.rows(scope, 'job_schedules')).toHaveLength(outcomes.length);
+    expect(subject.rows(n.receipts).filter(row => row.run_id === work.window.runId && row.phase === 'publish')).toHaveLength(1);
+    expect(subject.rows(n.continuationHeads)).toEqual([expect.objectContaining({ run_id: work.window.runId, revision: planned.continuation.headRevision + 1 })]);
+    expect(subject.rows(n.claims)).toEqual([]);
+    expect(subject.child(moved)).toMatchObject({ booking: { interval: { startAt: slot(jan1, 14) } } });
+  } finally { try { await scheduling?.close(); } finally { subject.close(); } }
+}, 90_000);
