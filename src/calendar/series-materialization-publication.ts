@@ -20,6 +20,8 @@ import { assertCalendarTypePolicyForScope } from './appointment-type-bindings';
 import { assertCalendarVisitPolicyForScope, assertCalendarBookingVisitForScope } from './visit-bindings';
 import { calendarTypeRevision } from './appointment-types-model';
 import { assertCalendarSeriesSelectedDerivationCurrent, deriveCalendarSeriesSelectedMaterialization } from './series-materialization-derivation';
+import { assertCalendarSeriesForwardAppendCurrent } from './series-forward-append';
+import type { CalendarSeriesMaterializationStrategy } from './series-materialization-writer';
 
 interface Cursor {
   kind: 'calendar-series-publication-cursor-v1'; phase: 'cell' | 'carry' | 'working' | 'ready'; afterCellSetId: string | null;
@@ -77,13 +79,19 @@ export function sealCalendarSeriesMaterialization(context: DatabaseWriteCommandC
 export function sealCalendarSeriesSelectedMaterialization(context: DatabaseWriteCommandContext, input: unknown) {
   return sealMaterialization(context, input, true);
 }
-function sealMaterialization(context: DatabaseWriteCommandContext, input: unknown, selected: boolean) {
+export function sealCalendarSeriesForwardMaterialization(context: DatabaseWriteCommandContext, input: unknown) {
+  return sealMaterialization(context, input, 'forward');
+}
+function sealMaterialization(context: DatabaseWriteCommandContext, input: unknown, selected: CalendarSeriesMaterializationStrategy) {
   return calendarCommand(() => context.db.transaction(() => {
     const frame = verifyCalendarSeriesNativeEnvelope(context.writerPolicy, input, 'calendar.series.run.seal'), s = owner(context, frame);
     const p = calendarRecord(frame.payload, ['runId', 'expectedRevision', 'limit']), runId = calendarKey(p.runId), claim = prior(context, frame, runId, 'batch');
     if (claim.row) return outcome(frame, claim.row);
-    if (selected) assertCalendarSeriesSelectedDerivationCurrent(context, s);
-    const { run, head } = ownedRun(context, s, runId), authoring = current(context, s, run); catalogs(context, s, run, authoring);
+    const forward = selected === 'forward' && s.exceptionRevision > 0;
+    if (selected && !forward) assertCalendarSeriesSelectedDerivationCurrent(context, s);
+    const { run, head } = ownedRun(context, s, runId);
+    if (forward) assertCalendarSeriesForwardAppendCurrent(context, s, run);
+    const authoring = current(context, s, run, 'prepare', forward); catalogs(context, s, run, authoring);
     if (n(head.revision) !== calendarInteger(p.expectedRevision, 1)) return fail('CALENDAR_REVISION_CONFLICT');
     const progress = head.progress_id === null ? null : context.db.get(t.progress, String(head.progress_id));
     if (!['preparing', 'blocked'].includes(String(head.state)) || head.projection_complete !== 1 || !progress || progress.completion === 'incomplete') return fail('CALENDAR_NOT_READY');
@@ -170,13 +178,19 @@ export function publishCalendarSeriesMaterialization(context: DatabaseWriteComma
 export function publishCalendarSeriesSelectedMaterialization(context: DatabaseWriteCommandContext, input: unknown) {
   return publishMaterialization(context, input, true);
 }
-function publishMaterialization(context: DatabaseWriteCommandContext, input: unknown, selected: boolean) {
+export function publishCalendarSeriesForwardMaterialization(context: DatabaseWriteCommandContext, input: unknown) {
+  return publishMaterialization(context, input, 'forward');
+}
+function publishMaterialization(context: DatabaseWriteCommandContext, input: unknown, selected: CalendarSeriesMaterializationStrategy) {
   return calendarCommand(() => context.db.transaction(() => {
     const frame = verifyCalendarSeriesNativeEnvelope(context.writerPolicy, input, 'calendar.series.run.publish'), s = owner(context, frame);
     const p = calendarRecord(frame.payload, ['runId', 'expectedRevision']), runId = calendarKey(p.runId), claim = prior(context, frame, runId, 'publish');
     if (claim.row) return outcome(frame, claim.row);
-    if (selected) assertCalendarSeriesSelectedDerivationCurrent(context, s);
-    const { run, head } = ownedRun(context, s, runId), authoring = current(context, s, run, 'commit'); catalogs(context, s, run, authoring);
+    const forward = selected === 'forward' && s.exceptionRevision > 0;
+    if (selected && !forward) assertCalendarSeriesSelectedDerivationCurrent(context, s);
+    const { run, head } = ownedRun(context, s, runId);
+    if (forward) assertCalendarSeriesForwardAppendCurrent(context, s, run);
+    const authoring = current(context, s, run, 'commit', forward); catalogs(context, s, run, authoring);
     const prepared = cursor(head, runId), progress = head.progress_id === null ? null : context.db.get(t.progress, String(head.progress_id));
     if (n(head.revision) !== calendarInteger(p.expectedRevision, 1)) return fail('CALENDAR_REVISION_CONFLICT');
     if (prepared.phase !== 'ready' || head.projection_complete !== 1 || !progress || progress.completion === 'incomplete' || !['preparing', 'blocked'].includes(String(head.state))) return fail('CALENDAR_NOT_READY');

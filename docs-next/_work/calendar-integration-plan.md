@@ -106,7 +106,7 @@ demo change is implied by framework completion.
 | F2 | **Working versus durable-history capacity.** Completed history must not exhaust a live-work quota. Preserve original schedule/receipt/Torrent identities and factual historical counters. Bound active/unknown/review occupancy, expose pressure, keep retirement/reconciliation headroom and use an explicit configurable storage/history budget. More than 1,000 completed reminders on one unchanged source must remain readable and permit new work. Scale resident owner/capability hydration separately from retained files. | Additive Jobs003/004, finite policy/writer conservation, native read-only attachment, physical pins, SYSTEM wake coverage, bounded resident eviction and demand hydration are source/MEMORY checked. Source-control and schedule pools have independent finite capacity. Historical evidence/identities survive idle release. Actual file/actor/performance qualification remains open. |
 | F3 | **Managed activation, adoption and controls.** Wire the existing dormant Calendar/Jobs/Torrent owner into normal startup, typed opt-in config, authorized operator API/SDK and clear readiness. Add read-only adoption planning, explicit prepare/retire/reactivate/disable procedure and Doctor checks. Unknown/nonterminal work prevents a false safe-disable result. | Private owner/inspection/audited acceptance and fresh/populated staged-migration repair are source implemented. Calendar now admits the original 001–016 boundaries with unchanged hashes and a retained pre-manifest016 pin. Public feature configuration/mount, adoption/disable procedure and Doctor remain gated on the actual F5/F7 capabilities, not the private observation exemplar. |
 | F4 | **Complete canonical scheduling commands.** Support the rich editor's persisted fields through one atomic update contract, current resource/type/visit/participant policy, receipts and semantic evidence. Independent override permission/reason; retain history. Add local-date all-day handling and reviewed effective eligibility where supported. No sequential saves presented as atomic or raw CRUD bypass. | Atomic016 rich edits, canonical017 untyped all-day appointments, canonical018 effective resource/location policy and canonical019 independently granted manual appointment-overlap review/save are source implemented through final writers, bounded queries, HTTP/SDK/live hooks and connected rich editor behavior. Final checking is recorded in qualification. Physical/browser qualification remains required; holds/blocks are still timed-only and later day-type/series contracts remain separate. |
-| F5 | **Series and coverage.** Standards-tested daily/weekly/monthly/yearly engine, nominal occurrence identity, exceptions, one/future/all edits and split lineage. Bounded all-resource materialization commits conflicts consistently; expose durable coverage, not unbounded free-time promises. Existing Jobs/Torrent extends horizons without a second Calendar timer system. | Private timed engine/cursor, signed source admission, bounded staging, atomic publication and cleanup are source/MEMORY checked. Private022 composes point/range/busy and ordinary conflict/review reads. Private023/024 add atomic signed single-occurrence edits, exact receipts and a direct, pinned adoption path for a drained 022 cutover. No private profile is installed by normal app startup. Physical migration/adoption, future/all and split lineage, exception-aware sparse coverage, durable Jobs continuation, public facade/UI activation and installed qualification remain open. |
+| F5 | **Series and coverage.** Standards-tested daily/weekly/monthly/yearly engine, nominal occurrence identity, exceptions, one/future/all edits and split lineage. Bounded all-resource materialization commits conflicts consistently; expose durable coverage, not unbounded free-time promises. Existing Jobs/Torrent extends horizons without a second Calendar timer system. | Private timed engine/cursor, signed source admission, bounded staging, atomic publication and cleanup are source/MEMORY checked. Private022 composes point/range/busy and ordinary conflict/review reads. Private023/024 add atomic signed single-occurrence edits, exact receipts and a direct, pinned adoption path for a drained 022 cutover. Private025 adds witnessed forward append after edits for a series authored in that same realm. Normal app startup still does not install these profiles. Physical migration/adoption, future/all and split lineage, sparse UTC coverage, durable Jobs continuation, public facade/UI activation and installed qualification remain open. |
 | F6 | **Authoritative self-booking and invitations.** Real bounded offers, member/invitation/approved-guest proof, notice/horizon/type/recipient policy, abuse limits, actual any-provider allocation, expiry and atomic confirmation. Explicit pending-review capacity semantics and approve/reject. Hash/revoke capabilities; no private busy/detail leak or staff-audit requirement for public artwork. | Authenticated subject-bound holds/confirm source checked. Offers/proofs/review/RSVP/public routes and native booking UI queued. |
 | F7 | **Actual effects and optional service adapters.** Versioned source-owned reminder/transition rules, immutable due/lateness, fresh recipient/domain checks after waits, native notification/email adapters and exact supersede/cancel/reconciliation. Partial acceptance and unknown SMTP remain distinct; manual review never invents provider evidence. Storage/presence/contact/AI adapters are optional and admitted explicitly. | Observation-only cutoff/recovery source checked. No actual reminder/channel, invitation or AI adapter is enabled. |
 | F8 | **Connected clinical and management experience.** Canonical optional progress/outcome/lobby/attention axes and current action/reason policy; online presence never implies arrival. Connect the reviewed rich editor, all card/agenda/context/status entry points, scoped geography, catalogs/hours/blocks/grants and public booking through the shared async controller. Day/week/month/list, fixed gutter, dense provider scrolling, empty/setup/denied/unknown states and native modal lifecycle work with real data. | Approved rich content composes one native async owner and is the connected workspace default, with whole-resource-set/type/visit/participant atomic writes. Lifecycle/receipt review and combined source checks passed. Management/clinical/booking completion remains required. |
@@ -935,10 +935,10 @@ independent fences when qualifying a later series occupancy slab.
 The original pure expander's single-request 4,096-candidate ceiling is not a
 durable continuation protocol. The private indexed cursor now advances over
 examined slots, including invalid local dates and gaps, and carries qualified
-COUNT progress across forward windows without prefix replay. This source-only
-improvement does not yet persist its progress or prove reservations. Before
-automatic materialization, persist source/engine/generation-bound progress
-that advances over examined nominal candidates even when none are emitted. Keep
+COUNT progress across forward windows without prefix replay. The private writer
+retains that source/engine/generation-bound progress and publishes the selected
+continuation alongside reservations. Before automatic activation, qualify
+progress advancing even over windows where no candidate is emitted. Keep
 RRULE valid-occurrence counting distinct from EXDATE/additional-date handling;
 do not refund COUNT for an excluded occurrence or consume it for an added one.
 An unqualified cursor cannot issue a UTC coverage certificate, and caller-authored
@@ -1326,18 +1326,22 @@ sequence is:
    bypass a work limit or change historical view publications to reclaim them.
    The one edit transaction is bounded; historical sparse/empty partitions are
    a separate availability concern before activation.
-4. Add exception-aware horizon continuation and the bounded future/all cutover.
-   First implement a forward-only append after the retained nominal frontier.
-   Bind the selected view, exception epoch, current source grant and continuation
-   head at every stage; reject a nominal that already has a selected head or
-   tombstone. Check effective moved intervals and ordinary claims through the
-   same reservations. Do not infer safe UTC availability from nominal progress
-   or fall back to legacy cells for an edited view. For future/all, use a
-   distinct authored successor plan with a sealed bounded staging process and
-   an atomic pointer switch, including a verified zero-output withdrawal.
-   Drain or account separately for pending prior-view work before retirement.
-   The old writer continues to reject fresh base-only work after an exception.
-   Then test real authority expiry, file/actor reopen, source promotion, exact
+4. Extend exception-aware recurrence. Private025 now has the forward-only
+   append after a retained nominal frontier, for the exact same-realm authoring
+   grant. Its witness ties fresh writes to the selected view, exception epoch
+   and native continuation; it refuses existing nominal heads and tombstones
+   and shares ordinary reservation checks with effective moved intervals.
+   The old writer still rejects fresh base-only work after an exception.
+   The next coverage path must not infer safe UTC availability from nominal
+   progress or fall back to legacy cells for an edited view. Connect durable
+   Jobs continuation, compare the selected authority again after reacquisition,
+   and qualify expiry, owner/actor restart and reconciliation. An older run
+   may require scoped draining before a same-series retry; do not serialize
+   independent series behind an owner-wide drain.
+5. For future/all, use a distinct authored successor plan with sealed bounded
+   staging and an atomic pointer switch, including verified zero-output
+   withdrawal. Drain or account for pending prior-view work before retirement.
+   Test real authority expiry, file/actor reopen, source promotion, exact
    uncertain replay, concurrency and the connected UI paths.
 
 Historical issuer/root/realm facts remain historical. A qualified framework realm

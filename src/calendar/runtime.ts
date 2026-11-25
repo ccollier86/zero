@@ -113,7 +113,8 @@ export class CalendarRuntime implements CalendarServiceBroker {
     // The fixed native profile must use its matching source actor and actual
     // durable SYSTEM revision fence; a callback-only fallback is not supported.
     const profile = options.series ? calendarSeriesNativeProfile(options.series.profile) : null;
-    const realm = profile?.id === 'adopted-child-edits-v1' ? (await import('./series-adopted-edit-realm')).calendarSeriesAdoptedEditRealm
+    const realm = profile?.id === 'forward-child-append-v1' ? (await import('./series-forward-append-realm')).calendarSeriesForwardAppendRealm
+      : profile?.id === 'adopted-child-edits-v1' ? (await import('./series-adopted-edit-realm')).calendarSeriesAdoptedEditRealm
       : profile?.id === 'single-child-edits-v1' ? (await import('./series-child-edit-realm')).calendarSeriesChildEditRealm
       : profile?.id === 'selected-children-v1' ? (await import('./series-children-realm')).calendarSeriesChildrenRealm
       : profile ? (await import('./series-materialization-realm')).calendarSeriesMaterializationRealm : calendarRealm;
@@ -122,12 +123,13 @@ export class CalendarRuntime implements CalendarServiceBroker {
       if (!options.authority.actorContext || binding.realmFingerprint !== realm.fingerprint
         || binding.rootHash !== calendarHash(canonicalDatabaseRootIdentity(options.config.rootDirectory))
         || options.persistence.defaultActorEntrypoint !== null && !options.persistence.defaultActorEntrypoint.endsWith('/' + profile!.actorEntrypoint)
-        || (profile?.id === 'single-child-edits-v1' || profile?.id === 'adopted-child-edits-v1') && options.persistence.defaultActorEntrypoint === null) {
+        || (profile?.id === 'single-child-edits-v1' || profile?.id === 'adopted-child-edits-v1' || profile?.id === 'forward-child-append-v1')
+          && options.persistence.defaultActorEntrypoint === null) {
         throw new CalendarError('CALENDAR_CONFIG_INVALID');
       }
     }
     if (options.persistence.defaultActorEntrypoint && !existsSync(options.persistence.defaultActorEntrypoint)) throw new CalendarError('CALENDAR_NOT_READY');
-    if (profile?.id === 'adopted-child-edits-v1') {
+    if (profile?.id === 'adopted-child-edits-v1' || profile?.id === 'forward-child-append-v1') {
       options.authority.actorContext!.assertSystemHandle(options.system);
       assertDatabaseFileAuthorityCommitAdmission(options.system, options.authority.coordinator);
     }
@@ -487,7 +489,8 @@ export class CalendarRuntime implements CalendarServiceBroker {
    * human request. The caller must retain admitted Guardian and audit context. */
   async forSeriesChildEdits(owner: CalendarOwnerRecord): Promise<CalendarSeriesChildEditBroker> {
     const setup = this.options.series;
-    if (setup?.profile !== 'single-child-edits-v1' && setup?.profile !== 'adopted-child-edits-v1' || !this.options.authority.actorContext) throw new CalendarError('CALENDAR_NOT_READY');
+    if ((setup?.profile !== 'single-child-edits-v1' && setup?.profile !== 'adopted-child-edits-v1' && setup?.profile !== 'forward-child-append-v1')
+      || !this.options.authority.actorContext) throw new CalendarError('CALENDAR_NOT_READY');
     const selected = Object.freeze({ ...owner });
     this.assertIntegrationOwner(selected);
     const { createCalendarSeriesChildEditBroker } = await import('./series-child-edit-broker');
@@ -555,7 +558,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
     // Ordinary bind is not a proof of same-file continuity or historical issuer
     // adoption. Do not automatically migrate a private022 owner into 023.
     return this.options.installAllowed && this.options.series?.profile !== 'single-child-edits-v1'
-      && this.options.series?.profile !== 'adopted-child-edits-v1';
+      && this.options.series?.profile !== 'adopted-child-edits-v1' && this.options.series?.profile !== 'forward-child-append-v1';
   }
   private assertRetained(record: CalendarOwnerRecord): void {
     assertCalendarOwnerRecord(record, this.rootHash, this.realm.fingerprint, this.canPrepareRetainedOwner());

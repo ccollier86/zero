@@ -15,6 +15,8 @@ import { admitCalendarBookingCandidate, type CalendarBookingCandidate } from './
 import { CALENDAR_SERIES_OCCUPANCY_QUERY } from './series-occupancy';
 import { CALENDAR_SERIES_PUBLICATION_QUERY } from './series-publication-query';
 import { CALENDAR_SERIES_MATERIALIZATION_TABLES as t } from './realm-series-materialization-migration';
+import { CALENDAR_SERIES_CHILD_TABLES as children } from './realm-series-children-migration';
+import { assertCalendarSeriesForwardAppendCurrent, preflightCalendarSeriesForwardAppend, recordCalendarSeriesForwardAppend } from './series-forward-append';
 import { verifyCalendarSeriesNativeEnvelope, calendarSeriesNativeSemanticDigest, type CalendarSeriesNativeEnvelope } from './series-native-transport';
 import type { CalendarSeriesCompilationBinding } from './series-compilation';
 import type { CalendarSeriesProjectionCheckpoint, CalendarSeriesProjectionInstruction } from './series-projection';
@@ -29,6 +31,7 @@ export interface CalendarSeriesMaterializationReceipt {
   readonly projectionDigest: string; readonly semanticDigest: string;
 }
 type Source = CalendarSeriesCompilationBinding;
+export type CalendarSeriesMaterializationStrategy = false | true | 'forward';
 type Deltas = Record<'candidate_delta' | 'resource_delta' | 'claim_delta' | 'cell_delta' | 'member_delta' | 'selector_delta' | 'working_member_delta', number>;
 const EMPTY_DELTAS: Deltas = { candidate_delta: 0, resource_delta: 0, claim_delta: 0, cell_delta: 0, member_delta: 0, selector_delta: 0, working_member_delta: 0 };
 const COUNTERS = { candidate_count: 'candidate_delta', resource_count: 'resource_delta', claim_count: 'claim_delta', cell_count: 'cell_delta', member_count: 'member_delta', selector_count: 'selector_delta', working_member_count: 'working_member_delta' } as const;
@@ -68,7 +71,8 @@ function prior(context: DatabaseWriteCommandContext, frame: CalendarSeriesNative
   return { id, semantic, row };
 }
 /** No Temporal expansion or session reconstruction occurs in this transaction. */
-function current(context: DatabaseWriteCommandContext, s: Source, run?: Row, operation: 'prepare' | 'commit' = 'prepare'): ReturnType<typeof normalizeCalendarTimedSeriesAuthoring> {
+function current(context: DatabaseWriteCommandContext, s: Source, run?: Row, operation: 'prepare' | 'commit' = 'prepare',
+  exceptionAware = false): ReturnType<typeof normalizeCalendarTimedSeriesAuthoring> {
   const now = calendarNow(), series = required(context.db.get('calendar_series', s.seriesId), s.scopeId);
   const generation = required(context.db.get('_calendar_series_generations', s.generationId), s.scopeId);
   const grant = required(context.db.get('_calendar_series_grants', s.grant.grantId), s.scopeId);
@@ -81,7 +85,8 @@ function current(context: DatabaseWriteCommandContext, s: Source, run?: Row, ope
     || grant.source_generation !== s.sourceGeneration || grant.issued_epoch !== s.grant.grantEpoch || grant.authority_digest !== s.grant.authorityDigest
     || grant.resource_digest !== s.grant.resourceDigest || grant.resource_ids_json !== calendarJson(s.selections.resourceIds)
     || acceptance.series_id !== s.seriesId || acceptance.generation_id !== s.generationId || acceptance.digest !== s.intentDigest || grant.issuance_receipt_id !== acceptance.id
-    || !JSON.parse(String(grant.operations_json)).includes('series.coverage.' + operation) || s.exceptionRevision !== 0) return reject('CALENDAR_FORBIDDEN');
+    || !JSON.parse(String(grant.operations_json)).includes('series.coverage.' + operation)
+    || !exceptionAware && s.exceptionRevision !== 0) return reject('CALENDAR_FORBIDDEN');
   const authoring = normalizeCalendarTimedSeriesAuthoring(JSON.parse(String(generation.authoring_json)), { maxResources: 16, maxParticipants: 100 });
   if (calendarHash(authoring) !== s.authoringDigest || !same({ resourceIds: authoring.template.resourceIds, appointmentType: authoring.template.appointmentType,
     visit: authoring.template.visit, participants: authoring.template.participants }, s.selections)) return reject();
@@ -123,13 +128,20 @@ export function beginCalendarSeriesMaterialization(context: DatabaseWriteCommand
 export function beginCalendarSeriesSelectedMaterialization(context: DatabaseWriteCommandContext, input: unknown) {
   return beginMaterialization(context, input, true);
 }
-function beginMaterialization(context: DatabaseWriteCommandContext, input: unknown, selected: boolean) {
+/** Private025 only. Positive exception epochs require a durable frontier
+ * witness; first publication and unedited horizons still use the base path. */
+export function beginCalendarSeriesForwardMaterialization(context: DatabaseWriteCommandContext, input: unknown) {
+  return beginMaterialization(context, input, 'forward');
+}
+function beginMaterialization(context: DatabaseWriteCommandContext, input: unknown, selected: CalendarSeriesMaterializationStrategy) {
   return calendarCommand(() => context.db.transaction(() => {
     const frame = verifyCalendarSeriesNativeEnvelope(context.writerPolicy, input, 'calendar.series.run.begin'), s = owner(context, frame);
     const r = record(frame.payload, ['runId', 'kind', 'sourcePublicationId', 'windowFromMs', 'windowUntilMs', 'nominalFrom', 'nominalUntil', 'initialProgressDigest', 'initialProjectionCheckpoint']);
     const runId = calendarKey(r.runId), claim = prior(context, frame, runId, 'batch'); if (claim.row) return outcome(frame, claim.row);
-    if (selected) assertCalendarSeriesSelectedDerivationCurrent(context, s);
-    current(context, s);
+    const forward = selected === 'forward' && s.exceptionRevision > 0;
+    if (selected && !forward) assertCalendarSeriesSelectedDerivationCurrent(context, s);
+    if (forward && r.kind !== 'horizon') return reject('CALENDAR_NOT_READY');
+    current(context, s, undefined, 'prepare', forward);
     if (r.kind !== 'cutover' && r.kind !== 'horizon') return reject('CALENDAR_INPUT_INVALID');
     const series = required(context.db.get('calendar_series', s.seriesId), s.scopeId);
     if ((r.kind === 'cutover') !== (series.active_preparation_id === s.preparationId) || r.kind === 'horizon' && r.sourcePublicationId !== series.published_publication_id) return reject('CALENDAR_REVISION_CONFLICT');
@@ -155,7 +167,9 @@ function beginMaterialization(context: DatabaseWriteCommandContext, input: unkno
       projection_cursor_json: calendarJson(checkpoint), projection_complete: 0, candidate_count: 0, resource_count: 0, claim_count: 0, cell_count: 0, member_count: 0, selector_count: 0, working_member_count: 0,
       receipt_base_json: calendarJson(Object.fromEntries(Object.keys(COUNTERS).map(name => [name, 0]))),
       candidate_root: root('calendar-series-candidates-empty-v1', runId), projection_root: root('calendar-series-projection-empty-v1', runId), cell_root: root('calendar-series-cells-empty-v1', runId), publication_id: null, updated_ms: now };
+    if (forward) preflightCalendarSeriesForwardAppend(context, s, run);
     context.db.createStrict(t.runs, run); context.db.createStrict(t.runState, head);
+    if (forward) recordCalendarSeriesForwardAppend(context, s, run);
     const extra = selected ? deriveCalendarSeriesSelectedMaterialization(context, { phase: 'begin', source: s, run, head, receiptId: claim.id, logicalKey: frame.logicalKey, semanticDigest: claim.semantic, budget: LIMIT }) : 0;
     const receipt = receiptRow(frame, run, head, claim, 'batch', { ...EMPTY_DELTAS }, extra, String(run.initial_progress_digest), String(run.initial_progress_digest), projectionDigest(checkpoint), projectionDigest(checkpoint));
     context.db.createStrict(t.receipts, receipt); return outcome(frame, receipt);
@@ -182,13 +196,17 @@ function versionBooking(row: Row): { booking: CalendarBookingCandidate; title: s
 }
 function qualifyCompilerProgress(context: DatabaseWriteCommandContext, s: Source, run: Row, previous: Row | null,
   compiler: { beforeDigest: string; afterDigest: string; checkpoint: CalendarRecurrenceCheckpoint; continuation?: {
-    kind: string; previousDigest: string; previousCheckpoint: CalendarRecurrenceCheckpoint; initialDigest: string; initialCheckpoint: CalendarRecurrenceCheckpoint } }): void {
+    kind: string; previousDigest: string; previousCheckpoint: CalendarRecurrenceCheckpoint; initialDigest: string; initialCheckpoint: CalendarRecurrenceCheckpoint } },
+  forward = false): void {
   const end = compiler.checkpoint, expected = previous ? String(previous.after_digest) : String(run.initial_progress_digest);
   if (end.range.from !== run.nominal_from || end.range.until !== run.nominal_until || end.binding.scopeId !== s.scopeId || end.binding.seriesId !== s.seriesId
     || end.binding.segmentId !== s.segmentId || end.binding.sourceGeneration !== s.sourceGeneration || end.sourceDigest !== s.recurrenceDigest
     || end.originalDigest !== s.originalDigest || calendarHash(end.engine) !== s.engineGeneration
     || calendarHash({ domain: 'calendar-recurrence-checkpoint-v1', checkpoint: end }) !== compiler.afterDigest) return reject('CALENDAR_FORBIDDEN');
-  if (compiler.beforeDigest === expected) { if (compiler.continuation) return reject('CALENDAR_FORBIDDEN'); return; }
+  if (compiler.beforeDigest === expected) {
+    if (compiler.continuation || forward && !previous) return reject('CALENDAR_FORBIDDEN');
+    return;
+  }
   const transition = compiler.continuation;
   if (previous || run.kind !== 'horizon' || !transition || transition.kind !== 'calendar-series-window-transition-v1') return reject('CALENDAR_REVISION_CONFLICT');
   const heads = context.db.find(t.continuationHeads, { filters: [
@@ -200,6 +218,7 @@ function qualifyCompilerProgress(context: DatabaseWriteCommandContext, s: Source
     || !same(JSON.parse(String(retained.checkpoint_json)), old) || calendarHash({ domain: 'calendar-recurrence-checkpoint-v1', checkpoint: old }) !== expected
     || transition.initialDigest !== compiler.beforeDigest || calendarHash({ domain: 'calendar-recurrence-checkpoint-v1', checkpoint: initial }) !== compiler.beforeDigest
     || old.status !== 'range-complete' || initial.status !== 'active' || compareCalendarRecurrenceDates(initial.range.from, old.range.until) < 0
+    || forward && initial.range.from !== old.range.until
     || !same(initial.range, end.range) || !same(old.binding, initial.binding) || !same(initial.binding, end.binding)
     || old.sourceDigest !== initial.sourceDigest || initial.sourceDigest !== end.sourceDigest || old.originalDigest !== initial.originalDigest
     || initial.originalDigest !== end.originalDigest || !same(old.engine, initial.engine) || !same(initial.engine, end.engine)) return reject('CALENDAR_REVISION_CONFLICT');
@@ -213,14 +232,21 @@ export function stageCalendarSeriesMaterialization(context: DatabaseWriteCommand
 export function stageCalendarSeriesSelectedMaterialization(context: DatabaseWriteCommandContext, input: unknown) {
   return stageMaterialization(context, input, true);
 }
-function stageMaterialization(context: DatabaseWriteCommandContext, input: unknown, selected: boolean) {
+export function stageCalendarSeriesForwardMaterialization(context: DatabaseWriteCommandContext, input: unknown) {
+  return stageMaterialization(context, input, 'forward');
+}
+function stageMaterialization(context: DatabaseWriteCommandContext, input: unknown, selected: CalendarSeriesMaterializationStrategy) {
   return calendarCommand(() => context.db.transaction(() => {
     const frame = verifyCalendarSeriesNativeEnvelope(context.writerPolicy, input, 'calendar.series.run.stage'), s = owner(context, frame);
     const p = record(frame.payload, ['kind', 'runId', 'binding', 'instructions', 'rowCount', 'originalStepKey', 'stepDigest', 'progress', 'compilationProgress', 'compilationWork']);
     const runId = calendarKey(p.runId), claim = prior(context, frame, runId, 'batch'); if (claim.row) return outcome(frame, claim.row);
-    if (selected) assertCalendarSeriesSelectedDerivationCurrent(context, s);
+    const forward = selected === 'forward' && s.exceptionRevision > 0;
+    if (selected && !forward) assertCalendarSeriesSelectedDerivationCurrent(context, s);
     if (selected && calendarInteger(p.rowCount, 0, LIMIT) > CALENDAR_SERIES_SELECTED_PROJECTION_ROW_LIMIT) throw new CalendarError('CALENDAR_CAPACITY');
-    const { run, head } = ownedRun(context, s, runId), authoring = current(context, s, run);
+    const { run, head } = ownedRun(context, s, runId);
+    if (forward) assertCalendarSeriesForwardAppendCurrent(context, s, run);
+    const authoring = current(context, s, run, 'prepare', forward);
+    const forwardViewId = forward ? context.db.get(children.current, s.seriesId)?.current_view_id : null;
     if (head.publication_cursor_json !== undefined && head.publication_cursor_json !== '{}') return reject('CALENDAR_NOT_READY');
     if (!['preparing', 'blocked'].includes(String(head.state)) || p.kind !== 'calendar-series-projection-step-v1' || p.originalStepKey !== frame.logicalKey) return reject('CALENDAR_NOT_READY');
     const binding = p.binding as Record<string, unknown>, progress = p.progress as { beforeDigest: string; afterDigest: string; checkpoint: CalendarSeriesProjectionCheckpoint };
@@ -229,7 +255,7 @@ function stageMaterialization(context: DatabaseWriteCommandContext, input: unkno
       || binding.bindingDigest !== progress.checkpoint.bindingDigest || !Array.isArray(p.instructions) || p.instructions.length > LIMIT) return reject('CALENDAR_INPUT_INVALID');
     const oldCheckpoint = JSON.parse(String(head.projection_cursor_json));
     const previousCompiler = head.progress_id === null ? null : required(context.db.get(t.progress, String(head.progress_id)), s.scopeId);
-    qualifyCompilerProgress(context, s, run, previousCompiler, compiler);
+    qualifyCompilerProgress(context, s, run, previousCompiler, compiler, forward);
     let startCheckpoint = oldCheckpoint;
     if (oldCheckpoint.bindingDigest !== binding.bindingDigest) {
       // A completed compiler batch may be followed by another bounded batch
@@ -252,6 +278,20 @@ function stageMaterialization(context: DatabaseWriteCommandContext, input: unkno
       if (!validated.has(id)) { admit(context, s, id, versionBooking(row).booking); validated.add(id); }
       return row;
     };
+    const forwardNominals = forward ? new Map<string, string>() : null;
+    const checkForwardNominal = (id: string, key: unknown) => {
+      if (!forwardNominals) return;
+      if (typeof key !== 'string' || !/^timed-v1:\d{4}-\d{2}-\d{2}T/.test(key)) return reject('CALENDAR_REVISION_CONFLICT');
+      if (forwardNominals.get(id) === key) return;
+      // Reused native provenance from an aborted attempt is harmless. An
+      // existing selected head (including a cancellation) is not appendable.
+      const nominal = key.slice(9, 19);
+      if (typeof forwardViewId !== 'string'
+        || !(compareCalendarRecurrenceDates(nominal, String(run.nominal_from)) >= 0)
+        || !(compareCalendarRecurrenceDates(nominal, String(run.nominal_until)) < 0)
+        || context.db.get(children.heads, calendarHash(['calendar-series-child-head-v1', forwardViewId, id]))) return reject('CALENDAR_REVISION_CONFLICT');
+      forwardNominals.set(id, key);
+    };
     for (const value of instructions) {
       const { digest: claimedDigest, ...body } = value;
       if (calendarHash(['calendar-series-projection-instruction-v1', body]) !== claimedDigest || value.bindingDigest !== binding.bindingDigest
@@ -262,6 +302,7 @@ function stageMaterialization(context: DatabaseWriteCommandContext, input: unkno
       if (value.kind === 'occurrence') {
         if (value.seriesId !== s.seriesId || value.logicalSegmentId !== s.segmentId || value.id !== value.appointmentId
           || value.id !== calendarHash(['calendar-series-occurrence-v1', s.scopeId, s.seriesId, s.segmentId, value.nominalKey])) return reject();
+        if (forward) checkForwardNominal(value.id, value.nominalKey);
         const old = context.db.get(t.occurrences, value.id);
         if (old) { if (old.scope_id !== s.scopeId || old.series_id !== s.seriesId || old.logical_segment_id !== s.segmentId || old.nominal_key !== value.nominalKey) return reject(); }
         else create(t.occurrences, { id: value.id, scope_id: s.scopeId, series_id: s.seriesId, logical_segment_id: s.segmentId, nominal_key: value.nominalKey, appointment_id: value.appointmentId, batch_receipt_id: claim.id });
@@ -269,6 +310,7 @@ function stageMaterialization(context: DatabaseWriteCommandContext, input: unkno
         if (value.runId !== runId || value.seriesId !== s.seriesId || value.id !== value.versionDigest || value.resourceDigest !== s.grant.resourceDigest
           || !same(value.booking.resourceIds, s.selections.resourceIds) || value.title !== authoring.template.title || !same(value.participants, s.selections.participants)
           || !same(value.booking.appointmentType ?? null, s.selections.appointmentType) || !same(value.booking.visit ?? null, s.selections.visit)) return reject();
+        if (forward) checkForwardNominal(value.occurrenceId, required(context.db.get(t.occurrences, value.occurrenceId), s.scopeId).nominal_key);
         const interval = normalizeCalendarTimedInterval({ startAt: value.booking.interval.startAt, endAt: value.booking.interval.endAt, timeZone: value.booking.interval.timeZone,
           bufferBeforeMinutes: value.booking.interval.bufferBeforeMinutes, bufferAfterMinutes: value.booking.interval.bufferAfterMinutes });
         if (!same(interval, value.booking.interval) || interval.bufferBeforeMinutes !== authoring.template.bufferBeforeMinutes || interval.bufferAfterMinutes !== authoring.template.bufferAfterMinutes) return reject();

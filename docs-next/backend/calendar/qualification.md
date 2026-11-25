@@ -18,6 +18,42 @@ This is feature-branch evidence, not a release certificate. No calendar backend
 archive has been selected by normal `zero-update`, and no application deployment
 or data migration is authorized by these checks.
 
+## Forward-only recurring append after edits: private 025
+
+The fixed `forward-child-append-v1` profile can extend a timed series
+authored and published by that same profile after an occurrence was moved or
+cancelled. A read-only source capture follows the actual selected view and its
+retained compiler checkpoint. The actor records an immutable witness at
+begin and checks the same view, exception epoch, source grant, continuation
+head and its own last committed batch before stage, seal and publish. The
+nominal start and recorded UTC start must match their respective retained
+endpoints. The UTC endpoint check is positional: it does not certify that an
+unmaterialized range is available or replace coverage in the scheduling zone.
+
+New children go through the ordinary booking and reservation checks, including
+the effective intervals of moved children. Existing selected heads and
+cancellation tombstones are never overwritten. Publication advances the
+continuation and selected content together. A conflicting booking or a change
+to the witnessed selection prevents fresh writes; the owner can still look up
+exact accepted receipts and retire the stale run's pending claims before
+retrying against a new snapshot. It does not rewrite past authoring, grants,
+publications or edit receipts.
+
+The signed SQLite MEMORY tests cover a moved occurrence blocking a new slot,
+unchanged cancellation history, stale and competing windows, exact replay
+and scoped cleanup, and a multi-batch append with a simulated refusal at the
+writer's final commit fence. The refused transaction leaves the selected
+frontier, publication and receipts unchanged; its retry commits once. A
+separate populated migration test checks unchanged prior schema and ledger
+entries and verifies that 025 rejects an unwitnessed positive-exception
+receipt even though the prior SQL guards accepted the same test input.
+
+The ordinary Calendar realm remains 019. Neither a historical 022 issuer nor
+an edit-only 024 attachment authorizes this append. The profile has no public
+config, schedule job registration or automatic adoption. Separate work remains
+for real-file actor/Guardian recovery, durable Jobs activation, DST-aware sparse
+coverage, future/all edits and exact-package qualification.
+
 ## Adopted recurring occurrence: signed private 024
 
 The fixed `adopted-child-edits-v1` profile now connects the direct offline

@@ -1,0 +1,309 @@
+/** Actual registered 025 writers, signed owners and native SQLite MEMORY only.
+ * The trusted parent execution/COMMIT adapter is local; no file, actor process,
+ * SYSTEM custody or UTC availability certificate is claimed. */
+import { expect, test } from 'bun:test';
+import { trustedSystemServiceDataScope } from '../auth/service-data-scope';
+import { DatabaseError } from '../databases/database-error';
+import type { DatabaseSerializableValue } from '../databases/database-operations';
+import { createDatabaseReadQuerySession, withDatabaseReadQuerySession, type DatabaseReadQueryContext } from '../databases/database-read-query-capability';
+import { runDatabaseRealmCommand } from '../databases/database-realm';
+import { DatabaseRuntime } from '../databases/database-runtime';
+import { DatabaseWriterOperationEngine } from '../databases/database-writer-engine';
+import { Migrator } from '../migrations/migrator';
+import { createPlatformSQLiteService } from '../persistence';
+import type { CalendarRequestAuthority } from './authority';
+import { CalendarError, readCalendarRejection } from './error';
+import { CALENDAR_SERIES_CHILD_TABLES as c } from './realm-series-children-migration';
+import { CALENDAR_SERIES_FORWARD_APPEND_TABLES as a } from './realm-series-forward-append-migration';
+import { CALENDAR_SERIES_MATERIALIZATION_TABLES as n } from './realm-series-materialization-migration';
+import { calendarSeriesAdoptedEditRealm } from './series-adopted-edit-realm';
+import { createCalendarSeriesChildEditBroker } from './series-child-edit-broker';
+import { readCalendarSeriesChildTarget } from './series-child-reader';
+import { readCalendarSelectedSeriesOccupancy } from './series-children-occupancy';
+import { captureCalendarSeriesCompilationSource } from './series-compilation';
+import { calendarSeriesForwardAppendRealm as realm } from './series-forward-append-realm';
+import {
+  createCalendarSeriesMaterializationController, settleCalendarSeriesMaterialization,
+  type CalendarSeriesMaterializationWindow,
+} from './series-materialization-controller';
+import { createCalendarSeriesForwardPublishedSourceReader, type CalendarSeriesPublishedWindow } from './series-native-source';
+import { CALENDAR_SERIES_SELECTED_PROJECTION_ROW_LIMIT } from './series-projection-budgets';
+import { createCalendarSeriesNativeOwner, type CalendarSeriesNativeOwnerDependencies } from './series-runtime-owner';
+import { seriesMaterializationWriterFixture } from './test-support/series-materialization-writer-fixture';
+
+const BEGIN = 'calendar.series.run.begin', STAGE = 'calendar.series.run.stage', PUBLISH = 'calendar.series.run.publish';
+const limits = { maxResources: 16, maxParticipants: 100 };
+const day = (date: string) => Date.parse(date + 'T00:00:00.000Z');
+const slot = (date: string, hour = 10) => `${date}T${String(hour).padStart(2, '0')}:00:00.000Z`;
+const jan1 = '2030-01-01', jan2 = '2030-01-02', jan3 = '2030-01-03', jan4 = '2030-01-04', jan5 = '2030-01-05';
+
+function fixture(options: { resources?: number; count?: number } = {}) {
+  const stop = new AbortController(), sqlite = createPlatformSQLiteService({ mode: 'ephemeral', emitTelemetry: false });
+  let base: ReturnType<typeof seriesMaterializationWriterFixture> | undefined, nativeOwner: ReturnType<typeof createCalendarSeriesNativeOwner> | undefined;
+  let runtime: DatabaseRuntime | undefined, engine: DatabaseWriterOperationEngine | undefined;
+  const close = () => {
+    try { nativeOwner?.close(); }
+    finally {
+      stop.abort();
+      try { engine?.close(); }
+      finally { try { runtime?.close(); } finally { try { base?.close(); } finally { sqlite.close(); } } }
+    }
+  };
+  try {
+    const f = base = seriesMaterializationWriterFixture({ resources: options.resources ?? 2, count: options.count ?? 5, windowUntil: jan3 }, { realm, database: sqlite.raw,
+      install(db) {
+        const migrator = new Migrator({ dbPath: ':memory:', database: db, createBackups: false, log() {}, migrations: realm.migrations,
+          migrationTableStages: realm.migrationTableStages });
+        try { expect(migrator.run('025')).toEqual(['022', '023', '024', '025']); } finally { migrator.dispose(); }
+      } });
+    expect(realm.migrationChecksums.slice(0, 24)).toEqual([...calendarSeriesAdoptedEditRealm.migrationChecksums]);
+    expect(f.db.query('SELECT version,checksum FROM _migrations ORDER BY version').all()).toEqual([...realm.migrationChecksums]);
+    f.begin();
+    let cursor = f.projection, complete = false;
+    for (let i = 0; i < 100; i++) {
+      const { step } = f.stage(cursor, CALENDAR_SERIES_SELECTED_PROJECTION_ROW_LIMIT); cursor = step.cursor;
+      if (step.progress.checkpoint.phase === 'complete') { complete = true; break; }
+    }
+    if (!complete) throw new Error('Synthetic initial source did not materialize');
+    f.prepare(); f.publish(); f.cleanup();
+    const appRuntime = runtime = DatabaseRuntime.open({ id: 'synthetic-forward-native-writer', role: 'service', sqlite, ownsSQLite: false,
+      tables: realm.tables, migrations: realm.migrations, migrationTableStages: realm.migrationTableStages });
+    const writer = engine = new DatabaseWriterOperationEngine({ realm, runtime, writerPolicy: f.transport.writerPolicy as never });
+    const calls: { name: string; input: DatabaseSerializableValue; result?: DatabaseSerializableValue }[] = [];
+    let refuseNextPublish: (() => void) | undefined;
+    const query = (name: string, input: DatabaseSerializableValue) => {
+      try { return writer.execute({ type: 'query', name, input }).value; }
+      catch (error) { throw readCalendarRejection(error) ?? error; }
+    };
+    const command = (name: string, input: DatabaseSerializableValue, op: { requestId?: string; guard: () => void; finalCommitGuard?: () => void }) => {
+      const call: typeof calls[number] = { name, input }; calls.push(call);
+      op.guard();
+      try {
+        const result = writer.execute({ type: 'command', name, input, idempotencyKey: op.requestId! }, undefined, () => {
+          op.guard(); op.finalCommitGuard?.();
+          if (name === PUBLISH && refuseNextPublish) {
+            const observe = refuseNextPublish; refuseNextPublish = undefined;
+            observe();
+            throw new DatabaseError('DATABASE_AUTHORITY_CHANGED', 'Synthetic final publish authority changed.', { outcome: 'not-committed' });
+          }
+          return undefined;
+        });
+        return call.result = (result.value as { output: { value: DatabaseSerializableValue } }).output.value;
+      } catch (error) {
+        if (error instanceof DatabaseError && error.code === 'DATABASE_AUTHORITY_CHANGED' && error.outcome === 'not-committed') {
+          throw new CalendarError('CALENDAR_FORBIDDEN', error.outcome);
+        }
+        throw readCalendarRejection(error) ?? error;
+      }
+    };
+    const ownerCurrent = (current: typeof f.ownerRecord) => { expect(current).toEqual(f.ownerRecord); };
+    const policyCurrent = (generation: string) => { expect(generation).toBe(f.snapshot.policyGeneration); };
+    const owner = nativeOwner = createCalendarSeriesNativeOwner({ profile: 'forward-child-append-v1', owner: f.ownerRecord,
+      transport: f.transport, signal: stop.signal, assertOwnerCurrent: ownerCurrent,
+      assertSeriesPolicyCurrent: (_scope, value) => policyCurrent(value),
+      async execute<T>(...args: Parameters<CalendarSeriesNativeOwnerDependencies['execute']>): Promise<T> {
+        const [kind, name, input, op] = args; op.guard();
+        return (kind === 'query' ? query(name, input) : command(name, input, op)) as T;
+      },
+    });
+    const scope = trustedSystemServiceDataScope({ scopeKind: 'tenant', tenantId: f.actor.scopeId.slice(7) });
+    const authority: CalendarRequestAuthority = { actor: f.actor, scope, signal: stop.signal, guard() {}, async confirm() { this.guard(); } };
+    const edits = createCalendarSeriesChildEditBroker({ owner: f.ownerRecord, transport: f.transport, signal: stop.signal, limits,
+      assertOwnerCurrent: ownerCurrent, assertSeriesPolicyCurrent: (_scope, generation) => policyCurrent(generation),
+      async query(name, input, options) { options.guard(); return query(name, input); },
+      async command(name, input, options) { return command(name, input, options); },
+    });
+    const read = <T>(fn: (context: DatabaseReadQueryContext) => T) => withDatabaseReadQuerySession(createDatabaseReadQuerySession(f.db), fn);
+    const rows = (table: string) => f.db.query<Record<string, unknown>, []>(`SELECT * FROM ${table} ORDER BY id`).all();
+    const state = (runId: string) => f.db.query<{ revision: number; state: string; phase: string; candidate_count: number }, [string]>(`SELECT revision,state,phase,candidate_count FROM ${n.runState} WHERE id=?`).get(runId);
+    const identity = (nominalDate: string) => f.db.query<{ appointment_id: string }, [string]>(`SELECT appointment_id FROM ${c.heads} WHERE nominal_key=?`).get(`timed-v1:${nominalDate}T10:00:00.000`)!.appointment_id;
+    const child = (id: string) => read(context => readCalendarSeriesChildTarget(context, f.actor, id, 'manage'));
+    const occupancy = (r: string, date: string, hour?: number) => read(context => readCalendarSelectedSeriesOccupancy(context, {
+      scopeId: f.actor.scopeId, resourceIds: [r], occupiedStartMs: Date.parse(slot(date, hour)),
+      occupiedEndMs: Date.parse(slot(date, hour)) + 3_600_000, nowMs: Date.now(),
+    }));
+    const move = (key: string, id: string, revision: number, date: string, hour: number) => edits.editOne(authority, key, {
+      operation: 'replace', appointmentId: id, expectedChildRevision: revision,
+      template: { resourceIds: [f.resources[0]!], title: 'Synthetic moved occurrence', participants: [], appointmentType: null, visit: null },
+      interval: { kind: 'timed-v1', startAt: slot(date, hour), endAt: slot(date, hour + 1), timeZone: 'UTC', bufferBeforeMinutes: 0, bufferAfterMinutes: 0 },
+    });
+    const cancel = (key: string, id: string, revision: number) => edits.editOne(authority, key, { operation: 'cancel', appointmentId: id, expectedChildRevision: revision });
+    const snapshot = () => ({ bytes: f.db.serialize(), seq: appRuntime.db.currentSeq });
+    const horizon = (runId: string, from: string, until: string, patch?: Partial<CalendarSeriesMaterializationWindow>) => {
+      const now = Date.now(), retained: CalendarSeriesPublishedWindow = { runId, seriesId: f.snapshot.seriesId,
+        sourcePublicationId: f.beginPayload.sourcePublicationId, createdAtMs: now, expiresAtMs: now + 600_000 };
+      const reader = createCalendarSeriesForwardPublishedSourceReader({ owner: f.ownerRecord, signal: stop.signal, policyGeneration: f.snapshot.policyGeneration,
+        assertOwnerCurrent: ownerCurrent, assertSeriesAuthorityCurrent: policyCurrent, assertWindowCurrent: current => { expect(current).toEqual(retained); } }, retained);
+      const sourceRead = read(reader), source = captureCalendarSeriesCompilationSource(sourceRead.snapshot, limits);
+      const window = { runId, sourcePublicationId: retained.sourcePublicationId, nominalFrom: from, nominalUntil: until,
+        windowFromMs: day(from), windowUntilMs: day(until), ...patch };
+      const controller = () => createCalendarSeriesMaterializationController({ owner, transport: f.transport, source, window, continuation: sourceRead.continuation });
+      return { ...sourceRead, window, run: (maxCommands = 32) => controller().run({ maxCommands }) };
+    };
+    const retire = async (runId: string) => {
+      await owner.retire({ runId, seriesId: f.snapshot.seriesId, expectedRevision: state(runId)!.revision, logicalKey: `abort-${runId}`, limit: 1 });
+      return settleCalendarSeriesMaterialization(owner, { runId, seriesId: f.snapshot.seriesId, maxCommands: 8 });
+    };
+    const replay = (name: string, runId: string) => {
+      const previous = calls.find(call => call.name === name && call.result !== undefined && (call.input as { payload?: { runId?: string } }).payload?.runId === runId);
+      if (!previous || previous.result === undefined) throw new Error('Missing accepted synthetic signed packet');
+      // Bypass only Fabric's separate transport receipt cache; exercise the
+      // actual registered domain replay and same retained signed envelope.
+      expect(runDatabaseRealmCommand(realm, appRuntime.db, name, previous.input, f.transport.writerPolicy as never)).toEqual({ ok: true, value: previous.result });
+    };
+    function refusePublish(observe: () => void) { refuseNextPublish = observe; }
+    return { f, owner, rows, state, identity, child, occupancy, move, cancel, snapshot, horizon, retire, replay, refusePublish, calls, close };
+  } catch (error) { close(); throw error; }
+}
+
+test('025 appends only contiguous nominal work, respects moved occupancy and settles the exact winning frontier', async () => {
+  const f = fixture();
+  try {
+    const first = f.identity(jan1), second = f.identity(jan2), resource = f.f.resources[0]!;
+    const immutable = () => ['calendar_series', '_calendar_series_generations', '_calendar_series_grants', '_calendar_series_publications', c.viewPublications].map(f.rows);
+    const original = immutable();
+    expect(await f.move('move-into-next-window', first, 1, jan3, 10)).toMatchObject({ id: first, revision: 2 });
+    const conflicting = f.horizon('blocked-by-moved-child', jan3, jan4);
+    expect(conflicting.frontier).toMatchObject({ nominalUntil: jan3, windowUntilMs: day(jan3), exceptionRevision: 1 });
+    expect(await conflicting.run(1)).toMatchObject({ state: 'pending', commands: 1 });
+    const beforeConflict = f.snapshot();
+    await expect(conflicting.run(1)).rejects.toMatchObject({ code: 'CALENDAR_BOOKING_CONFLICT' });
+    expect(f.snapshot()).toEqual(beforeConflict);
+    expect(f.occupancy(resource, jan3)).toMatchObject({ currentConflict: true, pendingConflict: false });
+    expect(await f.retire(conflicting.window.runId)).toMatchObject({ state: 'aborted', cleanupPending: false });
+
+    expect(await f.move('move-to-later-effective-slot', first, 2, jan4, 14)).toMatchObject({ id: first, revision: 3 });
+    expect(await f.cancel('cancel-other-base-child', second, 1)).toMatchObject({ id: second, revision: 2, operation: 'series.child.cancelled' });
+    const oldHeads = f.rows(c.heads), oldResources = f.rows(c.resources);
+    const winner = f.horizon('winning-window', jan3, jan4), competitor = f.horizon('competing-window', jan3, jan4);
+    expect(winner.frontier).toMatchObject({ nominalUntil: jan3, windowUntilMs: day(jan3), exceptionRevision: 3 });
+    expect(competitor.continuation).toEqual(winner.continuation);
+    const quiet = f.snapshot();
+    await expect(f.horizon('skip-a-day', jan4, jan5).run(1)).rejects.toMatchObject({ code: 'CALENDAR_REVISION_CONFLICT' });
+    await expect(f.horizon('shift-utc-boundary', jan3, jan4, { windowFromMs: day(jan3) + 1 }).run(1)).rejects.toMatchObject({ code: 'CALENDAR_REVISION_CONFLICT' });
+    expect(f.snapshot()).toEqual(quiet);
+
+    expect(await winner.run()).toMatchObject({ state: 'published', cleanupPending: false });
+    expect(f.state(winner.window.runId)).toMatchObject({ candidate_count: 1, state: 'published' });
+    expect(f.rows(a.witnesses)).toContainEqual(expect.objectContaining({ id: winner.window.runId, nominal_from: jan3, nominal_until: jan4,
+      view_id: winner.frontier.viewId, pointer_revision: winner.frontier.pointerRevision, exception_revision: 3,
+      continuation_revision: winner.continuation.headRevision, prior_progress_id: winner.continuation.progressId,
+      prior_progress_digest: winner.continuation.progressDigest }));
+    expect(f.rows(n.continuationHeads)).toEqual([expect.objectContaining({ run_id: winner.window.runId, revision: winner.continuation.headRevision + 1 })]);
+    const afterWinner = f.snapshot();
+    await expect(competitor.run(1)).rejects.toMatchObject({ code: 'CALENDAR_REVISION_CONFLICT' });
+    expect(f.state(competitor.window.runId)).toBeNull();
+    f.replay(PUBLISH, winner.window.runId);
+    expect(await winner.run()).toMatchObject({ commands: 0, state: 'published', cleanupPending: false });
+    expect(f.snapshot()).toEqual(afterWinner);
+
+    const next = f.horizon('next-window', jan4, jan5);
+    expect(next.frontier).toMatchObject({ nominalUntil: jan4, windowUntilMs: day(jan4), exceptionRevision: 3 });
+    expect(await next.run()).toMatchObject({ state: 'published', cleanupPending: false });
+    expect(f.rows(c.heads).filter(row => row.appointment_id === first || row.appointment_id === second)).toEqual(oldHeads);
+    expect(f.rows(c.resources).filter(row => row.appointment_id === first || row.appointment_id === second)).toEqual(oldResources);
+    expect(f.identity(jan3)).not.toBe(first); expect(f.identity(jan4)).not.toBe(first);
+    expect(f.child(first)).toMatchObject({ status: 'confirmed', booking: { interval: { startAt: slot(jan4, 14) } } });
+    expect(f.child(second)).toMatchObject({ status: 'cancelled', booking: { interval: { startAt: slot(jan2) } } });
+    expect(f.occupancy(resource, jan1).currentConflict).toBe(false);
+    expect(f.occupancy(resource, jan2).currentConflict).toBe(false);
+    expect(f.occupancy(resource, jan3).currentConflict).toBe(true);
+    expect(f.occupancy(resource, jan4).currentConflict).toBe(true);
+    expect(f.occupancy(resource, jan4, 14).currentConflict).toBe(true);
+    expect(immutable()).toEqual(original); expect(f.rows(n.claims)).toEqual([]);
+    expect(f.f.db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally { f.close(); }
+}, 60_000);
+
+test('025 resumes a multi-step forward window after a late publication refusal leaves the prior frontier intact', async () => {
+  const f = fixture({ resources: 8, count: 20 });
+  try {
+    const id = f.identity(jan1), nativeResource = f.f.resources[0]!;
+    expect(await f.move('create-multipage-exception', id, 1, jan1, 14)).toMatchObject({ id, revision: 2 });
+    const lookahead = f.horizon('multi-step-window', jan3, '2030-01-15'), runId = lookahead.window.runId;
+    const livePhase = () => {
+      const raw = f.f.db.query<{ publication_cursor_json: string }, [string]>(`SELECT publication_cursor_json FROM ${n.runState} WHERE id=?`).get(runId);
+      return raw ? JSON.parse(raw.publication_cursor_json).phase as string | undefined : undefined;
+    };
+    for (let i = 0; i < 64 && livePhase() !== 'ready'; i++) expect(await lookahead.run(1)).toMatchObject({ state: 'pending', commands: 1 });
+    expect(livePhase()).toBe('ready');
+    const stages = f.rows(c.batches).filter(row => row.run_id === runId && row.phase === 'stage');
+    expect(stages.length).toBeGreaterThan(1);
+    const projectionRows = f.calls.flatMap(call => {
+      const { payload } = call.input as { payload?: { runId?: string; rowCount?: number } };
+      return call.name === STAGE && payload?.runId === runId ? [payload.rowCount!] : [];
+    });
+    expect(projectionRows).toHaveLength(stages.length);
+    expect(projectionRows.every(rows => rows > 0 && rows <= CALENDAR_SERIES_SELECTED_PROJECTION_ROW_LIMIT)).toBe(true);
+    expect(projectionRows.reduce((sum, rows) => sum + rows, 0)).toBeGreaterThan(CALENDAR_SERIES_SELECTED_PROJECTION_ROW_LIMIT);
+    expect(f.rows(n.receipts).filter(row => row.run_id === runId).every(row => Number(row.row_count) <= 256)).toBe(true);
+    expect(f.state(runId)).toMatchObject({ state: 'preparing', phase: 'pending', candidate_count: 12 });
+    expect(f.occupancy(nativeResource, jan3)).toMatchObject({ currentConflict: false, pendingConflict: true });
+    const before = f.snapshot(), frontier = f.rows(n.continuationHeads), current = f.rows(c.current), witnesses = f.rows(a.witnesses), receipts = f.rows(n.receipts);
+    let late = 0;
+    f.refusePublish(() => {
+      late++;
+      expect(f.f.db.inTransaction).toBe(true);
+      expect(f.state(runId)).toMatchObject({ state: 'published', phase: 'current' });
+      expect(f.rows(n.continuationHeads)).toEqual([expect.objectContaining({ run_id: runId, revision: lookahead.continuation.headRevision + 1 })]);
+      expect(f.rows(n.receipts)).toContainEqual(expect.objectContaining({ run_id: runId, phase: 'publish' }));
+    });
+    await expect(lookahead.run(1)).rejects.toMatchObject({ code: 'CALENDAR_FORBIDDEN', outcome: 'not-committed' });
+    expect(late).toBe(1); expect(f.snapshot()).toEqual(before);
+    expect(f.rows(n.continuationHeads)).toEqual(frontier); expect(f.rows(c.current)).toEqual(current);
+    expect(f.rows(a.witnesses)).toEqual(witnesses); expect(f.rows(n.receipts)).toEqual(receipts);
+    expect(livePhase()).toBe('ready');
+
+    expect(await lookahead.run()).toMatchObject({ state: 'published', cleanupPending: false });
+    const attempts = f.calls.filter(call => call.name === PUBLISH && (call.input as { payload?: { runId?: string } }).payload?.runId === runId);
+    const key = (call: typeof attempts[number]) => (call.input as { logicalKey: string }).logicalKey;
+    expect(attempts).toHaveLength(2); expect(key(attempts[1]!)).toBe(key(attempts[0]!));
+    expect(f.rows(n.receipts).filter(row => row.run_id === runId && row.phase === 'publish')).toEqual([expect.objectContaining({ logical_key: key(attempts[0]!) })]);
+    expect(f.rows(n.continuationHeads)).toEqual([expect.objectContaining({ run_id: runId, revision: lookahead.continuation.headRevision + 1 })]);
+    expect(f.rows(a.witnesses)).toEqual(witnesses);
+    expect(f.child(id)).toMatchObject({ childRevision: 2, booking: { interval: { startAt: slot(jan1, 14) } } });
+    expect(f.occupancy(nativeResource, jan3)).toMatchObject({ currentConflict: true, pendingConflict: false });
+    expect(f.f.db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally { f.close(); }
+}, 90_000);
+
+test('025 cannot advance an old exception epoch after staging but the exact receipt and retirement remain available', async () => {
+  const f = fixture();
+  try {
+    const first = f.identity(jan1), second = f.identity(jan2), resource = f.f.resources[0]!;
+    await f.move('begin-with-real-exception', first, 1, jan1, 14);
+    const stale = f.horizon('stale-after-exception', jan3, jan5);
+    expect(stale.snapshot.exceptionRevision).toBe(1);
+    expect(await stale.run(2)).toMatchObject({ state: 'pending', commands: 2 });
+    const stagedState = f.state(stale.window.runId)!;
+    const stagedVersions = f.rows(n.versions).filter(row => row.run_id === stale.window.runId);
+    const stagedWitnesses = f.rows(a.witnesses);
+    expect(stagedState).toMatchObject({ state: 'preparing', candidate_count: 2 });
+    expect(stagedVersions).toHaveLength(2);
+    expect(stagedWitnesses).toEqual([expect.objectContaining({ id: stale.window.runId, exception_revision: 1 })]);
+    expect(f.rows(n.claims).filter(row => row.run_id === stale.window.runId)).toHaveLength(4);
+    expect(f.occupancy(resource, jan3)).toMatchObject({ currentConflict: false, pendingConflict: true });
+
+    await f.cancel('alter-exception-during-stage', second, 1);
+    expect(f.child(second).status).toBe('cancelled');
+    const beforeStale = f.snapshot(), retained = f.rows(n.continuationHeads);
+    f.replay(BEGIN, stale.window.runId); f.replay(STAGE, stale.window.runId);
+    await expect(stale.run(1)).rejects.toMatchObject({ code: 'CALENDAR_REVISION_CONFLICT' });
+    expect(f.snapshot()).toEqual(beforeStale); expect(f.state(stale.window.runId)).toEqual(stagedState);
+
+    expect(await f.retire(stale.window.runId)).toMatchObject({ state: 'aborted', cleanupPending: false });
+    expect(f.rows(n.claims)).toEqual([]); expect(f.rows(n.cellBuilders)).toEqual([]);
+    expect(f.rows(c.heads).filter(row => row.native_run_id === stale.window.runId)).toEqual([]);
+    expect(f.rows(n.versions).filter(row => row.run_id === stale.window.runId)).toEqual(stagedVersions);
+    expect(f.rows(a.witnesses)).toEqual(stagedWitnesses);
+    expect(f.rows(n.continuationHeads)).toEqual(retained);
+    expect(f.occupancy(resource, jan3)).toEqual({ currentConflict: false, pendingConflict: false, reconciliationNeeded: false });
+    const fresh = f.horizon('retry-same-window-new-epoch', jan3, jan5);
+    expect(fresh.snapshot.exceptionRevision).toBe(2);
+    expect(fresh.continuation.headRevision).toBe(stale.continuation.headRevision);
+    expect(await fresh.run()).toMatchObject({ state: 'published', cleanupPending: false });
+    expect(f.child(first)).toMatchObject({ status: 'confirmed', booking: { interval: { startAt: slot(jan1, 14) } } });
+    expect(f.child(second).status).toBe('cancelled');
+    expect(f.f.db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally { f.close(); }
+}, 60_000);
