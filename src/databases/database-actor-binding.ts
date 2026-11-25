@@ -7,6 +7,7 @@
  */
 
 import { createPlatformSQLiteService } from '../persistence';
+import { createExistingPlatformSQLiteService } from '../persistence/platform-sqlite';
 import { DatabaseError } from './database-error';
 import { databaseWriterAdmissionFingerprint } from './database-writer-admission';
 import { LoggingActorSource } from '../logging/logging-actor-source';
@@ -38,7 +39,8 @@ import {
 } from './database-realm';
 import { DatabaseReaderRuntime } from './database-reader-runtime';
 import { DatabaseRuntime } from './database-runtime';
-import { assertDatabaseOpenAdmission, databaseOpenAdmissionFingerprint, inspectDatabaseBindingIdentityWithAdmission } from './database-open-admission';
+import { assertDatabaseOpenAdmission, databaseOpenAdmissionFingerprint, databaseOpenAdmissionRequiresExistingFile,
+  inspectDatabaseBindingIdentityWithAdmission } from './database-open-admission';
 import { DatabaseTenantSyncSnapshotSessionStore } from './database-tenant-sync-snapshot-session';
 import { DatabaseWriterOperationEngine } from './database-writer-engine';
 import { identityAnchorReactiveTableSchemas } from '../auth/identity-projection-reactive-schema';
@@ -134,7 +136,7 @@ export function openWriterBinding(
         ...(payload.sqlite.busyTimeout === undefined ? {} : { busyTimeoutMs: payload.sqlite.busyTimeout }) });
       fileGuard.assertCurrent();
     }
-    sqlite = createPlatformSQLiteService({
+    const sqliteConfig = {
       mode: payload.placement.mode,
       path: payload.filePath,
       ...(payload.placement.mode === 'hot'
@@ -149,7 +151,14 @@ export function openWriterBinding(
         : {}),
       emitTelemetry: false,
       ...sqliteOptions,
-    }, payload.placement.mode === 'hot'
+    } satisfies Parameters<typeof createPlatformSQLiteService>[0];
+    sqlite = payload.placement.mode === 'file' && databaseOpenAdmissionRequiresExistingFile(payload.openAdmission)
+      ? createExistingPlatformSQLiteService(sqliteConfig, database => {
+          fileGuard!.assertCurrent();
+          assertBoundOpenAdmission(database, payload, realm);
+          fileGuard!.assertCurrent();
+        })
+      : createPlatformSQLiteService(sqliteConfig, payload.placement.mode === 'hot'
       && payload.placement.durability === 'periodic'
       ? {
           onPeriodicSnapshotStart: callbacks.onStart,

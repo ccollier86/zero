@@ -19,7 +19,7 @@ import type { TableSchema } from '../sync/types';
 import { readDatabaseBindingIdentity, type DatabaseBindingIdentity } from './database-binding-identity';
 import { DatabaseError } from './database-error';
 import type { DatabaseRef } from './database-file';
-import { openDatabaseFileIdentityGuard, type DatabaseFileIdentityProof } from './database-file-identity';
+import { openDatabaseFileIdentityGuard, sameDatabaseFileIdentity, validateDatabaseFileIdentityProof, type DatabaseFileIdentityProof } from './database-file-identity';
 import {
   cloneDatabaseSerializableValue,
   isDatabaseTableName,
@@ -62,6 +62,38 @@ export interface DatabaseBindingAdmissionInspectionOptions {
   readonly admission: DatabaseOpenAdmission;
   readonly instanceId?: string;
   readonly busyTimeoutMs?: number;
+}
+
+/** @internal Parent-only known-file proof. This is not a wire option or authority. */
+export interface DatabaseExistingFilePin extends DatabaseBindingIdentity {
+  readonly fileIdentity: DatabaseFileIdentityProof;
+}
+
+export function normalizeDatabaseExistingFilePin(value: unknown, databaseRef: DatabaseRef, realmName: string): DatabaseExistingFilePin {
+  try {
+    const record = plainRecord(cloneDatabaseSerializableValue(value));
+    exactFields(record, ['fileIdentity', 'instanceId', 'databaseRef', 'realmName'], []);
+    if (record.databaseRef !== databaseRef || record.realmName !== realmName || typeof record.instanceId !== 'string'
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(record.instanceId)) throw configInvalid();
+    return Object.freeze({ databaseRef, realmName, instanceId: record.instanceId, fileIdentity: validateDatabaseFileIdentityProof(record.fileIdentity) });
+  } catch { throw configInvalid(); }
+}
+
+/** A live unpinned entry cannot retrospectively stand in for cold-file proof. */
+export function assertDatabaseExistingFilePinMatches(previous?: DatabaseExistingFilePin, next?: DatabaseExistingFilePin): void {
+  if (previous === undefined && next === undefined) return;
+  if (!previous || !next || previous.databaseRef !== next.databaseRef || previous.realmName !== next.realmName
+    || previous.instanceId !== next.instanceId || !sameDatabaseFileIdentity(previous.fileIdentity, next.fileIdentity)) throw schemaMismatch('binding');
+}
+
+/** @internal Reject loose creation or mutable-inode placement for a known file. */
+export function assertDatabaseExistingFilePinAdmission(admission: DatabaseOpenAdmission | undefined, placementMode: 'file' | 'hot'): asserts admission is DatabaseOpenAdmission {
+  if (!admission?.row || admission.row.allowMissing === true || placementMode !== 'file') throw configInvalid();
+}
+
+/** Existing-only semantics are already encoded in the native bind policy. */
+export function databaseOpenAdmissionRequiresExistingFile(admission: DatabaseOpenAdmission | undefined): admission is DatabaseOpenAdmission {
+  return admission?.schema === 'current' || admission?.row !== undefined && admission.row.allowMissing !== true;
 }
 
 /** Strict callback/SQL-free input shared by trusted parent and actor admission. */

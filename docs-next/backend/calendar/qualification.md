@@ -18,6 +18,47 @@ This is feature-branch evidence, not a release certificate. No calendar backend
 archive has been selected by normal `zero-update`, and no application deployment
 or data migration is authorized by these checks.
 
+## Offline owner transition and historical-view proof
+
+The private 022→023 preparation driver now claims the actual successor
+coordinator's exclusive Fabric root and rotates the actor-liveness generation.
+It holds the original file descriptor through both SYSTEM turns. It records
+the journal only after readonly predecessor and drain checks, prepares only
+that existing inode and durable database instance, then evicts the temporary
+actor before proving 023-current on the same file and settling the owner row.
+The short SYSTEM turns require the installed file-backed Guardian authority
+admission for the exact SYSTEM handle; no lock is held across actor startup.
+
+An interrupted preparation distinguishes three states: still at the
+predecessor, already migrated but not published, and published. It does not
+promote a bare 023 schema or accept a different inode with the same instance
+ID. A prepared journal allows a known failed 023 attempt with the exact 022
+applied prefix; it does not make unknown migration events safe. The indexed
+drain probes reject nonterminal work and leftover claims rather than deleting
+or replaying them. Keep predecessor services stopped throughout operator
+recovery: an older process that starts after a crash does not understand a
+prepared journal, though its live root or actors prevent the handoff running
+concurrently.
+
+The separate 024 attachment prerequisite binds historical selected facts to an
+exact direct 022→024 transition and the actual successor profile. It is
+deliberately not an alias for the 023 file transition. It does not register a
+managed actor, allow the 023 writer to edit old views, or rewrite the original
+issuer, publication or grant. The direct 024 transition and the writer's
+verified attachment admission still need to be connected and qualified.
+
+SQLite MEMORY exercises the real SYSTEM journal and recovery state machine;
+native file/actor decisions are simulated in those tests. The combined run
+passed **43 tests / 396 assertions across eight files**. The no-emit TypeScript
+check reported zero diagnostics across 2,601 files. A separate focused
+Guardian guard run confirms missing or in-process-only admission fails
+closed. The initial combined run found an unregistered migrated table in a
+synthetic fixture; after it registered the new declarations, fallback
+occupancy and the attach refusal both passed. The filesystem handoff,
+process loss/orphan liveness, no-create open race, and packaged
+qualification have not been executed under the integrity hold. Do not run
+this source-only path on application data or advertise automatic adoption.
+
 ## Signed editOne actor path and owner continuity
 
 The private `single-child-edits-v1` profile now has a fixed actor entry and

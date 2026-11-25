@@ -34,6 +34,8 @@ import { openDatabaseFileIdentityGuard } from './database-file-identity';
 import { DatabaseHotDurabilitySupervisor } from './database-hot-durability-supervisor';
 import type { DatabaseObservability } from './database-observability';
 import {
+  assertDatabaseExistingFilePinAdmission,
+  assertDatabaseExistingFilePinMatches,
   assertDatabaseOpenAdmissionTransition,
   inspectDatabaseBindingIdentityWithAdmission,
   resolveDatabaseOpenAdmission,
@@ -633,6 +635,10 @@ export class DatabaseCoordinatorEntryLifecycle {
   #resolveOpenAdmission(entry: DatabaseCoordinatorEntry) {
     const next = resolveDatabaseOpenAdmission(this.#openAdmission, entry.id, this.#realm);
     assertDatabaseOpenAdmissionTransition(entry.openAdmission, next);
+    if (entry.existingFilePin) {
+      assertDatabaseExistingFilePinAdmission(next, entry.placement.mode);
+      assertDatabaseExistingFilePinMatches(entry.existingFilePin, { ...entry.bindingIdentity, fileIdentity: entry.fileIdentity });
+    }
     if (next !== undefined) entry.openAdmission = next;
     return next;
   }

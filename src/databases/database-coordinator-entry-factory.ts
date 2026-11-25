@@ -8,13 +8,17 @@ import {
   createDatabaseRef,
   prepareExistingDatabaseFile,
   prepareDatabaseFileWithCreationAdmission,
+  resolveDatabaseFile,
   type DatabaseId,
   type DatabaseRef,
 } from './database-file';
 import type { DatabaseObservability } from './database-observability';
 import {
+  assertDatabaseExistingFilePinAdmission,
   inspectDatabaseBindingIdentityWithAdmission,
+  normalizeDatabaseExistingFilePin,
   resolveDatabaseOpenAdmission,
+  type DatabaseExistingFilePin,
   type DatabaseOpenAdmissionResolver,
 } from './database-open-admission';
 import type { DatabasePlacementPolicy } from './database-placement';
@@ -61,8 +65,8 @@ export class DatabaseCoordinatorEntryFactory {
   }
 
   /** Build an entry only when its managed main file already exists. */
-  createExisting(id: DatabaseId, slot: number): DatabaseCoordinatorEntry | null {
-    return this.#create(id, slot, false);
+  createExisting(id: DatabaseId, slot: number, pin?: DatabaseExistingFilePin): DatabaseCoordinatorEntry | null {
+    return this.#create(id, slot, false, pin);
   }
 
   /**
@@ -92,6 +96,7 @@ export class DatabaseCoordinatorEntryFactory {
     id: DatabaseId,
     slot: number,
     createIfMissing: boolean,
+    inputPin?: DatabaseExistingFilePin,
   ): DatabaseCoordinatorEntry | null {
     const databaseRef = createDatabaseRef(id);
     // Resolve before allocating any main file. A current/required-row target
@@ -104,41 +109,55 @@ export class DatabaseCoordinatorEntryFactory {
       this.#options.placementPolicy,
       databaseRef,
     );
+    const existingFilePin = inputPin === undefined ? undefined : normalizeDatabaseExistingFilePin(inputPin, databaseRef, this.#options.realm.name);
     let prepared;
     try {
       this.#options.assertOwnedRootCurrent();
-      prepared = allowCreation
-        ? prepareDatabaseFileWithCreationAdmission(
-            this.#options.rootDirectory(),
-            id,
-            () => this.#assertFileAdmission(databaseRef, placement.mode),
-            () => { this.#managedDatabaseFiles += 1; },
-          )
-        : prepareExistingDatabaseFile(this.#options.rootDirectory(), id);
-      if (!prepared) {
-        if (!createIfMissing) return null;
-        throw new DatabaseError('DATABASE_NOT_READY', 'Database admission requires an existing target.', {
-          retryable: false, outcome: 'not-started', details: { component: 'open-admission', reason: 'missing' },
+      if (existingFilePin) {
+        // Do not run the ordinary existing-file preparation path: it can
+        // harden files/root permissions. Start with the expected inode and a
+        // query-only instance/realm/row proof on the already-owned root.
+        assertDatabaseExistingFilePinAdmission(openAdmission, placement.mode);
+        const location = resolveDatabaseFile(this.#options.rootDirectory(), id);
+        const bindingIdentity = inspectDatabaseBindingIdentityWithAdmission({
+          filePath: location.path, fileIdentity: existingFilePin.fileIdentity, databaseRef,
+          realm: this.#options.realm, admission: openAdmission, instanceId: existingFilePin.instanceId,
         });
+        prepared = Object.freeze({ ...location, identity: existingFilePin.fileIdentity, bindingIdentity });
+      } else {
+        prepared = allowCreation
+          ? prepareDatabaseFileWithCreationAdmission(
+              this.#options.rootDirectory(),
+              id,
+              () => this.#assertFileAdmission(databaseRef, placement.mode),
+              () => { this.#managedDatabaseFiles += 1; },
+            )
+          : prepareExistingDatabaseFile(this.#options.rootDirectory(), id);
+        if (!prepared) {
+          if (!createIfMissing) return null;
+          throw new DatabaseError('DATABASE_NOT_READY', 'Database admission requires an existing target.', {
+            retryable: false, outcome: 'not-started', details: { component: 'open-admission', reason: 'missing' },
+          });
+        }
+        this.#options.assertOwnedRootCurrent();
+        const bindingIdentity = openAdmission && !prepared.created
+          ? inspectDatabaseBindingIdentityWithAdmission({
+            filePath: prepared.path,
+            fileIdentity: prepared.identity,
+            databaseRef,
+            realm: this.#options.realm,
+            admission: openAdmission,
+          })
+          : prepareDatabaseBindingIdentity({
+            filePath: prepared.path,
+            fileIdentity: prepared.identity,
+            databaseRef,
+            realmName: this.#options.realmName,
+            initialize: prepared.created,
+          });
+        prepared = Object.freeze({ ...prepared, bindingIdentity });
       }
       this.#options.assertOwnedRootCurrent();
-      const bindingIdentity = openAdmission && !prepared.created
-        ? inspectDatabaseBindingIdentityWithAdmission({
-          filePath: prepared.path,
-          fileIdentity: prepared.identity,
-          databaseRef,
-          realm: this.#options.realm,
-          admission: openAdmission,
-        })
-        : prepareDatabaseBindingIdentity({
-        filePath: prepared.path,
-        fileIdentity: prepared.identity,
-        databaseRef,
-        realmName: this.#options.realmName,
-        initialize: prepared.created,
-      });
-      this.#options.assertOwnedRootCurrent();
-      prepared = Object.freeze({ ...prepared, bindingIdentity });
     } catch (error) {
       if (error instanceof DatabaseError) throw error;
       throw new DatabaseError(
@@ -154,6 +173,7 @@ export class DatabaseCoordinatorEntryFactory {
       fileIdentity: prepared.identity,
       bindingIdentity: prepared.bindingIdentity,
       ...(openAdmission === undefined ? {} : { openAdmission }),
+      ...(existingFilePin === undefined ? {} : { existingFilePin }),
       placement,
       slot,
       lane: null as unknown as DatabaseWriterLane,

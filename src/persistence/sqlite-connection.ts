@@ -14,13 +14,16 @@ import { DatabaseError } from '../databases/database-error';
 import type { ResolvedSQLiteStorageConfig } from './storage-types';
 
 /** Open a Bun SQLite database according to resolved platform storage config. */
-export function openSQLiteDatabase(config: ResolvedSQLiteStorageConfig): Database {
+export function openSQLiteDatabase(config: ResolvedSQLiteStorageConfig, admitExistingFile?: (database: Database) => void): Database {
+  if (admitExistingFile !== undefined && (typeof admitExistingFile !== 'function' || config.mode !== 'file')) {
+    throw new TypeError('Existing SQLite admission requires file storage and a synchronous check.');
+  }
   try {
     switch (config.mode) {
       case 'hot':
         return openHotDatabase(config);
       case 'file':
-        return openFileDatabase(config);
+        return openFileDatabase(config, admitExistingFile);
       case 'ephemeral':
         return openEphemeralDatabase(config);
     }
@@ -85,12 +88,21 @@ function openHotDatabase(config: ResolvedSQLiteStorageConfig): Database {
   }
 }
 
-function openFileDatabase(config: ResolvedSQLiteStorageConfig): Database {
+function openFileDatabase(config: ResolvedSQLiteStorageConfig, admitExistingFile?: (database: Database) => void): Database {
   if (!config.path) throw new Error('SQLite file mode requires a path.');
-  ensureParentDir(config.path);
-  const db = new Database(config.path, { create: true, readwrite: true });
+  // A reviewed existing source cannot be made anew between its readonly
+  // proof and SQLite open. Do not create either the file or its parent path.
+  if (!admitExistingFile) ensureParentDir(config.path);
+  const db = new Database(config.path, { create: admitExistingFile === undefined, readwrite: true });
   try {
     applyBusyTimeout(db, config.busyTimeout);
+    // Verify this exact connection before journal policy or other writable
+    // startup. Only trusted package code can supply a check.
+    const admitted: unknown = admitExistingFile?.(db);
+    if (admitted !== undefined) {
+      try { Promise.prototype.then.call(admitted, undefined, () => {}); } catch { /* Non-promises are rejected below. */ }
+      throw new DatabaseError('DATABASE_CONFIG_INVALID', 'Existing SQLite admission must be synchronous.');
+    }
     db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 0);
     applyFilePragmas(db, config);
     return db;

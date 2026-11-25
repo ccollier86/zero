@@ -27,6 +27,8 @@ import type {
   SQLiteStorageConfig,
 } from './storage-types';
 
+const existingFileAdmissions = new WeakMap<PlatformSQLiteServiceHooks, (database: import('bun:sqlite').Database) => void>();
+
 /** Concrete platform SQLite service. */
 export class DefaultPlatformSQLiteService implements PlatformSQLiteService {
   readonly raw;
@@ -63,7 +65,7 @@ export class DefaultPlatformSQLiteService implements PlatformSQLiteService {
       }
     }
     const resolved = resolveSQLiteStorageConfig(config);
-    this.raw = openSQLiteDatabase(resolved);
+    this.raw = openSQLiteDatabase(resolved, existingFileAdmissions.get(hooks));
     this.mode = resolved.mode;
     this.path = resolved.path;
     this.snapshotPath = resolved.snapshotPath;
@@ -242,5 +244,16 @@ export function createPlatformSQLiteService(
   config: SQLiteStorageConfig = {},
   hooks: PlatformSQLiteServiceHooks = {},
 ): DefaultPlatformSQLiteService {
+  return new DefaultPlatformSQLiteService(config, hooks);
+}
+
+/** @internal Fabric existing-file opener. Not a storage config option. */
+export function createExistingPlatformSQLiteService(
+  config: SQLiteStorageConfig,
+  admit: (database: import('bun:sqlite').Database) => void,
+): DefaultPlatformSQLiteService {
+  if (typeof admit !== 'function') throw new TypeError('Existing SQLite admission is required.');
+  const hooks: PlatformSQLiteServiceHooks = {};
+  existingFileAdmissions.set(hooks, admit);
   return new DefaultPlatformSQLiteService(config, hooks);
 }

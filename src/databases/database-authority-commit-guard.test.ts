@@ -10,10 +10,22 @@ import { AuthApiKeyStore } from '../auth/auth-api-key-store';
 import { AuthSessionStore } from '../auth/auth-session-store';
 import { createReactiveDB } from '../sync/reactive-db';
 import { AuthorityCommitCoordinator } from './authority-commit-coordinator';
-import { registerDatabaseAuthorityCommitGuard } from './database-authority-commit-guard';
+import { assertDatabaseFileAuthorityCommitAdmission, registerDatabaseAuthorityCommitGuard } from './database-authority-commit-guard';
 import { DatabaseError } from './database-error';
 
 describe('database authority commit guard', () => {
+  test('native offline preparation cannot fall back to missing or process-only SYSTEM admission', () => {
+    const db = createReactiveDB({ mode: 'memory' }), coordinator = new AuthorityCommitCoordinator();
+    const invalid = expect.objectContaining({ code: 'DATABASE_CONFIG_INVALID', outcome: 'not-started' });
+    try {
+      expect(() => assertDatabaseFileAuthorityCommitAdmission(db, coordinator)).toThrow(invalid);
+      const remove = registerDatabaseAuthorityCommitGuard(db, coordinator);
+      try { expect(() => assertDatabaseFileAuthorityCommitAdmission(db, coordinator)).toThrow(invalid); }
+      finally { remove(); }
+      expect(() => assertDatabaseFileAuthorityCommitAdmission(db, coordinator)).toThrow(invalid);
+    } finally { db.dispose(); }
+  });
+
   test('rolls back an authority mutation while a tenant commit owns shared authority', async () => {
     const db = createReactiveDB({ mode: 'memory' });
     const coordinator = new AuthorityCommitCoordinator();

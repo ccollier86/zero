@@ -43,6 +43,12 @@ export class DatabaseActorAuthorityContext {
     this.#systemDB = systemDB;
   }
 
+  /** The offline owner transition cannot mix this actor binding with a
+   * different SYSTEM ReactiveDB, even one with an identical schema. */
+  assertSystemHandle(systemDB: ReactiveDB): void {
+    if (systemDB !== this.#systemDB) throw invalidConfiguration();
+  }
+
   /** Capture before the request's synchronous live-authority check. */
   captureRevision(): number {
     let revision: number | null;

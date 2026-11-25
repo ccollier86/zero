@@ -1298,9 +1298,12 @@ sequence is:
 1. Separate **owner continuity** for an already-selected022 view from **content
    promotion** of an unpromoted021 source. Record predecessor-current admission,
    same file identity and durable instance ID, successor-current admission and
-   full SYSTEM old-tuple CAS in a recoverable transition. The SYSTEM journal
-   and its CAS are source/MEMORY checked, not connected to the physical
-   predecessor/successor lifecycle. Bind the selected view
+   full SYSTEM old-tuple CAS in a recoverable transition. The private 022→023
+   driver now composes native root/liveness admission, exact deferred
+   existing-file preparation, actor drain and SYSTEM publication; its state
+   machine is MEMORY checked but the physical handoff is still unqualified.
+   The separate 024 attachment is keyed to an exact direct 022→024 transition,
+   not to a 023 alias. Wire that final profile and bind the selected view
    and original grant/publication to current provenance without rewriting the
    historical issuer. A fresh or migrated schema marker is not transition
    evidence. The successor's writable prepare must be pinned to the predecessor

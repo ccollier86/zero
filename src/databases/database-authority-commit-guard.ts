@@ -21,6 +21,15 @@ import { registerReactiveDBCommitAdmission } from '../sync/reactive-db-commit-ad
 import { DatabaseAuthorityCommitFileFence } from './database-authority-commit-file-fence';
 import { DatabaseError } from './database-error';
 
+const fileAdmissions = new WeakMap<ReactiveDB, AuthorityCommitCoordinator>();
+
+/** @internal A native offline transition must never take the in-memory
+ * fallback in withReactiveDBCommitAdmission. Check the exact installed owner. */
+export function assertDatabaseFileAuthorityCommitAdmission(db: ReactiveDB, coordinator: AuthorityCommitCoordinator): void {
+  if (fileAdmissions.get(db) !== coordinator) throw new DatabaseError(
+    'DATABASE_CONFIG_INVALID', 'File-backed Guardian authority admission is not installed.', { outcome: 'not-started', retryable: false });
+}
+
 /** Install the authority-revision commit fence on one control-plane DB. */
 export function registerDatabaseAuthorityCommitGuard(
   db: ReactiveDB,
@@ -126,7 +135,14 @@ export function registerDatabaseAuthorityCommitGuard(
     removeGuard();
     throw error;
   }
-  return () => { active = false; removeAdmission(); removeGuard(); };
+  if (fileFence) fileAdmissions.set(db, coordinator);
+  return () => {
+    if (!active) return;
+    active = false;
+    if (fileFence && fileAdmissions.get(db) === coordinator) fileAdmissions.delete(db);
+    removeAdmission();
+    removeGuard();
+  };
 }
 
 function assertSystemFileCurrent(

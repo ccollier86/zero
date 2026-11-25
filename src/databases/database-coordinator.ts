@@ -28,6 +28,7 @@ import {
   type DatabaseRootOwnershipGuard,
 } from './database-root-ownership';
 import {
+  acquireDatabaseActorLiveness,
   probeDatabaseActorLiveness,
   type DatabaseActorLivenessBinding,
 } from './database-actor-liveness';
@@ -105,6 +106,11 @@ import { DatabaseCoordinatorAuthority } from './database-coordinator-authority';
 import { databaseLoggingBinding, databaseLoggingContext } from './database-logging-binding';
 import type { LoggingActorSourcePage } from '../logging/logging-actor-source';
 import type { LoggingScope } from '../logging/logging-contracts';
+import {
+  assertDatabaseExistingFilePinMatches,
+  normalizeDatabaseExistingFilePin,
+  type DatabaseExistingFilePin,
+} from './database-open-admission';
 
 export type {
   DatabaseAcquireOptions,
@@ -120,6 +126,24 @@ export type {
   DatabaseTenantSyncAcquireOptions,
 } from './database-coordinator-contract';
 export type { DatabaseCoordinatorRestartPolicy } from './database-restart-policy';
+
+/** @internal A pin is an additional known-file check, never commit authority. */
+export interface DatabaseExistingAcquireOptions extends DatabaseAcquireOptions {
+  readonly existingFilePin?: DatabaseExistingFilePin;
+}
+
+type ExistingFilePreparationOwnerExpectation = Readonly<{ rootDirectory: string; realmFingerprint: string }>;
+const preparationOwners = new WeakMap<DatabaseCoordinator, (expected: ExistingFilePreparationOwnerExpectation) => void>();
+
+/** @internal Confirm an actual started, exact successor root and liveness owner. */
+export function assertDatabaseCoordinatorExistingFilePreparationOwner(
+  coordinator: DatabaseCoordinator,
+  expected: ExistingFilePreparationOwnerExpectation,
+): void {
+  const check = preparationOwners.get(coordinator);
+  if (!check) throw new DatabaseError('DATABASE_CONFIG_INVALID', 'Database preparation owner is invalid.');
+  check(expected);
+}
 
 /** Bounded actor coordinator. It never exposes an actor, path, or raw handle. */
 export class DatabaseCoordinator implements AsyncDisposable {
@@ -419,6 +443,7 @@ export class DatabaseCoordinator implements AsyncDisposable {
     for (let slot = 0; slot < this.maxDatabases; slot += 1) {
       this.freeSlots.add(slot);
     }
+    preparationOwners.set(this, expected => this.#assertPreparationOwner(expected));
     this.emit({
       type: 'coordinator-configured',
       writerLimit: this.maxDatabases,
@@ -516,6 +541,17 @@ export class DatabaseCoordinator implements AsyncDisposable {
     notifyDatabaseCoordinatorStarted(this);
   }
 
+  #assertPreparationOwner(expected: ExistingFilePreparationOwnerExpectation): void {
+    this.assertStarted();
+    if (this.rootDirectory !== expected.rootDirectory || this.realm.fingerprint !== expected.realmFingerprint) {
+      throw new DatabaseError('DATABASE_SCHEMA_MISMATCH', 'Database preparation owner does not match the selected root and realm.');
+    }
+    this.assertOwnedRootCurrent();
+    const liveness = acquireDatabaseActorLiveness(this.requireActorLiveness());
+    try { liveness.assertCurrent(); this.assertOwnedRootCurrent(); }
+    finally { liveness.release(); }
+  }
+
   /** Resolve a trusted logical ID into an unforgeable bound capability. */
   async acquire(
     input: string,
@@ -534,9 +570,9 @@ export class DatabaseCoordinator implements AsyncDisposable {
    */
   async acquireExisting(
     input: string,
-    options: DatabaseAcquireOptions = {},
+    options: DatabaseExistingAcquireOptions = {},
   ): Promise<DatabaseCoordinatorLease | null> {
-    return await this.acquireCoordinatorLease(input, options, false, true);
+    return await this.acquireCoordinatorLease(input, options, false, true, options.existingFilePin);
   }
 
   private async acquireCoordinatorLease(
@@ -544,9 +580,11 @@ export class DatabaseCoordinator implements AsyncDisposable {
     options: DatabaseAcquireOptions,
     reserveTenantSyncBinding: boolean,
     existingOnly: boolean,
+    inputPin?: DatabaseExistingFilePin,
   ): Promise<CoordinatorLease | null> {
     this.assertStarted();
     const id = normalizeCoordinatorDatabaseId(input);
+    const existingFilePin = inputPin === undefined ? undefined : normalizeDatabaseExistingFilePin(inputPin, createDatabaseRef(id), this.realm.name);
     const commitAuthority = this.authority.resolve(id, options);
 
     while (true) {
@@ -566,6 +604,7 @@ export class DatabaseCoordinator implements AsyncDisposable {
         }
 
         let current = this.entries.get(id);
+        if (current) assertDatabaseExistingFilePinMatches(current.existingFilePin, existingFilePin);
         if (current && (current.state === 'failed'
           || current.state === 'quarantined'
           || current.state === 'closing'
@@ -576,7 +615,7 @@ export class DatabaseCoordinator implements AsyncDisposable {
           this.admission.assertTenantSync(id, current ?? null);
         }
         if (!current) {
-          if (existingOnly
+          if (existingOnly && !existingFilePin
             && !this.entryFactory.existingFileIsPresent(id)) {
             return { type: 'missing' };
           }
@@ -592,7 +631,7 @@ export class DatabaseCoordinator implements AsyncDisposable {
           this.freeSlots.delete(slot);
           try {
             const created = existingOnly
-              ? this.createExistingEntry(id, slot)
+              ? this.createExistingEntry(id, slot, existingFilePin)
               : this.createEntry(id, slot);
             if (!created) {
               this.releaseSlot(slot);
@@ -994,8 +1033,9 @@ export class DatabaseCoordinator implements AsyncDisposable {
   private createExistingEntry(
     id: DatabaseId,
     slot: number,
+    pin?: DatabaseExistingFilePin,
   ): DatabaseEntry | null {
-    return this.entryFactory.createExisting(id, slot);
+    return this.entryFactory.createExisting(id, slot, pin);
   }
 
   private assertUsableEntry(entry: DatabaseEntry): void {
