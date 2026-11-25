@@ -1,13 +1,15 @@
 /** Genuine 022 publication and staged 024 upgrade in SQLite MEMORY. Only the
  * native authority provider is synthetic; no file/actor custody is exercised. */
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import { createDatabaseReadQuerySession, withDatabaseReadQuerySession } from '../databases/database-read-query-capability';
 import { createDatabaseRef } from '../databases/database-file';
 import { defineDatabaseRealm, runDatabaseRealmCommand, type DatabaseRealm } from '../databases/database-realm';
 import { Migrator } from '../migrations/migrator';
 import { hashMigration } from '../migrations/schema-snapshot';
+import * as schemaSnapshot from '../migrations/schema-snapshot';
 import { CalendarError } from './error';
+import { CALENDAR_SERIES_CHILD_EDIT_TABLES as e } from './realm-series-child-edit-migration';
 import { CALENDAR_SERIES_CHILD_TABLES as c } from './realm-series-children-migration';
 import { CALENDAR_SERIES_MATERIALIZATION_TABLES as n } from './realm-series-materialization-migration';
 import { CALENDAR_SERIES_OWNER_ATTACHMENT_MIGRATION, CALENDAR_SERIES_OWNER_ATTACHMENT_TABLES as a, calendarSeriesOwnerAttachmentTables } from './realm-series-owner-attachment-migration';
@@ -18,12 +20,13 @@ import { calendarSeriesMaterializationRealm as legacy } from './series-materiali
 import {
   assertCalendarSeriesSelectedOwnerAttachment as assertAttachment, attachCalendarSeriesSelectedOwner as attach,
   calendarSeriesOwnerAttachmentTransitionId as transitionId, CALENDAR_SERIES_OWNER_ATTACHMENT_TRANSITION as kind,
-  createCalendarSeriesOwnerAttachmentAuthority as authorize,
+  createCalendarSeriesOwnerAttachmentAuthority as authorize, inspectCalendarSeriesOwnerAttachmentTarget as inspectTarget,
   type CalendarSeriesOwnerAttachmentAuthority, type CalendarSeriesOwnerAttachmentTransition,
 } from './series-owner-attachment';
 import { CALENDAR_SERIES_SELECTED_PROJECTION_ROW_LIMIT } from './series-projection-budgets';
 import { seriesMaterializationWriterFixture as nativeFixture } from './test-support/series-materialization-writer-fixture';
-import { calendarHash } from './validation';
+import { insertMaterializationRow as insert, type MaterializationRow } from './test-support/series-materialization-fixture';
+import { calendarHash, calendarJson } from './validation';
 
 const attachCommand = 'calendar.series.child.attach.synthetic';
 const tables = calendarSeriesOwnerAttachmentTables();
@@ -74,8 +77,9 @@ function fixture(options: { drain?: boolean; selected?: boolean } = {}) {
     };
     const execute = () => runDatabaseRealmCommand(realm, f.reactive, attachCommand, null) as ReturnType<typeof attach>;
     const read = (value = authority!, id = f.snapshot.seriesId) => withDatabaseReadQuerySession(createDatabaseReadQuerySession(f.db), context => assertAttachment(context, value, id));
+    const preflight = (value = authority!, id = f.snapshot.seriesId) => withDatabaseReadQuerySession(createDatabaseReadQuerySession(f.db), context => inspectTarget(context, value, id));
     const rows = (table: string) => f.db.query(`SELECT * FROM ${table} ORDER BY id`).all();
-    return { ...f, realm, upgrade, admit, execute, read, rows, proof,
+    return { ...f, realm, upgrade, admit, execute, read, preflight, rows, proof,
       revoke() { allowed = false; }, denyAfterWrite(value: boolean) { denyAfterInsert = value; } };
   } catch (error) { f.close(); throw error; }
 }
@@ -93,6 +97,9 @@ test('024 attachment seals exact 022 issuer and retained view lineage without re
     expect(retained()).toEqual(before); expect(f.rows(a.attachments)).toEqual([]);
     const capability = f.admit();
     expect(() => f.read(capability)).toThrow(expect.objectContaining(notReady));
+    const beforePreflight = f.db.serialize(), staged = f.preflight();
+    expect(staged).not.toHaveProperty('attached_ms'); expect(staged).toMatchObject({ transition_id: f.proof.transitionId, view_revision: expect.any(Number) });
+    expect(f.rows(a.attachments)).toEqual([]); expect(f.db.serialize()).toEqual(beforePreflight);
     const seq = f.reactive.currentSeq, value = f.execute();
     expect(value).toMatchObject({ series_id: f.snapshot.seriesId, scope_id: f.snapshot.scopeId, purpose: 'editOne', owner_id: f.snapshot.ownerId,
       root_hash: f.snapshot.rootHash, predecessor_realm_fingerprint: old.fingerprint, successor_realm_fingerprint: f.realm.fingerprint,
@@ -100,6 +107,7 @@ test('024 attachment seals exact 022 issuer and retained view lineage without re
       policy_digest: f.snapshot.policyGeneration, database_ref: f.proof.binding.databaseRef, instance_id: f.proof.binding.instanceId,
       transition_id: f.proof.transitionId, pointer_revision: 1, content_revision: 1 });
     expect(f.reactive.currentSeq).toBe(seq + 1); expect(f.rows(a.attachments)).toEqual([value]);
+    expect(value).toMatchObject(staged); expect(f.preflight()).toEqual(value);
     expect(f.execute()).toEqual(value); expect(f.read()).toEqual(value); expect(f.reactive.currentSeq).toBe(seq + 1);
     expect(retained()).toEqual(before);
     expect(f.db.query('PRAGMA foreign_key_check').all()).toEqual([]);
@@ -107,6 +115,53 @@ test('024 attachment seals exact 022 issuer and retained view lineage without re
       `UPDATE ${a.attachments} SET transition_id='fake'`]) expect(() => f.db.run(sql)).toThrow();
     f.revoke(); expect(() => f.read()).toThrow(expect.objectContaining(forbidden)); expect(() => f.execute()).toThrow(expect.objectContaining(forbidden));
     expect(f.rows(a.attachments)).toEqual([value]);
+  } finally { f.close(); }
+}, 30_000);
+
+function rawEditPrefix(f: ReturnType<typeof fixture>, realmFingerprint: string, operation: 'editOne.replace' | 'editOne.cancel', kind: 'replace' | 'append' = 'replace') {
+  const row = (sql: string) => f.db.query<MaterializationRow, []>(sql).get()!;
+  const view = row(`SELECT * FROM ${c.views} WHERE phase='current'`), pointer = row(`SELECT * FROM ${c.current}`);
+  const head = row(`SELECT * FROM ${c.heads} ORDER BY id LIMIT 1`), resources = f.db.query<{ id: string; resource_id: string; resource_revision: number }, [string,number]>(
+    `SELECT id,resource_id,resource_revision FROM ${c.resources} WHERE head_id=? AND selection_revision=? ORDER BY resource_id`).all(String(head.id), Number(head.selection_revision));
+  const resourceVector = resources.map(x => ({ id: x.resource_id, revision: x.resource_revision })), now = Date.now();
+  const id = calendarHash(['synthetic-edit-attempt', operation, realmFingerprint, kind]), grantId = calendarHash(['grant', id]), receipt = calendarHash(['human', id]);
+  const scope = { scope_id: f.proof.successor.scope_id, series_id: f.snapshot.seriesId, view_id: view.id };
+  const owner = { owner_id: f.proof.successor.owner_id, root_hash: f.proof.successor.root_hash, realm_fingerprint: realmFingerprint };
+  const shared = { resource_ids_json: calendarJson(resourceVector.map(x => x.id)), resource_vector_json: calendarJson(resourceVector), old_set_digest: calendarHash(['old',id]) };
+  const declaration: MaterializationRow = { id, ...scope, ...owner, ...shared, head_id: head.id, appointment_id: head.appointment_id,
+    change_id: calendarHash(['change',id]), grant_id: grantId, receipt_id: receipt, variant_id: calendarHash(['variant',id]), publication_id: calendarHash(['publication',id]),
+    initiating_user_id: 'synthetic-user', operation, reason: null, lifecycle_policy_revision: operation === 'editOne.cancel' ? 1 : null,
+    old_rows_json: calendarJson(resources.map(x => ({ id: x.resource_id, rowId: x.id, revision: x.resource_revision }))),
+    intent_digest: calendarHash(['intent',id]), binding_digest: head.binding_digest, version_digest: calendarHash(['version',id]),
+    pointer_revision: pointer.pointer_revision, content_revision: pointer.content_revision, exception_revision: pointer.exception_revision,
+    current_revision: pointer.revision, view_revision: view.revision, old_version_id: head.version_id, old_child_revision: head.child_revision,
+    old_selection_revision: head.selection_revision, old_exception_revision: head.child_exception_revision };
+  const grant: MaterializationRow = { id: grantId, ...scope, ...owner, ...shared, kind, generation_id: view.generation_id, source_publication_id: view.source_publication_id,
+    legacy_grant_id: view.legacy_grant_id, policy_digest: f.snapshot.policyGeneration, authority_digest: calendarHash(['authority',id]),
+    adoption_digest: view.adoption_digest, issuance_receipt_id: kind === 'append' ? null : receipt, batch_id: id, issued_ms: now, expires_ms: now + 60000 };
+  // Deliberately stop before the remaining 023 publication facts and final
+  // batch. No synthetic grant or declaration outlives this temporary turn.
+  const staged = new Error('synthetic admission checked');
+  try { f.db.transaction(() => { if (kind === 'replace') insert(f.db, e.declarations, declaration); insert(f.db, c.grants, grant); throw staged; })(); }
+  catch (error) { if (error !== staged) throw error; }
+}
+
+test('024 extends two exact SQL guards for editOne only, preserving same-realm and denying successor append', () => {
+  const f = fixture();
+  try {
+    f.upgrade(); f.admit();
+    const before = f.db.serialize();
+    expect(() => rawEditPrefix(f, f.realm.fingerprint, 'editOne.replace')).toThrow('Private atomic child edit declaration');
+    expect(() => rawEditPrefix(f, old.fingerprint, 'editOne.replace')).not.toThrow();
+    expect(() => rawEditPrefix(f, old.fingerprint, 'editOne.replace', 'append')).not.toThrow();
+    expect(f.db.serialize()).toEqual(before);
+    f.execute();
+    const after = f.db.serialize();
+    expect(() => rawEditPrefix(f, f.realm.fingerprint, 'editOne.replace')).not.toThrow();
+    expect(() => rawEditPrefix(f, f.realm.fingerprint, 'editOne.cancel')).not.toThrow();
+    expect(() => rawEditPrefix(f, inherited.fingerprint, 'editOne.replace')).toThrow('Private atomic child edit declaration');
+    expect(() => rawEditPrefix(f, f.realm.fingerprint, 'editOne.replace', 'append')).toThrow('Private child delegation');
+    expect(f.db.serialize()).toEqual(after);
   } finally { f.close(); }
 }, 30_000);
 
@@ -126,6 +181,25 @@ test('023 target, pending transition, distinct instance and unbranded authority 
     expect(() => f.execute()).toThrow(expect.objectContaining(notReady));
     expect(f.rows(a.attachments)).toEqual([]);
     f.admit(); expect(() => f.read(undefined, 'definitely-not-this-series')).toThrow(expect.objectContaining(notReady));
+  } finally { f.close(); }
+}, 30_000);
+
+test('realm validation does not memoize mutable descriptors or frozen shells with mutable migration pins', () => {
+  const f = fixture();
+  try {
+    const check = (successorRealm: DatabaseRealm) => authorize({ successorRealm, transition: f.proof, assertTransitionCurrent: () => undefined });
+    const mutable = { ...f.realm };
+    expect(() => check(mutable)).not.toThrow(); mutable.schemaChecksum = calendarHash('wrong-schema');
+    expect(() => check(mutable)).toThrow(expect.objectContaining({ code: 'CALENDAR_CONFIG_INVALID' }));
+    const mutablePin = { ...f.realm.migrationChecksums[0]! }, checksums = Object.freeze([mutablePin, ...f.realm.migrationChecksums.slice(1)]);
+    const frozenShell = Object.freeze({ ...f.realm, migrationChecksums: checksums });
+    expect(() => check(frozenShell)).not.toThrow(); mutablePin.checksum = calendarHash('wrong-old-migration');
+    expect(() => check(frozenShell)).toThrow(expect.objectContaining({ code: 'CALENDAR_CONFIG_INVALID' }));
+    const snapshots = spyOn(schemaSnapshot, 'snapshotDeclaredTables');
+    try {
+      expect(() => check(f.realm)).not.toThrow(); expect(snapshots).toHaveBeenCalledTimes(1);
+      expect(() => check(f.realm)).not.toThrow(); expect(snapshots).toHaveBeenCalledTimes(1);
+    } finally { snapshots.mockRestore(); }
   } finally { f.close(); }
 }, 30_000);
 

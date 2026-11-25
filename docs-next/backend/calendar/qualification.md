@@ -18,6 +18,47 @@ This is feature-branch evidence, not a release certificate. No calendar backend
 archive has been selected by normal `zero-update`, and no application deployment
 or data migration is authorized by these checks.
 
+## Adopted recurring occurrence: signed private 024
+
+The fixed `adopted-child-edits-v1` profile now connects the direct offline
+022→024 transition and live SYSTEM proof to the signed single-occurrence
+writer. It pins subsequent actor acquisition to the exact adopted file and
+database instance. The SYSTEM owner publication advances Guardian's durable
+revision in the same transaction; recovery or receipt replay does not advance
+it again. Ordinary Calendar configuration still does not select this profile.
+
+For an old selected occurrence, the broker obtains the applied transition from
+SYSTEM, not from request JSON. The read-only preflight checks the historical
+lineage, and the signed command checks it again. The first accepted edit writes
+the attachment, new occurrence version, reservation changes, source audit and
+receipt in one transaction. A late refusal leaves no attachment or edit. A
+later same-view edit reuses the immutable attachment; reconciliation reads the
+original receipt under current target permissions. The original issuer, series
+grant, and publication remain unchanged.
+
+The 024 draft was previously an inert, unreleased attachment prerequisite.
+Its final guard adds an exact attached branch only for one-occurrence moves
+and cancellations; it still refuses an append or a different successor. The
+applied migration identities for 001–023 are unchanged. Only a drained,
+unchanged 022 cutover can attach. Unpromoted 021 records stay on their existing
+occupancy path; populated horizons, changed selected pointers, exception-aware
+continuation and future/all edits are separate work.
+
+The regression fixture uses the actual SQLite MEMORY writer and signed path,
+with a synthetic live SYSTEM proof/commit callback and audit source. The
+affected test groups passed **49 tests / 1,174 assertions**; the no-emit
+TypeScript check reported zero diagnostics across 2,606 files. Source tests
+include interrupted preparation, rollback of the SYSTEM owner/Guardian
+revision publication, and exact receipt replay with current access. A final
+rerun of both signed writer paths after tightening live-proof equality passed
+227 assertions. The
+native error mapping preserves a stable not-ready outcome rather than
+reporting a generic actor failure for missing adoption proof.
+
+This is not an exact physical admission, real managed audit deployment,
+browser or updater qualification. No application startup or public edit
+control was enabled.
+
 ## Offline owner transition and historical-view proof
 
 The private 022→023 preparation driver now claims the actual successor
@@ -40,12 +81,12 @@ recovery: an older process that starts after a crash does not understand a
 prepared journal, though its live root or actors prevent the handoff running
 concurrently.
 
-The separate 024 attachment prerequisite binds historical selected facts to an
+The initial 024 attachment prerequisite bound historical selected facts to an
 exact direct 022→024 transition and the actual successor profile. It is
-deliberately not an alias for the 023 file transition. It does not register a
-managed actor, allow the 023 writer to edit old views, or rewrite the original
-issuer, publication or grant. The direct 024 transition and the writer's
-verified attachment admission still need to be connected and qualified.
+deliberately not an alias for the 023 file transition, and did not itself
+register a managed actor. It does not let the 023 writer edit old views or
+rewrite the original issuer, publication or grant. See the newer private
+024 composition above for the connected writer and its remaining gates.
 
 SQLite MEMORY exercises the real SYSTEM journal and recovery state machine;
 native file/actor decisions are simulated in those tests. The combined run

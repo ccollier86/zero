@@ -2,12 +2,18 @@
  * about a physical file, actor generation, root lease or Guardian fence. */
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
+import { installAuthAuthorityRevision, readAuthAuthorityRevision } from '../auth/auth-authority-revision';
 import { createDatabaseRef } from '../databases/database-file';
 import { createReactiveDB } from '../sync/reactive-db';
 import { installCalendarOwnerSchema } from './owner-schema';
+import { calendarSeriesAdoptedEditRealm } from './series-adopted-edit-realm';
 import { calendarSeriesChildEditRealm } from './series-child-edit-realm';
 import { calendarSeriesChildrenRealm } from './series-children-realm';
+import { CALENDAR_SERIES_OWNER_ATTACHMENT_TRANSITION, calendarSeriesOwnerAttachmentTransitionId } from './series-owner-attachment';
 import {
+  completeCalendarSeriesAdoptedOwnerContinuity as completeAdopted, createCalendarSeriesAdoptedOwnerContinuityProofReader as proofReader,
+  inspectCalendarSeriesAdoptedOwnerContinuitySchema as inspectAdopted, installCalendarSeriesAdoptedOwnerContinuitySchema as installAdopted,
+  prepareCalendarSeriesAdoptedOwnerContinuity as prepareAdopted, readCalendarSeriesAdoptedOwnerContinuity as readAdopted,
   completeCalendarSeriesOwnerContinuity as complete, inspectCalendarSeriesOwnerContinuitySchema as inspect,
   installCalendarSeriesOwnerContinuitySchema as install, prepareCalendarSeriesOwnerContinuity as prepare,
   readCalendarSeriesOwnerContinuity as read, type CalendarSeriesOwnerContinuityEvidence as Evidence,
@@ -15,6 +21,7 @@ import {
 import { calendarHash } from './validation';
 
 const journal = '_calendar_series_owner_continuity_022_023';
+const adoptedJournal = '_calendar_series_owner_continuity_022_024';
 const state = { code: 'CALENDAR_STATE_INVALID' }, cas = { code: 'CALENDAR_REVISION_CONFLICT' };
 function owner(scope = 'tenant:synthetic-continuity'): Evidence {
   const id = 'calendar:' + calendarHash(scope);
@@ -25,6 +32,9 @@ function owner(scope = 'tenant:synthetic-continuity'): Evidence {
 }
 function successor(input: Evidence): Evidence {
   return { ...input, owner: { ...input.owner, realm_fingerprint: calendarSeriesChildEditRealm.fingerprint } };
+}
+function adoptedSuccessor(input: Evidence): Evidence {
+  return { ...input, owner: { ...input.owner, realm_fingerprint: calendarSeriesAdoptedEditRealm.fingerprint } };
 }
 function fixture({ installed = true, source = owner() } = {}) {
   const db = createReactiveDB({ mode: 'memory' });
@@ -202,4 +212,76 @@ test('journal facts cannot be recreated, edited, deleted, or adopted from a drif
     expect(schema()).toEqual(before);
     expect(inspect(db)).toBe('missing');
   } finally { db.dispose(); }
+});
+
+test('direct 022→024 uses its fixed transition domain, exact live proof, and one Guardian revision change', () => {
+  const f = fixture();
+  try {
+    const target = adoptedSuccessor(f.source);
+    expect(proofReader(f.db)(target.owner)).toBeNull();
+    expect(installAdopted(f.db, false)).toBe(false);
+    expect(() => installAdopted(f.db, true)).toThrow(expect.objectContaining({ code: 'CALENDAR_NOT_READY' }));
+    expect(inspectAdopted(f.db)).toBe('missing');
+    installAuthAuthorityRevision(f.db);
+    expect(installAdopted(f.db, true)).toBe(true);
+    expect(proofReader(f.db)(target.owner)).toBeNull();
+    expect(readAuthAuthorityRevision(f.db)).toBe(0);
+    const pending = prepareAdopted(f.db, f.source);
+    expect(pending).toMatchObject({ status: 'prepared', appliedMs: null,
+      transitionId: calendarSeriesOwnerAttachmentTransitionId(f.source.owner, target.owner, target.binding) });
+    expect(readAdopted(f.db, f.source.owner.id)).toEqual(pending);
+    expect(read(f.db, f.source.owner.id)).toBeNull();
+    expect(() => prepare(f.db, f.source)).toThrow(expect.objectContaining(cas));
+    expect(() => proofReader(f.db)(target.owner)).toThrow(expect.objectContaining(cas));
+    expect(() => completeAdopted(f.db, pending.transitionId, f.target)).toThrow(expect.objectContaining(state));
+    expect(readAuthAuthorityRevision(f.db)).toBe(0);
+    const sql: string[] = [];
+    const reader = proofReader({ prepare(source) { sql.push(source); return f.db.prepare(source); } });
+    expect(sql.some(statement => statement.includes('sqlite_schema'))).toBe(true);
+    sql.length = 0;
+    const applied = completeAdopted(f.db, pending.transitionId, target);
+    expect(applied).toEqual({ ...pending, kind: CALENDAR_SERIES_OWNER_ATTACHMENT_TRANSITION, status: 'applied', appliedMs: applied.appliedMs });
+    expect(Number.isSafeInteger(applied.appliedMs)).toBe(true);
+    expect(f.current()).toEqual(target.owner);
+    expect(readAuthAuthorityRevision(f.db)).toBe(1);
+    expect(reader(target.owner, applied)).toEqual(applied);
+    expect(sql).toHaveLength(1);
+    expect(sql[0]).toContain(`FROM main.${adoptedJournal} j WHERE j.id=?`);
+    expect(sql[0]).not.toContain('sqlite_schema');
+    expect(() => reader(target.owner, { ...applied, preparedMs: applied.preparedMs + 1 })).toThrow(expect.objectContaining(cas));
+    expect(() => reader({ ...target.owner, root_hash: calendarHash('retargeted') })).toThrow(expect.objectContaining(cas));
+    expect(() => reader(adoptedSuccessor(owner('tenant:fresh')).owner, applied)).toThrow(expect.objectContaining(cas));
+    expect(reader(adoptedSuccessor(owner('tenant:fresh')).owner)).toBeNull();
+    expect(completeAdopted(f.db, pending.transitionId, target)).toEqual(applied);
+    expect(prepareAdopted(f.db, f.source)).toEqual(applied);
+    expect(readAuthAuthorityRevision(f.db)).toBe(1);
+    f.db.prepare('UPDATE main._calendar_owners SET established=0 WHERE id=?').run(target.owner.id);
+    expect(readAdopted(f.db, target.owner.id)).toEqual(applied);
+    expect(() => reader(target.owner, applied)).toThrow(expect.objectContaining(cas));
+    f.db.exec(`CREATE INDEX adopted_journal_untrusted_index ON ${adoptedJournal}(device)`);
+    expect(() => proofReader(f.db)).toThrow(expect.objectContaining(state));
+  } finally { f.close(); }
+});
+
+test('024 owner CAS, applied journal and the real Guardian stamp roll back together', () => {
+  const f = fixture();
+  try {
+    const target = adoptedSuccessor(f.source), abort = new Error('Synthetic transaction lost before commit');
+    installAuthAuthorityRevision(f.db); installAdopted(f.db, true);
+    const pending = prepareAdopted(f.db, f.source);
+    expect(() => f.db.transaction(() => {
+      expect(completeAdopted(f.db, pending.transitionId, target).status).toBe('applied');
+      expect(f.current()).toEqual(target.owner);
+      expect(readAuthAuthorityRevision(f.db)).toBe(1);
+      throw abort;
+    })).toThrow(abort);
+    expect(readAuthAuthorityRevision(f.db)).toBe(0);
+    expect(f.current()).toEqual(f.source.owner);
+    expect(readAdopted(f.db, target.owner.id)).toEqual(pending);
+    f.db.prepare('UPDATE main._auth_authority_revision SET revision=? WHERE singleton=1').run(Number.MAX_SAFE_INTEGER);
+    expect(() => completeAdopted(f.db, pending.transitionId, target)).toThrow(expect.objectContaining(state));
+    expect(f.current()).toEqual(f.source.owner);
+    expect(readAdopted(f.db, target.owner.id)).toEqual(pending);
+    expect(readAuthAuthorityRevision(f.db)).toBe(Number.MAX_SAFE_INTEGER);
+  } finally { f.close(); }
 });

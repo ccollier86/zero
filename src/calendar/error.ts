@@ -15,9 +15,10 @@ export const CALENDAR_REJECTIONS = [
   'CALENDAR_OVERRIDE_STALE', 'CALENDAR_OVERRIDE_NOT_ALLOWED',
   // Append only: actor transport domainCode ordinals are retained evidence.
   'CALENDAR_SERIES_ACTION_REQUIRED',
+  'CALENDAR_NOT_READY',
 ] as const;
 export type CalendarErrorCode = typeof CALENDAR_REJECTIONS[number]
-  | 'CALENDAR_CONFIG_INVALID' | 'CALENDAR_NOT_READY' | 'CALENDAR_OUTCOME_UNKNOWN';
+  | 'CALENDAR_CONFIG_INVALID' | 'CALENDAR_OUTCOME_UNKNOWN';
 
 export class CalendarError extends Error {
   readonly status: number;

@@ -2,6 +2,7 @@
  * registered here. Callers must hold verified and current SYSTEM transition,
  * fixed successor realm, file identity and final-commit fence capabilities.
  * The resulting fact is not permission to bypass canonical editOne admission. */
+import { types as utilTypes } from 'node:util';
 import { invokeSynchronousAuthCallback } from '../auth/auth-synchronous-callback';
 import { createDatabaseRef } from '../databases/database-file';
 import { validateDatabaseFileIdentityProof } from '../databases/database-file-identity';
@@ -45,6 +46,7 @@ interface BoundAuthority {
   assertCurrent(): void;
 }
 const authorities = new WeakMap<object, BoundAuthority>();
+const validatedSuccessorRealms = new WeakSet<DatabaseRealm>();
 const HEX = /^[a-f0-9]{64}$/u;
 const FINGERPRINT = /^sha256:[a-f0-9]{64}$/u;
 const INSTANCE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -84,15 +86,37 @@ function transition(value: unknown, successorRealm: DatabaseRealm): CalendarSeri
     status: 'applied', preparedMs: calendarInteger(t.preparedMs), appliedMs: calendarInteger(t.appliedMs) });
 }
 
-/** A version label or a caller-object fingerprint is insufficient. Validate the
- * closed historical migration family and exact new table declaration, while the
- * native parent supplies the fixed actual 024 actor profile identity. */
-export function createCalendarSeriesOwnerAttachmentAuthority(options: CalendarSeriesOwnerAttachmentAuthorityOptions): CalendarSeriesOwnerAttachmentAuthority {
-  const realm = options.successorRealm, old = calendarSeriesChildEditRealm.migrationChecksums, newest = realm.migrationChecksums.at(-1);
+function frozenRealmData(value: unknown, seen: WeakSet<object>): boolean {
+  // Handler functions are code references, not mutable descriptor data; the
+  // frozen containing registry retains the exact reference.
+  if (typeof value !== 'object' || value === null || seen.has(value)) return true;
+  if (utilTypes.isProxy(value) || !Object.isFrozen(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== null && prototype !== Object.prototype && prototype !== Array.prototype) return false;
+  seen.add(value);
+  return Reflect.ownKeys(value).every(key => {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    return !!descriptor && Object.hasOwn(descriptor, 'value') && frozenRealmData(descriptor.value, seen);
+  });
+}
+
+function assertSuccessorRealm(realm: DatabaseRealm): void {
+  if (validatedSuccessorRealms.has(realm)) return;
+  const old = calendarSeriesChildEditRealm.migrationChecksums, newest = realm.migrationChecksums.at(-1);
   if (realm.name !== calendarSeriesChildrenRealm.name || realm.version !== '24' || !FINGERPRINT.test(realm.fingerprint)
     || realm.migrationChecksums.length !== old.length + 1 || newest?.version !== '024' || newest.checksum !== hashMigration(CALENDAR_SERIES_OWNER_ATTACHMENT_MIGRATION)
     || old.some((m,i) => realm.migrationChecksums[i]?.version !== m.version || realm.migrationChecksums[i]?.checksum !== m.checksum)
     || realm.schemaChecksum !== hashSchemaSnapshot(snapshotDeclaredTables(calendarSeriesOwnerAttachmentTables() as Record<string, TableSchema>))) return fail('CALENDAR_CONFIG_INVALID');
+  // Framework-defined profiles are fixed and deeply detached. Do not make a
+  // mutable descriptor, accessor, or Proxy valid forever after one call.
+  if (frozenRealmData(realm, new WeakSet())) validatedSuccessorRealms.add(realm);
+}
+
+/** A version label or caller-object fingerprint is insufficient. Verify the
+ * exact descriptor on first use, and current native evidence on every use. */
+export function createCalendarSeriesOwnerAttachmentAuthority(options: CalendarSeriesOwnerAttachmentAuthorityOptions): CalendarSeriesOwnerAttachmentAuthority {
+  const realm = options.successorRealm;
+  assertSuccessorRealm(realm);
   const attested = transition(options.transition, realm), guard = options.assertTransitionCurrent;
   if (typeof guard !== 'function') return fail('CALENDAR_CONFIG_INVALID');
   const assertCurrent = () => {
@@ -107,6 +131,13 @@ export function createCalendarSeriesOwnerAttachmentAuthority(options: CalendarSe
 }
 
 type Reader = Pick<DatabaseWriteCommandContext['db'], 'get' | 'hasTable'>;
+function readOnly(context: DatabaseReadQueryContext): Reader {
+  return {
+    hasTable: table => context.database.query("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=?").get(table) !== null,
+    // All names originate in the fixed point-reader below, never request data.
+    get: (table, id) => context.database.query<Row>(`SELECT * FROM main.${table} WHERE id=? LIMIT 1`).get(id),
+  };
+}
 function requireAuthority(authority: CalendarSeriesOwnerAttachmentAuthority): BoundAuthority {
   const bound = authorities.get(authority); if (!bound) return fail('CALENDAR_FORBIDDEN');
   bound.assertCurrent(); return bound;
@@ -187,10 +218,18 @@ export function attachCalendarSeriesSelectedOwner(context: DatabaseWriteCommandC
 export function assertCalendarSeriesSelectedOwnerAttachment(context: DatabaseWriteCommandContext | DatabaseReadQueryContext,
   authority: CalendarSeriesOwnerAttachmentAuthority, seriesId: string): Readonly<Row> {
   const bound = requireAuthority(authority);
-  const reader: Reader = 'db' in context ? context.db : {
-    hasTable: table => context.database.query("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=?").get(table) !== null,
-    // All names originate in the fixed point-reader above, never request data.
-    get: (table, id) => context.database.query<Row>(`SELECT * FROM main.${table} WHERE id=? LIMIT 1`).get(id),
-  };
+  const reader = 'db' in context ? context.db : readOnly(context);
   const retained = verify(reader, bound.transition, calendarKey(seriesId)); bound.assertCurrent(); return retained;
+}
+
+/** Trusted preflight for a possible first edit. A snapshot is not an attached
+ * fact or permission to commit; the tracked writer still rechecks drain and
+ * creates the actual attachment in the same transaction as the edit. */
+export function inspectCalendarSeriesOwnerAttachmentTarget(context: DatabaseReadQueryContext,
+  authority: CalendarSeriesOwnerAttachmentAuthority, seriesId: string): Readonly<Row> {
+  const bound = requireAuthority(authority), reader = readOnly(context), id = calendarKey(seriesId);
+  const { identity, pointer, view } = selected(reader, bound.transition, id);
+  const target = reader.get(a.attachments, field(identity.id)) ? verify(reader, bound.transition, id)
+    : Object.freeze({ ...identity, content_revision: calendarInteger(pointer.content_revision, 1), view_revision: calendarInteger(view.revision, 1) });
+  bound.assertCurrent(); return target;
 }

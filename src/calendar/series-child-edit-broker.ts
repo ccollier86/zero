@@ -6,11 +6,12 @@ import { cloneDatabaseSerializableValue, type DatabaseSerializableValue } from '
 import type { CalendarRequestAuthority } from './authority';
 import type { CalendarParticipantDirectory } from './participants-directory';
 import type { CalendarOwnerRecord } from './owner-schema';
+import type { CalendarSeriesOwnerAttachmentTransition } from './series-owner-attachment';
 import { CalendarError } from './error';
 import { calendarActor, nextCalendarRevision } from './realm-model';
 import { normalizeCalendarSeriesChildEditRequest, type CalendarSeriesChildEditRequest } from './series-child-edit-intent';
 import { CALENDAR_SERIES_CHILD_EDIT_COMMAND, CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT, CALENDAR_SERIES_CHILD_EDIT_RECEIPT, calendarSeriesChildEditOwner,
-  calendarSeriesChildEditLimits, calendarSeriesChildEditWireWitness, type CalendarSeriesChildEditLimits } from './series-child-edit-wire';
+  calendarSeriesChildEditLimits, calendarSeriesChildEditWireTransition, calendarSeriesChildEditWireWitness, type CalendarSeriesChildEditLimits } from './series-child-edit-wire';
 import type { CalendarSeriesChildEditReceipt } from './series-child-edit-writer';
 import type { CalendarSeriesNativeTransport } from './series-native-transport';
 import { calendarJson, calendarKey, calendarRecord } from './validation';
@@ -27,6 +28,8 @@ export interface CalendarSeriesChildEditBrokerDependencies {
   readonly transport: CalendarSeriesNativeTransport;
   readonly limits: CalendarSeriesChildEditLimits;
   readonly participants?: Pick<CalendarParticipantDirectory, 'assertBindable'>;
+  /** Private live SYSTEM reader. Never populated by request intent. */
+  readOwnerTransition?(expected?: CalendarSeriesOwnerAttachmentTransition): CalendarSeriesOwnerAttachmentTransition | null;
   assertOwnerCurrent(owner: CalendarOwnerRecord): void;
   assertSeriesPolicyCurrent(scope: ServiceDataScope, generation: string): void;
   query(name: typeof CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT | typeof CALENDAR_SERIES_CHILD_EDIT_RECEIPT,
@@ -58,6 +61,7 @@ export function createCalendarSeriesChildEditBroker(deps: CalendarSeriesChildEdi
   const limits = calendarSeriesChildEditLimits(deps.limits), owner = Object.freeze({ ...deps.owner }), transport = deps.transport, directory = deps.participants;
   const participantMethod = directory?.assertBindable, bindTargets = participantMethod?.bind(directory);
   const checkOwner = deps.assertOwnerCurrent.bind(deps), checkPolicy = deps.assertSeriesPolicyCurrent.bind(deps);
+  const readOwnerTransition = deps.readOwnerTransition?.bind(deps);
   const query = deps.query.bind(deps), command = deps.command.bind(deps);
   function capture(authority: CalendarRequestAuthority, requestId: string, input: unknown) {
     const scope = authority.scope, originalSignal = authority.signal, actor = Object.freeze(calendarActor(authority.actor));
@@ -88,7 +92,10 @@ export function createCalendarSeriesChildEditBroker(deps: CalendarSeriesChildEdi
     },
     async editOne(authority: CalendarRequestAuthority, requestId: string, input: unknown): Promise<CalendarSeriesChildEditReceipt> {
       const c = capture(authority, requestId, input);
-      const preflight = calendarRecord(await query(CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT, cloneDatabaseSerializableValue({ ...c.read, limits }), c),
+      const proof = readOwnerTransition?.();
+      const ownerTransition = proof ? calendarSeriesChildEditWireTransition(proof, c.actor, c.selected) : undefined;
+      const transitionArgs = ownerTransition === undefined ? {} : { ownerTransition };
+      const preflight = calendarRecord(await query(CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT, cloneDatabaseSerializableValue({ ...c.read, limits, ...transitionArgs }), c),
         ['kind', 'receipt', 'witness']);
       await c.confirm();
       if (preflight.kind === 'accepted' && !Object.hasOwn(preflight, 'witness')) return acceptedReceipt(preflight.receipt, c.request);
@@ -96,6 +103,12 @@ export function createCalendarSeriesChildEditBroker(deps: CalendarSeriesChildEdi
       const witness = calendarSeriesChildEditWireWitness(preflight.witness);
       const assertFresh = () => {
         c.guard();
+        if (readOwnerTransition) {
+          const live = readOwnerTransition(ownerTransition);
+          if (ownerTransition ? calendarJson(live) !== calendarJson(ownerTransition) : live !== null) {
+            throw new CalendarError('CALENDAR_NOT_READY');
+          }
+        }
         if (witness.policyGeneration !== null) check(() => checkPolicy(c.scope, witness.policyGeneration!));
         if (witness.addedParticipants.length) {
           if (!bindTargets) throw new CalendarError('CALENDAR_NOT_READY');
@@ -105,7 +118,7 @@ export function createCalendarSeriesChildEditBroker(deps: CalendarSeriesChildEdi
         c.guard();
       };
       assertFresh();
-      const packet = transport.sealChildEdit({ actor: c.actor, owner: c.selected, request: c.request, limits, witness });
+      const packet = transport.sealChildEdit({ actor: c.actor, owner: c.selected, request: c.request, limits, witness, ...transitionArgs });
       const finalCommitGuard = () => { transport.assertPacketCurrent(packet); assertFresh(); transport.assertPacketCurrent(packet); };
       finalCommitGuard();
       const result = await command(CALENDAR_SERIES_CHILD_EDIT_COMMAND, cloneDatabaseSerializableValue(packet.envelope),

@@ -1,5 +1,5 @@
-/** Additive private024 attachment facts. This migration publishes nothing,
- * adopts no owner automatically and does not change any earlier SQL guard. */
+/** Private024 attachment facts and a narrow edit-only successor branch. This
+ * migration publishes nothing and adopts no owner automatically. */
 import type { Migration } from '../migrations/migrator';
 import type { TableSchema } from '../sync/types';
 import { CalendarError } from './error';
@@ -51,6 +51,50 @@ export function migrateCalendarSeriesOwnerAttachment(database: Parameters<Migrat
       || database.query("SELECT 1 FROM sqlite_schema WHERE name LIKE '\\_calendar\\_series\\_child\\_owner\\_%' ESCAPE '\\' LIMIT 1").get()
       || database.query('PRAGMA foreign_key_check').get()) throw new CalendarError('CALENDAR_STATE_INVALID');
     database.run(`CREATE TABLE ${a} (${columns})`);
+    // Forward-replace only the two exact guards installed by frozen023. Keep
+    // the existing same-realm expressions byte-for-byte inside the new OR.
+    // A stored attachment extends neither a legacy append grant nor native21
+    // transport, and the caller must still prove the live native transition.
+    const attached = (grant: boolean) => `EXISTS(SELECT 1 FROM ${a} att
+      JOIN ${t.current} aptr ON aptr.id=att.series_id AND aptr.scope_id=att.scope_id
+        AND aptr.series_id=att.series_id AND aptr.owner_id=att.owner_id AND aptr.current_view_id=att.id
+      JOIN ${t.viewPublications} ap ON ap.id=att.view_publication_id AND ap.view_id=att.id
+        AND ap.scope_id=att.scope_id AND ap.series_id=att.series_id AND ap.source_publication_id=att.source_publication_id
+      JOIN calendar_series asrc ON asrc.id=att.series_id AND asrc.scope_id=att.scope_id AND asrc.owner_id=att.owner_id AND asrc.source_id=att.source_id
+      JOIN _calendar_series_generations ag ON ag.id=att.generation_id AND ag.scope_id=att.scope_id AND ag.series_id=att.series_id
+      JOIN _calendar_series_grants alg ON alg.id=att.legacy_grant_id AND alg.scope_id=att.scope_id AND alg.series_id=att.series_id
+      JOIN _calendar_series_publications asp ON asp.id=att.source_publication_id AND asp.scope_id=att.scope_id AND asp.series_id=att.series_id
+      WHERE att.id=v.id AND att.id=NEW.view_id AND att.purpose='editOne'
+        AND att.scope_id=NEW.scope_id AND att.scope_id=v.scope_id AND att.series_id=NEW.series_id AND att.series_id=v.series_id
+        AND att.owner_id=NEW.owner_id AND att.owner_id=v.owner_id AND att.root_hash=NEW.root_hash AND att.root_hash=v.root_hash AND att.root_hash=v.legacy_root_hash
+        AND att.successor_realm_fingerprint=NEW.realm_fingerprint AND att.predecessor_realm_fingerprint=v.realm_fingerprint
+        AND att.predecessor_realm_fingerprint=v.legacy_realm_fingerprint AND att.source_id=v.source_id
+        AND v.phase='current' AND v.kind='promotion' AND v.publication_id=ap.id AND ap.kind='promotion'
+        AND ap.adoption_digest=att.adoption_digest AND v.adoption_digest=att.adoption_digest AND ap.child_root=att.child_root AND ap.resource_root=att.resource_root
+        AND aptr.pointer_revision=att.pointer_revision AND aptr.content_revision>=att.content_revision AND v.revision>=att.view_revision
+        AND asrc.active_preparation_id IS NULL AND asrc.published_generation_id=att.generation_id AND asrc.published_publication_id=att.source_publication_id
+        AND v.generation_id=att.generation_id AND v.source_generation=att.source_generation AND v.source_publication_id=att.source_publication_id
+        AND ag.generation=att.source_generation AND ag.policy_generation=att.policy_digest
+        AND v.legacy_grant_id=att.legacy_grant_id AND v.legacy_authority_digest=att.legacy_authority_digest
+        AND alg.owner_id=att.owner_id AND alg.source_id=att.source_id AND alg.generation_id=att.generation_id AND alg.source_generation=att.source_generation
+        AND alg.issued_epoch=att.legacy_grant_epoch AND alg.authority_digest=att.legacy_authority_digest AND alg.resource_digest=att.legacy_resource_digest
+        AND asp.owner_id=att.owner_id AND asp.source_id=att.source_id AND asp.generation_id=att.generation_id AND asp.source_generation=att.source_generation
+        AND asp.grant_id=att.legacy_grant_id AND asp.grant_epoch=att.legacy_grant_epoch
+        ${grant ? 'AND NEW.policy_digest=att.policy_digest' : 'AND NEW.pointer_revision=att.pointer_revision'})`;
+    const extend = (name: string, table: string, pin: string, old: string, successor: string) => {
+      const prior = database.query<{ sql: string }, [string, string]>(
+        "SELECT sql FROM main.sqlite_schema WHERE type='trigger' AND name=? AND tbl_name=?").get(name, table);
+      if (!prior || calendarHash(prior.sql) !== pin || !prior.sql.includes(old) || prior.sql.indexOf(old) !== prior.sql.lastIndexOf(old)) {
+        throw new CalendarError('CALENDAR_STATE_INVALID');
+      }
+      database.run(`DROP TRIGGER ${name}`);
+      database.run(prior.sql.replace(old, `(${old} OR (${successor}))`));
+    };
+    extend('calendar_series_child_edit_declaration', edit.declarations, '9c63ea2789a712fd318db03597f073cdda29a3a66fbd1f9d30ccb03b7566c757',
+      'v.realm_fingerprint=NEW.realm_fingerprint AND v.legacy_realm_fingerprint=NEW.realm_fingerprint',
+      `NEW.operation IN ('editOne.replace','editOne.cancel') AND ${attached(false)}`);
+    extend('calendar_series_child_grant_parent', t.grants, '0e2d577793f690971a82a475c9024b2a03ac973577e106f05c64c62072628efb',
+      'NEW.realm_fingerprint=v.realm_fingerprint', `NEW.kind='replace' AND ${attached(true)}`);
     // Empty-set tests for pending work must not walk retained rows when clean.
     database.run(`CREATE INDEX ${a}_view_phase ON ${t.views}(phase,id)`);
     database.run(`CREATE INDEX ${a}_change_state ON ${t.changes}(state,id)`);

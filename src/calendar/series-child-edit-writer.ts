@@ -9,6 +9,7 @@ import type { Row } from '../sync/types';
 import type { CalendarRequestAuthority } from './authority';
 import type { CalendarParticipantReference } from './contracts';
 import type { CalendarOwnerRecord } from './owner-schema';
+import type { CalendarSeriesOwnerAttachmentTransition } from './series-owner-attachment';
 import { CalendarError } from './error';
 import { calendarNow } from './hold-time';
 import { CALENDAR_HUMAN_RECEIPT_FAMILIES, readCalendarHumanKeyClaim } from './human-request-key';
@@ -20,7 +21,7 @@ import { admitFreshCalendarSeriesChildEdit, type CalendarSeriesChildEditAdmissio
 import { normalizeCalendarSeriesChildEditRequest, type CalendarSeriesChildEditRequest } from './series-child-edit-intent';
 import { CALENDAR_SERIES_CHILD_MANAGE_TARGET_QUERY, readCalendarSeriesChildManageTarget } from './series-child-reader';
 import { CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT, CALENDAR_SERIES_CHILD_EDIT_RECEIPT, calendarSeriesChildEditHash, calendarSeriesChildEditLimits,
-  calendarSeriesChildEditOwner, type CalendarSeriesChildEditFrame, type CalendarSeriesChildEditLimits, type CalendarSeriesChildEditWitness } from './series-child-edit-wire';
+  calendarSeriesChildEditOwner, calendarSeriesChildEditWireTransition, type CalendarSeriesChildEditFrame, type CalendarSeriesChildEditLimits, type CalendarSeriesChildEditWitness } from './series-child-edit-wire';
 import { calendarHash as h, calendarInteger, calendarJson as json, calendarKey, calendarRecord } from './validation';
 
 export const CALENDAR_SERIES_CHILD_EDIT_READ = 'calendar.series.child.editPreparation';
@@ -123,11 +124,26 @@ function originalEditOutcome(get: Lookup, request: CalendarSeriesChildEditReques
 }
 
 type Fresh = Exclude<CalendarSeriesChildEditAdmission, { kind: 'no-change' }>;
-function currentEditSource(get: Lookup, owner: CalendarOwnerRecord, plan: Fresh) {
+type CurrentAttachment = (seriesId: string) => Readonly<Row>;
+type ResolveAttachment<C> = (context: C, proof: CalendarSeriesOwnerAttachmentTransition, seriesId: string) => Readonly<Row>;
+function currentEditSource(get: Lookup, owner: CalendarOwnerRecord, plan: Fresh, attach?: CurrentAttachment) {
   const scope = owner.scope_id, { child } = plan;
   const view = required(get(c.views, child.viewId), scope), series = required(get('calendar_series', child.seriesId), scope);
   if (series.owner_id !== owner.owner_id || view.owner_id !== owner.owner_id || child.ownerId !== owner.owner_id
-    || view.root_hash !== owner.root_hash || view.realm_fingerprint !== owner.realm_fingerprint || series.active_preparation_id !== null) return fail('CALENDAR_NOT_READY');
+    || view.root_hash !== owner.root_hash || series.active_preparation_id !== null) return fail('CALENDAR_NOT_READY');
+  let attachmentDigest: string | null = null;
+  if (view.realm_fingerprint !== owner.realm_fingerprint) {
+    if (!attach) return fail('CALENDAR_NOT_READY');
+    const proof = attach(child.seriesId);
+    if (proof.id !== view.id || proof.scope_id !== scope || proof.series_id !== child.seriesId || proof.owner_id !== owner.owner_id
+      || proof.root_hash !== owner.root_hash || proof.source_publication_id !== view.source_publication_id
+      || proof.predecessor_realm_fingerprint !== view.realm_fingerprint || proof.successor_realm_fingerprint !== owner.realm_fingerprint
+      || proof.pointer_revision !== child.viewPointerRevision || proof.purpose !== 'editOne') return fail('CALENDAR_NOT_READY');
+    // Stable through the first insert and later same-view edits. The selected
+    // occurrence's version/root witness already binds the changing facts.
+    attachmentDigest = h(['calendar.series.child.owner-attachment.v1', proof.id, proof.transition_id,
+      proof.database_ref, proof.instance_id, proof.pointer_revision, proof.view_publication_id, proof.adoption_digest]);
+  }
   const generation = required(get('_calendar_series_generations', field(view.generation_id)), scope);
   if (plan.kind === 'replace') {
     const grant = required(get('_calendar_series_grants', field(view.legacy_grant_id)), scope);
@@ -135,23 +151,24 @@ function currentEditSource(get: Lookup, owner: CalendarOwnerRecord, plan: Fresh)
       || grant.series_id !== series.id || grant.generation_id !== generation.id || grant.owner_id !== owner.owner_id
       || grant.authority_digest !== view.legacy_authority_digest) return fail('CALENDAR_POLICY_STALE');
   }
-  return { view, series, generation };
+  return { view, series, generation, attachmentDigest };
 }
 type EditSource = ReturnType<typeof currentEditSource>;
-function freshEditWitness(owner: CalendarOwnerRecord, plan: Fresh, { view, generation }: EditSource): CalendarSeriesChildEditWitness {
+function freshEditWitness(owner: CalendarOwnerRecord, plan: Fresh, { view, generation, attachmentDigest }: EditSource): CalendarSeriesChildEditWitness {
   const policyGeneration = plan.kind === 'replace' ? calendarSeriesChildEditHash(generation.policy_generation) : null;
   const addedParticipants = plan.kind === 'replace' ? plan.addedParticipants : [];
   // Do not make unrelated appended children invalidate this occurrence. Bind
   // the actual selected occurrence, immutable source, policy and admitted facts.
   const digest = h(['calendar.series.child.witness.v1', owner, plan.request.intentDigest, plan.oldSelectionDigest, view.source_publication_id,
-    generation.id, policyGeneration, h(plan.variant), plan.kind === 'replace' ? h(plan.resources) : plan.lifecyclePolicyRevision, h(addedParticipants)]);
+    generation.id, policyGeneration, h(plan.variant), plan.kind === 'replace' ? h(plan.resources) : plan.lifecyclePolicyRevision, h(addedParticipants),
+    ...(attachmentDigest === null ? [] : [attachmentDigest])]);
   return Object.freeze({ digest, policyGeneration, addedParticipants });
 }
 export type CalendarSeriesChildEditPreflight = { readonly kind: 'accepted'; readonly receipt: CalendarSeriesChildEditReceipt }
   | { readonly kind: 'fresh'; readonly witness: CalendarSeriesChildEditWitness };
-function editRequestFromRead(input: unknown, mode: typeof CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT | typeof CALENDAR_SERIES_CHILD_EDIT_RECEIPT) {
+function editRequestFromRead(input: unknown, mode: typeof CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT | typeof CALENDAR_SERIES_CHILD_EDIT_RECEIPT, allowAdoption = false) {
   const r = calendarRecord(input, mode === CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT
-    ? ['actor', 'owner', 'requestId', 'edit', 'limits'] : ['actor', 'owner', 'requestId', 'edit']);
+    ? ['actor', 'owner', 'requestId', 'edit', 'limits', ...(allowAdoption ? ['ownerTransition'] : [])] : ['actor', 'owner', 'requestId', 'edit']);
   const actor = calendarActor(r.actor), owner = calendarSeriesChildEditOwner(r.owner, actor);
   const request = normalizeCalendarSeriesChildEditRequest(r.edit, () => ({ scopeId: actor.scopeId, principal: actor.principal, requestId: calendarKey(r.requestId) }));
   return { r, actor, owner, request };
@@ -163,20 +180,24 @@ export function readCalendarSeriesChildEditReceipt(context: DatabaseReadQueryCon
     readCalendarSeriesChildManageTarget(context, { actor, id: request.intent.appointmentId });
   });
 }
-export function preflightCalendarSeriesChildEdit(context: DatabaseReadQueryContext, input: unknown): CalendarSeriesChildEditPreflight {
-  const { r, actor, owner, request } = editRequestFromRead(input, CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT);
+export function preflightCalendarSeriesChildEdit(context: DatabaseReadQueryContext, input: unknown,
+  inspectAttachment?: ResolveAttachment<DatabaseReadQueryContext>): CalendarSeriesChildEditPreflight {
+  const { r, actor, owner, request } = editRequestFromRead(input, CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT, inspectAttachment !== undefined);
   const get = editReadLookup(context); assertPlacement(get, owner);
   const prior = originalEditOutcome(get, request, actor.userId, table => RECEIPT_TABLES.has(table),
     () => { readCalendarSeriesChildManageTarget(context, { actor, id: request.intent.appointmentId }); });
   if (prior) return Object.freeze({ kind: 'accepted', receipt: prior });
   const plan = admitFreshCalendarSeriesChildEdit(context, actor, request, calendarSeriesChildEditLimits(r.limits));
   if (plan.kind === 'no-change') return fail('CALENDAR_INPUT_INVALID');
-  return Object.freeze({ kind: 'fresh', witness: freshEditWitness(owner, plan, currentEditSource(get, owner, plan)) });
+  const proof = inspectAttachment && Object.hasOwn(r, 'ownerTransition') ? calendarSeriesChildEditWireTransition(r.ownerTransition, actor, owner) : undefined;
+  const inspect = proof && inspectAttachment ? (id: string) => inspectAttachment(context, proof, id) : undefined;
+  return Object.freeze({ kind: 'fresh', witness: freshEditWitness(owner, plan, currentEditSource(get, owner, plan, inspect)) });
 }
 
 /** Only call from the fixed actor handler after verifying the native envelope.
  * The actor reconstructs current database facts, never a Guardian session. */
-export function runAdmittedCalendarSeriesChildEdit(context: DatabaseWriteCommandContext, frame: CalendarSeriesChildEditFrame): CalendarSeriesChildEditReceipt {
+export function runAdmittedCalendarSeriesChildEdit(context: DatabaseWriteCommandContext, frame: CalendarSeriesChildEditFrame,
+  attach?: ResolveAttachment<DatabaseWriteCommandContext>): CalendarSeriesChildEditReceipt {
   const { actor, owner, request, limits, witness } = frame;
   const get = context.db.get;
   return context.db.transaction(() => {
@@ -188,7 +209,9 @@ export function runAdmittedCalendarSeriesChildEdit(context: DatabaseWriteCommand
       edit: request.intent, limits })) as unknown as CalendarSeriesChildEditAdmission;
     if (plan.request.intentDigest !== request.intentDigest || plan.request.receiptId !== request.receiptId || plan.initiatingUserId !== actor.userId) return fail();
     if (plan.kind === 'no-change') return fail('CALENDAR_REVISION_CONFLICT');
-    const source = currentEditSource(get, owner, plan);
+    const proof = frame.ownerTransition;
+    if (proof && !attach) return fail('CALENDAR_FORBIDDEN');
+    const source = currentEditSource(get, owner, plan, proof && attach ? id => attach(context, proof, id) : undefined);
     if (json(freshEditWitness(owner, plan, source)) !== json(witness)) return fail('CALENDAR_REVISION_CONFLICT');
     return writeEdit(context, owner, plan, generation => {
       if (generation !== witness.policyGeneration) return fail('CALENDAR_POLICY_STALE');

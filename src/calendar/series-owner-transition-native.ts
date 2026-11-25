@@ -1,4 +1,4 @@
-/** Explicit private offline driver for 022→023. Normal Calendar startup and
+/** Explicit private offline drivers for 022→023 and 022→024. Normal Calendar startup and
  * application requests never call it. The successor actor receives the exact
  * retained file binding from the journal, not a fresh path-derived identity. */
 import { Database } from 'bun:sqlite';
@@ -14,6 +14,7 @@ import { canonicalDatabaseRootIdentity, createDatabaseRef, resolveDatabaseFile }
 import { openDatabaseFileIdentityGuard, sameDatabaseFileIdentity, type DatabaseFileIdentityGuard } from '../databases/database-file-identity';
 import { assertDatabaseOpenAdmission, type DatabaseOpenAdmission } from '../databases/database-open-admission';
 import { cloneDatabaseSerializableValue } from '../databases/database-operations';
+import type { DatabaseRealm } from '../databases/database-realm';
 import { assertDatabaseRealmMigrationSource } from '../databases/database-realm-migration-tables';
 import type { ReactiveDB } from '../sync/reactive-db';
 import { withReactiveDBCommitAdmission } from '../sync/reactive-db-commit-admission';
@@ -21,11 +22,15 @@ import { CalendarError } from './error';
 import type { CalendarOwnerRecord } from './owner-schema';
 import { CALENDAR_SERIES_CHILD_TABLES as c } from './realm-series-children-migration';
 import { CALENDAR_SERIES_MATERIALIZATION_TABLES as n } from './realm-series-materialization-migration';
+import { calendarSeriesAdoptedEditRealm as adoptedSuccessor } from './series-adopted-edit-realm';
 import { calendarSeriesChildrenRealm as predecessor } from './series-children-realm';
 import { calendarSeriesChildEditRealm as successor } from './series-child-edit-realm';
 import { createCalendarSeriesNativeTransport } from './series-native-transport';
 import type { CalendarSeriesOwnerContinuityBinding } from './series-owner-continuity';
-import { advanceCalendarSeriesOwnerTransition, type CalendarSeriesOwnerTransitionInspection, type CalendarSeriesOwnerTransitionResult } from './series-owner-transition';
+import {
+  advanceCalendarSeriesAdoptedOwnerTransition, advanceCalendarSeriesOwnerTransition,
+  type CalendarSeriesAdoptedOwnerTransitionResult, type CalendarSeriesOwnerTransitionInspection, type CalendarSeriesOwnerTransitionResult,
+} from './series-owner-transition';
 import { resolveCalendarSeriesPersistenceConfig } from './series-persistence-config';
 import { calendarHash, calendarScope } from './validation';
 
@@ -62,7 +67,8 @@ export function assertCalendarSeriesOwnerTransitionDrained(database: Database): 
     || one(`SELECT 1 FROM main.${c.capacity} WHERE pending_count>0 OR retiring_count>0 LIMIT 1`)) throw new CalendarError('CALENDAR_NOT_READY');
 }
 
-function inspect(path: string, file: DatabaseFileIdentityGuard, owner: CalendarOwnerRecord, expected?: CalendarSeriesOwnerContinuityBinding): CalendarSeriesOwnerTransitionInspection {
+function inspect(path: string, file: DatabaseFileIdentityGuard, owner: CalendarOwnerRecord, target: DatabaseRealm,
+  expected?: CalendarSeriesOwnerContinuityBinding): CalendarSeriesOwnerTransitionInspection {
   const databaseRef = createDatabaseRef(owner.id);
   if (expected && (expected.databaseRef !== databaseRef || expected.realmName !== predecessor.name
     || !sameDatabaseFileIdentity(expected.fileIdentity, file.proof))) throw new CalendarError('CALENDAR_STATE_INVALID');
@@ -76,21 +82,22 @@ function inspect(path: string, file: DatabaseFileIdentityGuard, owner: CalendarO
     const proof = handle.transaction(() => {
       const identity = readDatabaseBindingIdentity(handle, databaseRef, predecessor.name);
       if (expected && identity.instanceId !== expected.instanceId) throw new CalendarError('CALENDAR_STATE_INVALID');
-      const attest = (realm: typeof predecessor | typeof successor) => assertDatabaseOpenAdmission({
+      const attest = (realm: DatabaseRealm) => assertDatabaseOpenAdmission({
         database: handle, realm, admission: rowAdmission(owner, 'current'), databaseRef, instanceId: identity.instanceId,
       });
       let profile: CalendarSeriesOwnerTransitionInspection['profile'];
-      try { attest(successor); profile = 'successor'; }
+      try { attest(target); profile = 'successor'; }
       catch (error) {
         // No fallback for failures to open, settle or verify the known file.
         if (!(error instanceof DatabaseError) || error.code !== 'DATABASE_SCHEMA_MISMATCH') throw error;
         if (!expected) attest(predecessor);
         else {
-          // A failed 023 attempt may have retained a legitimate 023 failure
-          // event while the applied prefix stays 022. Only an already-pinned
-          // transition may use the exact successor's prepare registry.
-          assertDatabaseOpenAdmission({ database: handle, realm: successor, admission: rowAdmission(owner, 'prepare'), databaseRef, instanceId: identity.instanceId });
-          if (assertDatabaseRealmMigrationSource(handle, successor.migrationTableStages!, successor.migrations) !== predecessor.migrations.length) throw error;
+          // A failed attempt may retain failed successor events or (for 024)
+          // commit 023 before stopping. Only the already-pinned transition may
+          // admit those exact intermediate stages to the target registry.
+          assertDatabaseOpenAdmission({ database: handle, realm: target, admission: rowAdmission(owner, 'prepare'), databaseRef, instanceId: identity.instanceId });
+          const applied = assertDatabaseRealmMigrationSource(handle, target.migrationTableStages!, target.migrations);
+          if (applied !== predecessor.migrations.length && !(target === adoptedSuccessor && applied === successor.migrations.length)) throw error;
         }
         profile = 'predecessor';
       }
@@ -107,6 +114,17 @@ function inspect(path: string, file: DatabaseFileIdentityGuard, owner: CalendarO
  * SYSTEM fence is only held over the short journal turns. No business command
  * or application/Storage migration runs here. */
 export async function runOfflineCalendarSeriesOwnerTransition(options: OfflineCalendarSeriesOwnerTransitionOptions): Promise<CalendarSeriesOwnerTransitionResult> {
+  return runOffline(options, 'single-child-edits-v1');
+}
+
+export async function runOfflineCalendarSeriesAdoptedOwnerTransition(options: OfflineCalendarSeriesOwnerTransitionOptions): Promise<CalendarSeriesAdoptedOwnerTransitionResult> {
+  return runOffline(options, 'adopted-child-edits-v1');
+}
+
+function runOffline(options: OfflineCalendarSeriesOwnerTransitionOptions, profile: 'single-child-edits-v1'): Promise<CalendarSeriesOwnerTransitionResult>;
+function runOffline(options: OfflineCalendarSeriesOwnerTransitionOptions, profile: 'adopted-child-edits-v1'): Promise<CalendarSeriesAdoptedOwnerTransitionResult>;
+async function runOffline(options: OfflineCalendarSeriesOwnerTransitionOptions,
+  profile: 'single-child-edits-v1' | 'adopted-child-edits-v1'): Promise<CalendarSeriesOwnerTransitionResult> {
   if (!(options.authority.actorContext instanceof DatabaseActorAuthorityContext)) throw new CalendarError('CALENDAR_CONFIG_INVALID');
   options.authority.actorContext.assertSystemHandle(options.system);
   assertDatabaseFileAuthorityCommitAdmission(options.system, options.authority.coordinator);
@@ -114,9 +132,12 @@ export async function runOfflineCalendarSeriesOwnerTransition(options: OfflineCa
   signal?.throwIfAborted();
   const rootDirectory = canonicalDatabaseRootIdentity(options.rootDirectory), rootHash = calendarHash(rootDirectory);
   const targetPath = resolveDatabaseFile(rootDirectory, id).path;
-  const persistence = resolveCalendarSeriesPersistenceConfig(options.projectRoot, undefined, 'single-child-edits-v1');
+  const adopted = profile === 'adopted-child-edits-v1';
+  const target = adopted ? adoptedSuccessor : successor;
+  const advance = adopted ? advanceCalendarSeriesAdoptedOwnerTransition : advanceCalendarSeriesOwnerTransition;
+  const persistence = resolveCalendarSeriesPersistenceConfig(options.projectRoot, undefined, profile);
   if (!persistence.defaultActorEntrypoint || !existsSync(persistence.defaultActorEntrypoint)) throw new CalendarError('CALENDAR_NOT_READY');
-  const transport = createCalendarSeriesNativeTransport({ rootHash, realmFingerprint: successor.fingerprint,
+  const transport = createCalendarSeriesNativeTransport({ rootHash, realmFingerprint: target.fingerprint,
     policyGeneration: calendarHash('zero.calendar.series.owner-transition.v1') });
   let admitted: CalendarOwnerRecord | undefined;
   let existing: DatabaseFileIdentityGuard | undefined;
@@ -127,7 +148,7 @@ export async function runOfflineCalendarSeriesOwnerTransition(options: OfflineCa
     // source is never a reason to provision a root or replacement DB.
     const file = existing = openDatabaseFileIdentityGuard(targetPath, { access: 'read' });
     const owner = coordinator = new DatabaseCoordinator({
-      rootDirectory, realm: successor, createExecutor: persistence.createExecutor, readers: false,
+      rootDirectory, realm: target, createExecutor: persistence.createExecutor, readers: false,
       placement: { default: 'file', hot: null }, maxDatabases: 1, sweepIntervalMs: false, sqlite: { synchronous: 'FULL' },
       requireCommitAuthority: true, authorityCommitCoordinator: options.authority.coordinator, actorAuthorityContext: options.authority.actorContext,
       writerPolicy: cloneDatabaseSerializableValue(transport.writerPolicy),
@@ -141,22 +162,23 @@ export async function runOfflineCalendarSeriesOwnerTransition(options: OfflineCa
       signal?.throwIfAborted();
       assertDatabaseFileAuthorityCommitAdmission(options.system, options.authority.coordinator);
       if (calendarHash(canonicalDatabaseRootIdentity(options.rootDirectory)) !== rootHash) throw new CalendarError('CALENDAR_STATE_INVALID');
-      assertDatabaseCoordinatorExistingFilePreparationOwner(owner, { rootDirectory, realmFingerprint: successor.fingerprint });
+      assertDatabaseCoordinatorExistingFilePreparationOwner(owner, { rootDirectory, realmFingerprint: target.fingerprint });
     };
-    return await advanceCalendarSeriesOwnerTransition(options.system, scope, rootHash, {
+    return await advance(options.system, scope, rootHash, {
       assertOfflineRootCurrent,
       assertFilePinCurrent(pin) {
         file.assertCurrent();
         if (!sameDatabaseFileIdentity(file.proof, pin.fileIdentity)) throw new CalendarError('CALENDAR_STATE_INVALID');
       },
-      inspect: (record, pin) => inspect(targetPath, file, record, pin),
+      inspect: (record, pin) => inspect(targetPath, file, record, target, pin),
       async prepareSuccessor(journal) {
         assertOfflineRootCurrent();
         admitted = journal.predecessor;
         const permit = createDatabaseCommitAuthority(options.authority.coordinator, id, () => { assertOfflineRootCurrent(); return undefined; });
         const lease = await owner.acquireExisting(id, { commitAuthority: permit, existingFilePin: journal.binding });
         if (!lease) throw new CalendarError('CALENDAR_STATE_INVALID');
-        lease.release();
+        try { assertOfflineRootCurrent(); file.assertCurrent(); }
+        finally { lease.release(); }
         if (!await owner.evict(id)) throw new CalendarError('CALENDAR_NOT_READY');
         assertOfflineRootCurrent();
       },

@@ -46,6 +46,7 @@ export const calendarSeriesChildEditRealm = defineDatabaseRealm({
   writerAdmission: admission,
   commands: { ...prior.commands, [CALENDAR_SERIES_CHILD_EDIT_COMMAND]: (context, input) => calendarCommand(() => {
     const frame = verifyCalendarSeriesChildEditEnvelope(context.writerPolicy, input);
+    if (frame.ownerTransition) throw new CalendarError('CALENDAR_FORBIDDEN');
     return runAdmittedCalendarSeriesChildEdit(context, frame);
   }) as unknown as DatabaseSerializableValue },
   queries: { ...prior.queries, [CALENDAR_SERIES_CHILD_EDIT_READ]: read(prepareCalendarSeriesChildEditOnWriter),

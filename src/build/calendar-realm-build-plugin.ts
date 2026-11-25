@@ -9,6 +9,7 @@ const REALM_EXPORTS = Object.freeze({
   'series-materialization-realm.ts': 'calendarSeriesMaterializationRealm',
   'series-children-realm.ts': 'calendarSeriesChildrenRealm',
   'series-child-edit-realm.ts': 'calendarSeriesChildEditRealm',
+  'series-adopted-edit-realm.ts': 'calendarSeriesAdoptedEditRealm',
 } as const);
 type CalendarRealmFile = keyof typeof REALM_EXPORTS;
 type RealmTarget = Readonly<{ file: CalendarRealmFile; path: string }>;
@@ -55,7 +56,7 @@ async function createPlugin(targets: readonly RealmTarget[]): Promise<Bun.BunPlu
     contents: canonicalCalendarRealmSource(entry.source, snapshots[i]!, entry.file),
   }]));
   return { name: 'zero-canonical-calendar-migrations', setup(build) {
-    build.onLoad({ filter: /[/\\]calendar[/\\](?:realm|series-materialization-realm|series-children-realm|series-child-edit-realm)\.ts$/ }, async args => {
+    build.onLoad({ filter: /[/\\]calendar[/\\](?:realm|series-materialization-realm|series-children-realm|series-child-edit-realm|series-adopted-edit-realm)\.ts$/ }, async args => {
       const entry = transformed.get(resolve(args.path));
       if (!entry) return undefined;
       await assertUnchanged(entry);

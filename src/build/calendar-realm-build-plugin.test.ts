@@ -65,13 +65,14 @@ export const calendarRealm = defineDatabaseRealm({ migrations: [
   expect(Object.getOwnPropertyDescriptor(realm.migrations[1]!.up, 'toString')).toMatchObject({ configurable: false, writable: false });
 });
 
-test('fixed private 021, 022 and 023 transforms preserve inherited pins and source migration checksums', () => {
+test('fixed private 021, 022, 023 and 024 transforms preserve inherited pins and source migration checksums', () => {
   const sourceMigrations = [
     { version: '019', description: 'ordinary', up() { throw new Error('source-only up 019'); }, down() { throw new Error('source-only down 019'); } },
     { version: '020', description: 'series', up() { throw new Error('source-only up 020'); } },
     { version: '021', description: 'materialization', up() { throw new Error('source-only up 021'); } },
     { version: '022', description: 'selected', up() { throw new Error('source-only up 022'); } },
     { version: '023', description: 'edit', up() { throw new Error('source-only up 023'); } },
+    { version: '024', description: 'adopted edit', up() { throw new Error('source-only up 024'); } },
   ] satisfies Migration[];
   const sources = (count: number) => Object.fromEntries(sourceMigrations.slice(0, count).map(migration => [migration.version, {
     up: migration.up.toString(), down: migration.down?.toString() ?? null,
@@ -89,12 +90,18 @@ test('fixed private 021, 022 and 023 transforms preserve inherited pins and sour
   const edit = transformedProfile('series-child-edit-realm.ts', 'calendarSeriesChildEditRealm', `[
     ...prior.migrations, { version: '023', description: 'edit', up() { return 'bundled edit ran' } }
   ]`, sources(5), selected);
+  const adopted = transformedProfile('series-adopted-edit-realm.ts', 'calendarSeriesAdoptedEditRealm', `[
+    ...prior.migrations, { version: '024', description: 'adopted edit', up() { return 'bundled adoption ran' } }
+  ]`, sources(6), edit);
   expectChecksums(ordinary, 1); expectChecksums(native, 3); expectChecksums(selected, 4); expectChecksums(edit, 5);
+  expectChecksums(adopted, 6);
   expect(edit.migrations[0]!.up).toBe(ordinary.migrations[0]!.up);
   expect(edit.migrations[0]!.down).toBe(ordinary.migrations[0]!.down);
   expect(edit.migrations[2]!.up).toBe(native.migrations[2]!.up);
   expect(edit.migrations[3]!.up).toBe(selected.migrations[3]!.up);
   expect(Reflect.apply(edit.migrations[4]!.up, undefined, [])).toBe('bundled edit ran');
+  expect(adopted.migrations[4]!.up).toBe(edit.migrations[4]!.up);
+  expect(Reflect.apply(adopted.migrations[5]!.up, undefined, [])).toBe('bundled adoption ran');
 });
 
 test('private transforms refuse a conflicting inherited pin or an unrecognized source target', () => {
