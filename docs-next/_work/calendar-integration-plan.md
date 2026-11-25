@@ -1259,6 +1259,61 @@ Qualify these paths with actual canonical writer, same-transaction receipt-last,
 rollback, replay, revocation and counter-conservation tests; synthetic variant
 read fixtures are not evidence that replacement commands are implemented.
 
+The resumed F5 prerequisite pass now includes the selected-child human receipt
+family in the shared bounded resolver. It performs at most nine indexed point
+probes, preserves existing human/operator IDs and treats absent historical tables
+as inert. Ordinary writers reject the foreign child family before ordinary receipt
+parsing; exact family intent and current target authorization remain mandatory.
+This closes an original-key/cross-family admission gap, not editOne, native
+replacement batches, adoption or publication. See the
+[focused qualification](../backend/calendar/qualification.md#selected-child-human-key-prerequisite).
+
+#### Private editOne preparation checkpoint
+
+The source-only edit preparation now normalizes an immutable timed replacement
+or narrow cancellation separately from booking-policy admission. A trusted
+request context supplies the human key, not the authored edit. The applicable
+replay lookup must run first; neither typed request facts nor the detached edit
+plan authorize a write. The read-side implementation resolves the selected head
+and all old management rights, captures exact old working row IDs and revisions,
+and checks the resulting book rights. A fresh replacement uses canonical
+type/visit/working-hours/ordinary and series occupancy checks, excluding only
+the exact selected old version. The plan records added participants; final
+SYSTEM admission of those additions still belongs to the actual commit path.
+Cancellation keeps factual accepted bindings and interval, requires current
+management and any configured reason, and does not reopen booking eligibility.
+The child-selection CAS witness does not treat an unrelated append as a change
+to the selected occurrence. An unchanged draft is a read-side result, not a saved
+receipt. See [source evidence](../backend/calendar/qualification.md#single-occurrence-edit-preparation).
+
+The next private forward family (after frozen022) must implement the actual
+writer, before any SDK or UI exposes this operation:
+
+1. Separate **owner continuity** for an already-selected022 view from **content
+   promotion** of an unpromoted021 source. Record predecessor-current admission,
+   same file identity and durable instance ID, successor-current admission and
+   full SYSTEM old-tuple CAS in a recoverable transition. Bind the selected view
+   and original grant/publication to current provenance without rewriting the
+   historical issuer. A fresh or migrated schema marker is not transition
+   evidence. Until complete promotion, retain authoritative021 occupancy fallback.
+2. Close the original human key, exact old head/vector, current resource grant,
+   canonical current policy and real Guardian/SYSTEM final guards together. For
+   one bounded static replacement, prefer one atomic transaction that admits and
+   stores the complete immutable variant; do not retain a human session or
+   treat mutable progress as authored input. If no-op is accepted, give it
+   explicit immutable evidence without fake publication or audit.
+3. Add forward SQL admissions for exact new-resource directory membership and
+   narrow tombstone withdrawal of retained old-resource facts. Close the exact
+   variant/grant/head/publication/effect chain and native receipt last. Move the
+   old rows out of selected counters, promote the new rows and settle any exact
+   predecessor native claims; do not drop unrelated claims or replay an old
+   envelope in a new realm. Keep one nominal/appointment ID throughout.
+4. Test atomic publication/rollback, exact-key replay under current rights,
+   receipt uncertainty, competing edits and ordinary bookings, phase counters,
+   after-wait revocation, and historical cancellation. An exception must not
+   let base-only horizon work recreate an old slot; preserve its existing guard
+   until continuation is exception-aware.
+
 Historical issuer/root/realm facts remain historical. A qualified framework realm
 upgrade must not rewrite accepted source grants or pretend their old issuer was
 the new realm. Preserve an explicit current-owner/adoption proof and exact policy,

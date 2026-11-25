@@ -18,6 +18,79 @@ This is feature-branch evidence, not a release certificate. No calendar backend
 archive has been selected by normal `zero-update`, and no application deployment
 or data migration is authorized by these checks.
 
+## Single-occurrence edit preparation
+
+Private F5 source work only. `series-child-edit-intent.ts` admits a closed
+timed replacement or cancellation and makes the original human key and authored
+intent digest independent of current time-zone/catalog policy. Fresh replacement
+normalizes the actual interval separately. `series-child-edit-admission.ts`
+reads the exact authorized selected child and member revisions, admits resulting
+resource rights, checks current booking policy and refuses conflicts with other
+occurrences and ordinary bookings. It excludes only the exact old selected
+version. Cancellation keeps accepted private facts after a resource retires,
+requires current management and follows the current reason policy. No changed
+appointment, grant, receipt, audit fact or publication is written.
+
+The integration fixture runs real private022 migration and native publication
+in SQLite MEMORY before exercising this read-side staging input. It covers
+self-overlap, other-occurrence and ordinary block conflicts, an unchanged draft,
+old/new resource authorization, participant-manager gating and no-write
+invariants. Focused reader tests cover the separate fix allowing an accepted
+512-character title in point and range results while rejecting damaged overlong
+facts. An initial test expected an unprefixed nominal key and failed; the
+corrected assertion verifies the retained `timed-v1:` identity.
+
+The final affected run passed **49 tests / 689 assertions across four files**
+on pinned Bun 1.4.4 with the transpiler cache off. It includes the shared human
+key, intent normalization, selected reader and native022 MEMORY lifecycle
+suites. The no-emit TypeScript check of the affected roots and their dependency
+closure passed with zero diagnostics across 2,580 files. All test resources
+are in memory and closed by their fixtures.
+
+No routes, runtime profiles, schema declarations or migration checksums changed.
+The private helper must remain behind real request authority and original-key
+reconciliation; it is not an edit writer or a final-COMMIT guarantee. Populated
+adoption, canonical replacement/withdrawal commits, exception-aware continuation,
+public controls and file/browser/release qualification remain open.
+
+## Selected-child human-key prerequisite
+
+The resumed F5 pass adds `_calendar_series_child_receipts` as the ninth fixed
+family in `readCalendarHumanKeyClaim`. Existing ordinary/operator IDs and family
+order are preserved; each installed family uses one indexed primary-key probe.
+Absent historical tables stay inert. Native receipts remain a separate namespace,
+and neither an accepted receipt nor its hash grants current access.
+
+The ordinary command caller now rejects child receipts as a foreign family
+before attempting ordinary receipt parsing. Independent review found this caller
+gap after the resolver change. A targeted red test reproduced it: an existing
+child receipt with a matching intent digest reached ordinary parsing and returned
+`CALENDAR_STATE_INVALID` instead of `CALENDAR_INTENT_CONFLICT`. The caller was
+corrected without weakening receipt validation or running the conflicting work.
+That failed diagnostic remains part of this record, not a passing baseline.
+
+Focused MEMORY checks cover canonical lookup/scope isolation, byte/sequence-quiet
+reads, all older-family collisions in both insertion orders, inert partial realms
+and the real `calendarIntent` boundary. Fixtures use synthetic receipt shapes for
+this resolver/caller test; they do not claim canonical child acceptance, authored
+intent persistence, replacement publication, current-owner adoption or a new
+permission grant. The default019 realm, migrations001–022 and feature config
+remain unchanged. Those larger F5 paths are still required.
+
+The final affected-source check passed **39 tests, zero failures, 1,377 assertions
+across three files in28.27 seconds**, using pinned Bun1.4.4, transpiler caching
+disabled and the existing read-only dependency resolver. It includes the
+human-key/caller suite, initial-series canonical writer regressions and022
+schema/preservation/seal checks. This is not a full framework run or physical
+installed-archive qualification.
+The changed source/test TypeScript roots and their2,527 dependency files also
+passed with zero diagnostics, no emit and no incremental/transpiler output.
+
+All owned MEMORY databases and writer sessions close in `finally`. No physical
+database, dependency install, server, build, actor or archive is created. These
+source checks do not replace file/browser/Linux/updater acceptance; the existing
+filesystem-integrity hold is unchanged.
+
 ## November 25: full completion audit and private series implementation
 
 The release review compared Calendar `25e9f06281ef850a2ee6aff995f1f04d6c4b7ab2`
@@ -32,11 +105,13 @@ exclusions from the agreed full-product release.
 
 Implementation resumes at the private F5 source family:
 
-- `human-request-key.ts` defines the fixed eight-family human receipt namespace,
+- `human-request-key.ts` initially defined the fixed eight-family human receipt namespace,
   preserving existing ordinary/operator IDs and checks. Native series receipts
   remain in their distinct owner/source/generation namespace. Ordinary/operator
   writers use bounded primary-key probes, not a retained-history union. Family
   conflict does not grant replay access or bypass current target authorization.
+  The later [selected-child prerequisite](#selected-child-human-key-prerequisite)
+  adds the ninth fixed family without changing the old keys.
 - `recurrence-cursor.ts` adds immutable runtime-owned progress and explicit
   trusted-checkpoint restoration. COUNT, skipped dates and DST gaps advance in
   bounded batches instead of restarting indefinitely at the old 4,096-candidate

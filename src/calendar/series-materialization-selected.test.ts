@@ -19,6 +19,8 @@ import { createCalendarSeriesPublishedSourceReader } from './series-native-sourc
 import { captureCalendarSeriesCompilationSource, compileCalendarSeriesBatch, continueCalendarSeriesCompilationWindow, restoreCalendarSeriesCompilationCursor } from './series-compilation';
 import { advanceCalendarSeriesProjection, createCalendarSeriesProjection, inspectCalendarSeriesProjection } from './series-projection';
 import { stageCalendarSeriesMaterialization } from './series-materialization-writer';
+import { admitFreshCalendarSeriesChildEdit, assertCalendarSeriesChildEditSelection } from './series-child-edit-admission';
+import { normalizeCalendarSeriesChildEditRequest } from './series-child-edit-intent';
 
 function fixture(options: Parameters<typeof seriesMaterializationWriterFixture>[0] = {}, qualifiedRealm: typeof realm = realm) {
   const base = seriesMaterializationWriterFixture(options, { realm: qualifiedRealm, install(database: Database) {
@@ -41,6 +43,81 @@ function view(f: ReturnType<typeof fixture>) { return f.db.query(`SELECT * FROM 
 function read<T>(f: ReturnType<typeof fixture>, action: (context: DatabaseReadQueryContext) => T): T {
   return withDatabaseReadQuerySession(createDatabaseReadQuerySession(f.db), action);
 }
+
+test('private edit preparation preserves nominal identity and excludes only the selected old booking in real022 occupancy', () => {
+  const f = fixture({ resources: 2, count: 2 });
+  try {
+    f.begin(); drain(f); f.prepare(); f.publish(); f.cleanup();
+    const { appointment_id: id } = f.db.query<{ appointment_id: string }, []>(`SELECT appointment_id FROM ${c.heads} ORDER BY start_ms LIMIT 1`).get()!;
+    const current = read(f, context => readCalendarSeriesChild(context, { actor: f.actor, id }));
+    const replace = (startAt: string, endAt: string, expectedChildRevision = 1, resourceIds = f.resources, participants: readonly { kind: 'guardian-user'; userId: string }[] = []) => normalizeCalendarSeriesChildEditRequest({
+      operation: 'replace', appointmentId: id, expectedChildRevision,
+      template: { resourceIds, title: current.title, appointmentType: null, visit: null, participants },
+      interval: { kind: 'timed-v1', startAt, endAt, timeZone: 'UTC', bufferBeforeMinutes: 0, bufferAfterMinutes: 0 },
+    }, () => ({ scopeId: f.actor.scopeId, principal: f.actor.principal, requestId: 'synthetic-child-replace' }));
+    const plan = (request: ReturnType<typeof replace>, actor = f.actor) => read(f, context => admitFreshCalendarSeriesChildEdit(context, actor, request, { maxResources: 16, maxParticipants: 100 }));
+    const block = { id: 'edit-test-block', requestId: 'edit-test-block', resourceIds: [f.resources[0]!], title: 'Synthetic block',
+      timeZone: 'UTC', startAt: '2030-01-01T14:00:00.000Z', endAt: '2030-01-01T15:00:00.000Z' };
+    expect(f.command('calendar.block.create', block)).toMatchObject({ ok: true });
+    const delegate = { ...f.actor, userId: 'synthetic-delegate', manageAll: false };
+    for (const resourceId of f.resources) expect(f.command('calendar.resource.grant', { id: resourceId, requestId: 'edit-grant-' + resourceId,
+      expectedRevision: 1, userId: delegate.userId, grants: ['manage'] })).toMatchObject({ ok: true });
+    expect(f.command('calendar.resource.create', { id: 'new-resource', requestId: 'edit-test-new-resource', label: 'Synthetic room',
+      kind: 'room', timeZone: 'UTC', ownerId: 'other-owner' })).toMatchObject({ ok: true });
+    const before = snapshot(f);
+    expect(plan(replace(current.startAt, current.endAt)).kind).toBe('no-change');
+    const overlappingSelf = plan(replace('2030-01-01T10:30:00.000Z', '2030-01-01T11:30:00.000Z'));
+    expect(overlappingSelf).toMatchObject({ kind: 'replace', child: { appointmentId: id, nominalKey: 'timed-v1:2030-01-01T10:00:00.000', childRevision: 1, selectionRevision: 1 },
+      variant: { booking: { resourceIds: f.resources, interval: { startAt: '2030-01-01T10:30:00.000Z' } } }, oldMembers: f.resources.map(id => ({ id, revision: 1 })) });
+    expect(Object.isFrozen(overlappingSelf)).toBe(true);
+    expect(Object.isFrozen(overlappingSelf.oldMembers[0])).toBe(true);
+    expect(overlappingSelf.oldSelectionDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(read(f, context => assertCalendarSeriesChildEditSelection(context, f.actor, overlappingSelf))).toBeUndefined();
+    rejects(() => read(f, context => assertCalendarSeriesChildEditSelection(context, { ...f.actor, userId: 'new-user' }, overlappingSelf)), 'CALENDAR_FORBIDDEN');
+    rejects(() => plan(replace('2030-01-02T10:15:00.000Z', '2030-01-02T11:15:00.000Z')), 'CALENDAR_BOOKING_CONFLICT');
+    rejects(() => plan(replace(block.startAt, block.endAt)), 'CALENDAR_BOOKING_CONFLICT');
+    rejects(() => plan(replace(current.startAt, current.endAt, 2)), 'CALENDAR_REVISION_CONFLICT');
+    rejects(() => plan(replace(current.startAt, current.endAt, 2), { ...f.actor, userId: 'unauthorized', manageAll: false }), 'CALENDAR_NOT_FOUND');
+    rejects(() => plan(replace(current.startAt, current.endAt, 1, ['hidden-resource'])), 'CALENDAR_NOT_FOUND');
+    const swap = replace(current.startAt, current.endAt, 1, ['new-resource']);
+    rejects(() => plan(swap, delegate), 'CALENDAR_NOT_FOUND');
+    expect(plan(swap)).toMatchObject({ kind: 'replace', resources: [{ id: 'new-resource', revision: 1 }] });
+    const participant = { kind: 'guardian-user' as const, userId: 'synthetic-added' };
+    const withParticipant = replace(current.startAt, current.endAt, 1, f.resources, [participant]);
+    rejects(() => plan(withParticipant, delegate), 'CALENDAR_FORBIDDEN');
+    expect(plan(withParticipant)).toMatchObject({ kind: 'replace', addedParticipants: [participant] });
+    expect(snapshot(f)).toEqual(before);
+    expect(f.command('calendar.resource.grant', { id: f.resources[0], requestId: 'edit-revoke',
+      expectedRevision: 2, userId: delegate.userId, grants: [] })).toMatchObject({ ok: true });
+    rejects(() => plan(replace(current.startAt, current.endAt, 2), delegate), 'CALENDAR_NOT_FOUND');
+  } finally { f.close(); }
+}, 40_000);
+
+test('withdrawal preparation retains original admission after resource retirement, but checks current management and reason policy', () => {
+  const f = fixture({ typed: true, count: 1 });
+  const temporal = Object.getOwnPropertyDescriptor(globalThis, 'Temporal');
+  try {
+    f.begin(); drain(f); f.prepare(); f.publish(); f.cleanup();
+    f.command('calendar.lifecycle.replace', { expectedRevision: 1, requestId: 'synthetic-reason-policy', extended: false, cancellationReason: 'required', noShowReason: 'optional' });
+    const { appointment_id: id } = f.db.query<{ appointment_id: string }, []>(`SELECT appointment_id FROM ${c.heads} LIMIT 1`).get()!;
+    // Simulate a current inactive resource with a later revision. Its accepted
+    // selected version still carries the original active booking evidence.
+    f.db.run("UPDATE calendar_resources SET active=0,revision=2 WHERE id='r'");
+    Object.defineProperty(globalThis, 'Temporal', { configurable: true, get() { throw new Error('Withdrawal cannot call the recurrence engine'); } });
+    const plan = (reason?: string, actor = f.actor) => read(f, context => admitFreshCalendarSeriesChildEdit(context, actor,
+      normalizeCalendarSeriesChildEditRequest({ operation: 'cancel', appointmentId: id, expectedChildRevision: 1, ...(reason ? { reason } : {}) },
+        () => ({ scopeId: actor.scopeId, principal: actor.principal, requestId: 'synthetic-child-cancel' })), { maxResources: 16, maxParticipants: 100 }));
+    const before = snapshot(f);
+    rejects(() => plan(), 'CALENDAR_REASON_REQUIRED');
+    rejects(() => plan(undefined, { ...f.actor, userId: 'unauthorized', manageAll: false }), 'CALENDAR_NOT_FOUND');
+    expect(plan('  Requested withdrawal  ')).toMatchObject({ kind: 'cancel', lifecyclePolicyRevision: 2, reason: 'Requested withdrawal',
+      variant: { admittedType: { id: 'consult', revision: 1 }, booking: { resourceIds: ['r'] } }, oldMembers: [{ id: 'r', revision: 1 }] });
+    expect(snapshot(f)).toEqual(before);
+  } finally {
+    if (temporal) Object.defineProperty(globalThis, 'Temporal', temporal); else Reflect.deleteProperty(globalThis, 'Temporal');
+    f.close();
+  }
+}, 40_000);
 
 test('022 derives exact immutable21-backed child/resource facts in the same receipts and atomically selects them at publication', () => {
   const f = fixture({ resources: 2 });

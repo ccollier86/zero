@@ -63,10 +63,10 @@ function fixture() {
         insert(t.viewPublications, { id: publicationId, scope_id: scopeId, view_id: viewId, series_id: seriesId, source_publication_id: 'publication-' + seriesId, adoption_digest: adoption });
       }
     };
-    const child = (id: string, options: { seriesId?: string; viewId?: string | null; ids?: string[]; state?: string; startAt?: string; endAt?: string; bufferBeforeMinutes?: number; bufferAfterMinutes?: number; participants?: { kind: 'guardian-user'; userId: string }[] } = {}) => {
+    const child = (id: string, options: { seriesId?: string; viewId?: string | null; ids?: string[]; state?: string; title?: string; startAt?: string; endAt?: string; bufferBeforeMinutes?: number; bufferAfterMinutes?: number; participants?: { kind: 'guardian-user'; userId: string }[] } = {}) => {
       const seriesId = options.seriesId ?? 'series', viewId = options.viewId === undefined ? 'view' : options.viewId, ids = [...(options.ids ?? ['r'])].sort();
       const fact = normalizeCalendarTimedInterval({ startAt: options.startAt ?? '2030-01-01T10:00:00.000Z', endAt: options.endAt ?? '2030-01-01T11:00:00.000Z', timeZone: 'UTC', bufferBeforeMinutes: options.bufferBeforeMinutes ?? 15, bufferAfterMinutes: options.bufferAfterMinutes ?? 10 });
-      const effective = { booking: { resourceIds: ids, interval: fact }, title: 'PRIVATE_CHILD_TITLE', participants: options.participants ?? [], admittedType: null, admittedVisit: null };
+      const effective = { booking: { resourceIds: ids, interval: fact }, title: options.title ?? 'PRIVATE_CHILD_TITLE', participants: options.participants ?? [], admittedType: null, admittedVisit: null };
       const runId = 'run-' + id, versionId = 'version-' + id, headId = 'head-' + (viewId ?? 'missing') + '-' + id;
       insert(n.occurrences, { id, scope_id: scopeId, series_id: seriesId, appointment_id: id, logical_segment_id: 'logical-segment', nominal_key: '2030-01-01T10:00:00.000' });
       insert(n.runs, { id: runId, scope_id: scopeId, series_id: seriesId, generation_id: 'generation-' + seriesId, source_publication_id: 'publication-' + seriesId });
@@ -136,6 +136,18 @@ test('pending occurrence/head and absent selected head remain not found; only pu
     f.grant('r', 'details'); rejects(() => f.point('old-child'), 'CALENDAR_NOT_READY');
     f.source('unpublished', null); f.child('never-visible', { seriesId: 'unpublished', viewId: null, state: 'blocked' });
     rejects(() => f.point('never-visible'), 'CALENDAR_NOT_FOUND');
+  } finally { f.close(); }
+});
+
+test('selected point and range accept the authored 512-character title bound and refuse a damaged longer fact', () => {
+  const f = fixture(); try {
+    const title = 'a'.repeat(512);
+    f.resource('r'); f.source(); const child = f.child('long-title', { title });
+    expect(f.point(child.id).title).toBe(title);
+    expect(f.children().items.map(item => item.title)).toEqual([title]);
+    f.raw.query(`UPDATE ${n.versions} SET booking_json=? WHERE id=?`).run(calendarJson({ ...child.effective, title: title + 'a' }), child.versionId);
+    rejects(() => f.point(child.id), 'CALENDAR_STATE_INVALID');
+    rejects(() => f.children(), 'CALENDAR_STATE_INVALID');
   } finally { f.close(); }
 });
 

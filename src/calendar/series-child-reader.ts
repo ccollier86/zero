@@ -100,7 +100,7 @@ function acceptedFacts(input: unknown) {
   if (booking.visit === undefined ? acceptedVisit !== null : acceptedVisit === null || acceptedVisit.mode !== booking.visit.mode
     || booking.visit.mode === 'in-person' && (acceptedVisit.mode !== 'in-person'
       || acceptedVisit.location.id !== booking.visit.location.id || acceptedVisit.location.revision !== booking.visit.location.revision)) return state();
-  return { booking, title: stored(() => calendarText(r.title)), participants: stored(() => calendarParticipantReferences(r.participants)), admittedType: acceptedType, admittedVisit: acceptedVisit };
+  return { booking, title: stored(() => calendarText(r.title, 512)), participants: stored(() => calendarParticipantReferences(r.participants)), admittedType: acceptedType, admittedVisit: acceptedVisit };
 }
 
 export function calendarSelectedSeriesChildView(target: CalendarSelectedSeriesChild): CalendarAppointmentView {

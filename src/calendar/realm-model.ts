@@ -140,7 +140,7 @@ export function calendarIntent(context: DatabaseWriteCommandContext, actor: Cale
   targetKind: CalendarReceiptRow['target_kind'], requiredRight: CalendarReceiptRow['required_right'], run: (requestId: string) => CalendarCommandReceipt): CalendarCommandReceipt {
   const requestId = calendarKey(requestInput), id = calendarHash([actor.scopeId, actor.principal, requestId]), digest = calendarHash(intent);
   const claim = readCalendarHumanKeyClaim(context.db, actor.scopeId, actor.principal, requestId);
-  if (claim?.family === 'operator' || claim?.family === 'series') throw new CalendarError('CALENDAR_INTENT_CONFLICT');
+  if (claim?.family === 'operator' || claim?.family === 'series' || claim?.family === 'series-child') throw new CalendarError('CALENDAR_INTENT_CONFLICT');
   const prior = claim?.row as CalendarReceiptRow | undefined;
   if (prior) {
     if (prior.scope_id !== actor.scopeId || prior.principal !== actor.principal || prior.digest !== digest) throw new CalendarError('CALENDAR_INTENT_CONFLICT');

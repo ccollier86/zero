@@ -13,6 +13,7 @@ export const CALENDAR_HUMAN_RECEIPT_FAMILIES = Object.freeze([
   Object.freeze({ family: 'lifecycle', table: '_calendar_lifecycle_receipts', operator: false }),
   Object.freeze({ family: 'operator', table: '_calendar_integration_operator_requests', operator: true }),
   Object.freeze({ family: 'series', table: '_calendar_series_receipts', operator: false }),
+  Object.freeze({ family: 'series-child', table: '_calendar_series_child_receipts', operator: false }),
 ] as const);
 export type CalendarHumanReceiptFamily = typeof CALENDAR_HUMAN_RECEIPT_FAMILIES[number]['family'];
 export interface CalendarHumanKeyClaim {
@@ -24,7 +25,7 @@ export function calendarHumanRequestId(scopeId: string, principal: string, reque
   return calendarHash([calendarScope(scopeId), calendarText(principal, 256), calendarKey(requestId)]);
 }
 
-/** At most eight indexed primary-key probes. Missing historical families stay inert;
+/** At most nine indexed primary-key probes. Missing historical families stay inert;
  * native source receipts never occupy a human key. Call under the source transaction.
  * Callers still validate the owning family's intent and current target permissions.
  */

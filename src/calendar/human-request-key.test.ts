@@ -1,9 +1,11 @@
 /** Native MEMORY only. No paths, files, processes, application config or providers. */
 import { expect, test } from 'bun:test';
 import { createReactiveDB } from '../sync/reactive-db';
+import { createDatabaseWriteCommandSession } from '../databases/database-write-command-capability';
 import { CALENDAR_HUMAN_RECEIPT_FAMILIES, calendarHumanRequestId, readCalendarHumanKeyClaim } from './human-request-key';
 import { calendarOperatorRequestId } from './integration-operator-request-model';
 import { calendarHash } from './validation';
+import { calendarActor, calendarIntent } from './realm-model';
 
 const scopeId = 'tenant:synthetic-calendar', principal = 'user:synthetic-user', requestId = 'synthetic-request';
 const columns = { id: 'TEXT PRIMARY KEY', scope_id: 'TEXT NOT NULL', principal: 'TEXT NOT NULL', request_id: 'TEXT NOT NULL', digest: 'TEXT NOT NULL' };
@@ -43,6 +45,7 @@ test('old partial realms remain readable, missing families never create tables o
     const before = db.currentSeq;
     expect(readCalendarHumanKeyClaim(db, scopeId, principal, requestId)).toBeNull();
     expect(db.hasTable('_calendar_series_receipts')).toBe(false);
+    expect(db.hasTable('_calendar_series_child_receipts')).toBe(false);
     expect(db.currentSeq).toBe(before);
     db.createStrict('_calendar_receipts', input());
     expect(readCalendarHumanKeyClaim(db, scopeId, principal, requestId)?.family).toBe('ordinary');
@@ -70,14 +73,65 @@ test('a corrupt row under a canonical key never gets trusted by its primary key 
   } finally { db.dispose(); }
 });
 
-test('namespace resolution has eight fixed point probes and no retained-history query', () => {
+test('namespace resolution has nine fixed point probes and no retained-history query', () => {
   const db = fixture();
   try {
     const probes: string[] = [];
     const read = { hasTable: (table: string) => db.hasTable(table), get: (table: string, id: string) => { probes.push(table); return db.get(table, id); } };
     const before = db.currentSeq;
+    expect(CALENDAR_HUMAN_RECEIPT_FAMILIES).toHaveLength(9);
     expect(readCalendarHumanKeyClaim(read, scopeId, principal, requestId)).toBeNull();
     expect(probes).toEqual(CALENDAR_HUMAN_RECEIPT_FAMILIES.map(row => row.table));
     expect(db.currentSeq).toBe(before);
   } finally { db.dispose(); }
+});
+
+test('selected-child human acceptance occupies the original key without invoking an edit or compiler', () => {
+  const db = fixture(['_calendar_series_child_receipts']);
+  try {
+    const accepted = input(); db.createStrict('_calendar_series_child_receipts', accepted);
+    const before = db.currentSeq, bytes = db.getRawDatabase().serialize();
+    expect(readCalendarHumanKeyClaim(db, scopeId, principal, requestId)).toEqual({
+      family: 'series-child', table: '_calendar_series_child_receipts', row: accepted,
+    });
+    expect(db.currentSeq).toBe(before);
+    expect(db.getRawDatabase().serialize()).toEqual(bytes);
+    expect(db.hasTable('_calendar_receipts')).toBe(false);
+    expect(db.hasTable('_calendar_series_native_receipts')).toBe(false);
+  } finally { db.dispose(); }
+});
+
+test('a selected-child key colliding with any earlier family is corruption in either insertion order', () => {
+  const child = '_calendar_series_child_receipts';
+  for (const family of CALENDAR_HUMAN_RECEIPT_FAMILIES.filter(row => row.family !== 'series-child')) {
+    for (const childFirst of [true, false]) {
+      const db = fixture([family.table, child]);
+      try {
+        const priorId = family.operator ? calendarOperatorRequestId(scopeId, principal, requestId) : calendarHumanRequestId(scopeId, principal, requestId);
+        const entries = [[family.table, input(priorId)], [child, input()]] as const;
+        for (const [table, value] of childFirst ? [...entries].reverse() : entries) db.createStrict(table, value);
+        const before = db.currentSeq;
+        expect(() => readCalendarHumanKeyClaim(db, scopeId, principal, requestId))
+          .toThrow(expect.objectContaining({ code: 'CALENDAR_STATE_INVALID' }));
+        expect(db.currentSeq).toBe(before);
+      } finally { db.dispose(); }
+    }
+  }
+});
+
+test('ordinary command intent refuses an accepted child key before parsing it as an ordinary receipt', () => {
+  const db = fixture(['_calendar_series_child_receipts']);
+  let session: ReturnType<typeof createDatabaseWriteCommandSession> | undefined;
+  try {
+    const intent = ['synthetic-operation', 'synthetic-target'];
+    db.createStrict('_calendar_series_child_receipts', { ...input(), digest: calendarHash(intent) });
+    session = createDatabaseWriteCommandSession(db);
+    const actor = calendarActor({ scopeId, principal, userId: 'synthetic-user', manageAll: true, createOwn: true });
+    const before = db.currentSeq, bytes = db.getRawDatabase().serialize(); let ran = false;
+    expect(() => db.transaction(() => calendarIntent(session!.context, actor, requestId, intent, 'appointment', 'manage', () => {
+      ran = true; throw new Error('The conflicting operation must not execute');
+    }))).toThrow(expect.objectContaining({ code: 'CALENDAR_INTENT_CONFLICT' }));
+    expect(ran).toBe(false); expect(db.currentSeq).toBe(before);
+    expect(db.getRawDatabase().serialize()).toEqual(bytes);
+  } finally { session?.close(); db.dispose(); }
 });
