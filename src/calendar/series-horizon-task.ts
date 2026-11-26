@@ -26,7 +26,7 @@ const REVIEW_CODES = new Set(['CALENDAR_BOOKING_CONFLICT', 'CALENDAR_AVAILABILIT
 
 export async function runCalendarSeriesHorizonSlice(deps: BoundedDependencies, work: CalendarSeriesHorizonJobInput): Promise<CalendarSeriesHorizonSliceResult> {
   const input = normalizeCalendarSeriesHorizonJobInput(work), { owner, authority } = deps, { window, seriesId } = input;
-  if (owner.profile !== 'forward-child-append-v1') throw new CalendarError('CALENDAR_NOT_READY');
+  if (owner.profile !== 'forward-child-append-v1' && owner.profile !== 'horizon-enrollment-v1') throw new CalendarError('CALENDAR_NOT_READY');
   if (calendarJson(authority.owner) !== calendarJson(owner.owner)) throw new CalendarError('CALENDAR_FORBIDDEN');
   const current = () => { authority.signal.throwIfAborted(); authority.assertCurrent(); owner.assertCurrent(); authority.signal.throwIfAborted(); };
   const now = () => calendarInteger((deps.now ?? calendarNow)(), 0, 8_640_000_000_000_000);

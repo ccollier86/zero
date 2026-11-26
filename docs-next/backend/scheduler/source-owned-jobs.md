@@ -196,6 +196,13 @@ barrier plus its retained input and timing; it does not invent a replacement
 run. This is branch-source and MEMORY evidence, not automatic Calendar
 activation or a new generic recurrence engine.
 
+The [private 026 planner](../calendar/qualification.md#indexed-discovery-and-durable-enrollment-private-026)
+now creates that first retained window from an indexed native publication.
+It commits the exact original descriptor before its Jobs create, reuses the
+single Calendar owner wake, and attaches the original Jobs registration
+through the shared native hydrator on restart. This does not add a timer or
+change request-owned or source-owned scheduling contracts.
+
 ## Capacity, evidence and upgrade
 
 Source work shares retained Jobs budgets: 10,000 schedules, 100,000 ordinary

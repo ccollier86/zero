@@ -83,7 +83,7 @@ export function createCalendarSeriesNativeOwner(dependencies: CalendarSeriesNati
   const scope = trustedSystemServiceDataScope(scopeId === 'application' ? { scopeKind: 'application' } : { scopeKind: 'tenant', tenantId: scopeId.slice(7) });
   if (serviceDataScopeKey(scope) !== scopeId) return notReady();
   const attempt = dependencies.attempt;
-  if (attempt && (profile !== 'forward-child-append-v1' || !(attempt.signal instanceof AbortSignal)
+  if (attempt && ((profile !== 'forward-child-append-v1' && profile !== 'horizon-enrollment-v1') || !(attempt.signal instanceof AbortSignal)
     || typeof attempt.assertCurrent !== 'function' || typeof attempt.assertFresh !== 'function')) return notReady();
   const stop = new AbortController(), signal = AbortSignal.any([dependencies.signal, stop.signal, ...(attempt ? [attempt.signal] : [])]);
   const checkAttempt = attempt?.assertCurrent.bind(attempt), checkFresh = attempt?.assertFresh.bind(attempt);

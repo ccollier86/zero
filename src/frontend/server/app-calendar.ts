@@ -14,7 +14,7 @@ import {
   ZERO_AUTHORIZATION_KERNEL,
   ZERO_AUTHORIZATION_ROLE_SERVICE,
 } from '../../runtime/service-keys';
-import { CalendarRuntime } from '../../calendar/runtime';
+import { CalendarRuntime, type CalendarRuntimeOptions } from '../../calendar/runtime';
 import { resolveCalendarPersistenceConfig } from '../../calendar/persistence-config';
 import { CalendarService } from '../../calendar/service';
 import { ManagedCalendarParticipantDirectory } from '../../calendar/participants-directory';
@@ -51,6 +51,8 @@ export async function prepareManagedCalendarCore(input: ManagedCalendarInput, na
   readonly source?: CalendarRuntimeSourceFactory;
   readonly closeWith?: () => Promise<void>;
   readonly integrationWake?: true;
+  /** Fixed private composition, never an authored CalendarConfig setting. */
+  readonly series?: NonNullable<CalendarRuntimeOptions['series']> & { readonly profile: 'horizon-enrollment-v1' };
   /** Capture exact ownership before participant/route publication can fail. */
   readonly retainProvider?: (owner: ManagedCalendarProviderOwner) => void;
 } = {}): Promise<ManagedCalendarCoreOwner | null> {
@@ -67,13 +69,16 @@ export async function prepareManagedCalendarCore(input: ManagedCalendarInput, na
   const source = native.source ? composeCalendarRuntimeSources(...(loggingSource ? [loggingSource] : []), native.source) : loggingSource;
   const persistence = await CalendarRuntime.open({
     config: config.calendar,
-    persistence: resolveCalendarPersistenceConfig(config.calendar, config.projectRoot),
+    persistence: native.series
+      ? (await import('../../calendar/series-persistence-config')).resolveCalendarSeriesPersistenceConfig(config.projectRoot, undefined, native.series.profile)
+      : resolveCalendarPersistenceConfig(config.calendar, config.projectRoot),
     system: runtime.require(ZERO_SYSTEM_DB),
     installAllowed: config.migrate || manager.systemRuntime.sqlite.mode === 'ephemeral',
     authority,
     observability: runtime.require(ZERO_OBSERVABILITY_RUNTIME),
     ...(source ? { source } : {}),
     ...(native.integrationWake ? { integrationWake: true } : {}),
+    ...(native.series ? { series: native.series } : {}),
   });
   const lifetime = new AbortController();
   let directory: ManagedCalendarParticipantDirectory | undefined, overrideTargets: ManagedCalendarParticipantDirectory | undefined,

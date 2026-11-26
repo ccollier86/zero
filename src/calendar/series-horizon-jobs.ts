@@ -14,12 +14,13 @@ import { CalendarError } from './error';
 import type { CalendarOwnerRecord } from './owner-schema';
 import { calendarNow } from './hold-time';
 import { CALENDAR_SERIES_HORIZON_MAX_SLICES, calendarSeriesHorizonCreateKey, normalizeCalendarSeriesHorizonJobInput,
+  CALENDAR_SERIES_HORIZON_SOURCE_DOMAIN, calendarSeriesHorizonSourceIdentity,
   type CalendarSeriesHorizonJobInput } from './series-horizon-job-input';
 import { calendarHash, calendarInteger, calendarJson, calendarKey } from './validation';
 
 export const CALENDAR_SERIES_HORIZON_WORKFLOW = 'zero.calendar.series-horizon.v1';
 export const CALENDAR_SERIES_HORIZON_SEMANTICS = 'calendar-series-horizon-v1';
-const ACTIVITY = 'zero.calendar.series-horizon.execute', VERSION = 1, DOMAIN = 'calendar.series-horizon';
+const ACTIVITY = 'zero.calendar.series-horizon.execute', VERSION = 1;
 export const CALENDAR_SERIES_HORIZON_JOB = defineJob({ name: 'zero.calendar.series-horizon', version: '1', origin: 'source', access: 'admin',
   workflow: { name: CALENDAR_SERIES_HORIZON_WORKFLOW, version: VERSION }, parseInput: normalizeCalendarSeriesHorizonJobInput });
 const DEFINITION = Object.freeze({ name: CALENDAR_SERIES_HORIZON_JOB.name, version: CALENDAR_SERIES_HORIZON_JOB.version, fingerprint: CALENDAR_SERIES_HORIZON_JOB.fingerprint });
@@ -63,14 +64,14 @@ function synchronous(callback: () => void): void {
 function equal(a: unknown, b: unknown): boolean { return calendarJson(a) === calendarJson(b); }
 function fixedSource(input: JobSourceContract): JobSourceContract {
   const source = normalizeJobSourceContract(input);
-  if (source.identity.domain !== DOMAIN || source.identity.databaseId !== 'calendar:' + calendarHash(source.identity.scopeId)
+  if (source.identity.domain !== CALENDAR_SERIES_HORIZON_SOURCE_DOMAIN || source.identity.databaseId !== 'calendar:' + calendarHash(source.identity.scopeId)
     || source.workflow.name !== CALENDAR_SERIES_HORIZON_WORKFLOW || source.workflow.version !== VERSION
     || source.semanticsVersion !== CALENDAR_SERIES_HORIZON_SEMANTICS || !equal(source.definition, DEFINITION)) return config();
   return source;
 }
 export function calendarSeriesHorizonSourceContract(owner: CalendarOwnerRecord, policyVersion: string, workflow: JobWorkflowPin): JobSourceContract {
   if (owner.established !== 1) return config();
-  return fixedSource({ identity: { domain: DOMAIN, databaseId: owner.id, ownerId: owner.owner_id, rootHash: owner.root_hash, scopeId: owner.scope_id },
+  return fixedSource({ identity: calendarSeriesHorizonSourceIdentity(owner),
     realmFingerprint: owner.realm_fingerprint, policyVersion, semanticsVersion: CALENDAR_SERIES_HORIZON_SEMANTICS, definition: DEFINITION, workflow });
 }
 
@@ -93,20 +94,31 @@ export async function scheduleCalendarSeriesHorizon(jobs: Pick<SourceJobs, 'sche
     if (!(error instanceof JobsError) || error.code !== 'JOBS_OUTCOME_UNKNOWN') throw error;
     // Join the original create gate. Null is not permission to invent a new
     // schedule. A Torrent retry uses the same input, key and due time again.
-    const receipt = await jobs.schedules.reconcileCreate(key, signal ? { signal } : {});
-    if (receipt) {
-      sameReceipt(receipt);
-      const { schedule, admission } = await jobs.schedules.get(receipt.id);
-      signal?.throwIfAborted();
-      if (schedule.id !== receipt.id || schedule.generation !== 1 || admission.id !== receipt.id || admission.source?.id !== registration.id
-        || admission.source.generation !== registration.generation || admission.source.policyHash !== registration.policyHash
-        || admission.definitionHash !== DEFINITION.fingerprint || !equal(admission.input, work) || !equal(admission.timing, timing)) {
-        throw new CalendarError('CALENDAR_INTENT_CONFLICT');
-      }
-      return receipt;
-    }
+    const receipt = await reconcileCalendarSeriesHorizonSchedule(jobs, registration, work, signal);
+    if (receipt) return sameReceipt(receipt);
     throw error;
   }
+}
+
+/** Existing-only exact create barrier, usable after the original expiry or a
+ * lost Calendar mapping acknowledgment. Never starts a new Jobs write. */
+export async function reconcileCalendarSeriesHorizonSchedule(jobs: Pick<SourceJobs, 'schedules'>, registration: JobSourceRegistration,
+  input: CalendarSeriesHorizonJobInput, signal?: AbortSignal): Promise<JobSourceScheduleReceipt | null> {
+  const work = normalizeCalendarSeriesHorizonJobInput(input), key = calendarSeriesHorizonCreateKey(work),
+    timing = { kind: 'once', at: new Date(work.dueAtMs).toISOString(), maxLatenessMs: work.expiresAtMs - work.dueAtMs - 1 };
+  signal?.throwIfAborted();
+  const receipt = await jobs.schedules.reconcileCreate(key, signal ? { signal } : {});
+  signal?.throwIfAborted();
+  if (!receipt) return null;
+  const { schedule, admission } = await jobs.schedules.get(receipt.id);
+  signal?.throwIfAborted();
+  if (receipt.sourceId !== registration.id || receipt.policyGeneration !== registration.generation || receipt.generation !== 1
+    || schedule.id !== receipt.id || schedule.generation !== 1 || admission.id !== receipt.id || admission.source?.id !== registration.id
+    || admission.source.generation !== registration.generation || admission.source.policyHash !== registration.policyHash
+    || admission.definitionHash !== DEFINITION.fingerprint || !equal(admission.input, work) || !equal(admission.timing, timing)) {
+    throw new CalendarError('CALENDAR_INTENT_CONFLICT');
+  }
+  return receipt;
 }
 
 /** No application start surface. The branded Job and this fixed graph are a

@@ -4,7 +4,7 @@ import { invokeSynchronousAuthCallback } from '../auth/auth-synchronous-callback
 import { createDatabaseRef } from '../databases/database-file';
 import { JobsError } from '../jobs/error';
 import type { JobAdmission, JobWorkflowPin } from '../jobs/model';
-import { jobSourceId } from '../jobs/source-model';
+import { jobSourceId, jobSourcePrincipal } from '../jobs/source-model';
 import { createTrustedJobSource } from '../jobs/source-authority';
 import type { SourceJobs } from '../jobs/source-service';
 import type { JobsService } from '../jobs/service';
@@ -29,6 +29,8 @@ import { observeCalendarIntegration, type CalendarIntegrationObservationResult }
 import type { CalendarIntegrationOwner, CalendarIntegrationReadOptions } from './integration-runtime';
 import type { CalendarOwnerRecord } from './owner-schema';
 import type { CalendarRuntimeSource } from './runtime';
+import { calendarSeriesHorizonSourceIdentity, normalizeCalendarSeriesHorizonJobInput } from './series-horizon-job-input';
+import { CALENDAR_SERIES_HORIZON_JOB, type CalendarSeriesHorizonJobResult } from './series-horizon-jobs';
 import { calendarHash, calendarInteger, calendarKey, calendarRecord } from './validation';
 
 /** One native absolute wake, never a Jobs recurrence or a per-appointment timer. */
@@ -39,6 +41,19 @@ export interface CalendarIntegrationWakeScheduler {
 export interface CalendarIntegrationOwnerPage {
   readonly owners: readonly CalendarOwnerRecord[];
   readonly nextCursor: string | null;
+}
+export interface CalendarSeriesHorizonOwnerLane {
+  readonly sourceId: string;
+  readonly jobs: SourceJobs;
+  run(signal: AbortSignal): Promise<unknown>;
+  /** Existing-only receipt/registration attach, never enrollment or activation. */
+  hydrate(admission: JobAdmission, signal: AbortSignal): Promise<boolean>;
+  /** Existing exact handle, with independent evidence and fresh guards. */
+  execute(context: StepContext): Promise<CalendarSeriesHorizonJobResult>;
+}
+export interface CalendarSeriesHorizonCoordinatorLane {
+  readonly leadMs: number;
+  bind(owner: CalendarIntegrationOwner, state: { readonly signal: AbortSignal; assertCurrent(): void; assertFresh(): void }): CalendarSeriesHorizonOwnerLane;
 }
 export interface CalendarIntegrationCoordinatorOptions {
   readonly rules: readonly CalendarObservationRule[];
@@ -52,12 +67,14 @@ export interface CalendarIntegrationCoordinatorOptions {
   readonly jobs: Pick<JobsService, 'forSource'> & Partial<Pick<JobsService, 'tryDetachSources'>>;
   /** Lazy native SYSTEM metadata only. Presence selects bounded catalog mode. */
   readonly wakeCatalog?: () => CalendarIntegrationWakeCatalog;
+  /** Private 026 lane, folded into the existing indexed owner pass and hydrator. */
+  readonly horizons?: CalendarSeriesHorizonCoordinatorLane;
   readonly inspect: (instanceId: string, scope: ServiceDataScope) => WorkflowInstanceRecord | null;
   /** Native SYSTEM publication after this owner's whole pass has settled.
    * The implementation samples/queries/generation-CASes without overlapping
    * SYSTEM and private leases. Rejection leaves the durable marker dirty. */
   readonly refreshWake?: (record: CalendarOwnerRecord,
-    failure?: { readonly classification: 'retry' | 'review'; readonly nextWakeAt: number }) => Promise<number | null>;
+    failure?: { readonly classification: 'retry' | 'review'; readonly nextWakeAt: number }, horizonLeadMs?: number) => Promise<number | null>;
   readonly now?: () => number;
   readonly onFailure?: (code: CalendarIntegrationCode) => void;
   readonly maxOwners?: number;
@@ -73,6 +90,7 @@ interface OwnerCell {
   queued: number;
   physical: number;
   readonly sourceIds: Set<string>;
+  horizon?: CalendarSeriesHorizonOwnerLane;
   inventoryRead: boolean;
   ready: Promise<void> | null;
   revision: number;
@@ -95,6 +113,7 @@ export const CALENDAR_INTEGRATION_COORDINATOR_MAX_OWNERS = 64;
 export class CalendarIntegrationCoordinator implements CalendarObservationExecution, CalendarIntegrationNativeOperations {
   readonly source: CalendarRuntimeSource;
   private readonly rules: readonly CalendarObservationRule[];
+  private readonly horizons?: CalendarSeriesHorizonCoordinatorLane;
   private readonly maxOwners: number;
   private readonly batchSize: number;
   private readonly cells = new Map<string, OwnerCell>();
@@ -136,6 +155,11 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
         || typeof options.jobs.tryDetachSources !== 'function')) throw new CalendarError('CALENDAR_CONFIG_INVALID');
     this.maxOwners = calendarInteger(options.maxOwners ?? CALENDAR_INTEGRATION_COORDINATOR_MAX_OWNERS, 1, CALENDAR_INTEGRATION_COORDINATOR_MAX_OWNERS);
     this.batchSize = calendarInteger(options.batchSize ?? 25, 1, CALENDAR_INTEGRATION_LIMITS.page);
+    if (options.horizons !== undefined) {
+      const horizon = options.horizons;
+      if (!options.wakeCatalog || !horizon || typeof horizon.bind !== 'function') throw new CalendarError('CALENDAR_CONFIG_INVALID');
+      this.horizons = Object.freeze({ leadMs: calendarInteger(horizon.leadMs, 0, 31 * 86_400_000), bind: horizon.bind.bind(horizon) });
+    }
     const ids = new Set<string>();
     this.rules = Object.freeze(options.rules.map(input => {
       const r = calendarRecord(input, ['id', 'version', 'dueOffsetMs', 'maxLatenessMs']);
@@ -160,7 +184,8 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
    * No owner lookup, random controller identity or function source enters it. */
   configurationStamp(): string {
     return calendarHash({ semantics: 'calendar-integration-coordinator-v1', rules: this.rules,
-      jobFingerprint: CALENDAR_OBSERVATION_JOB.fingerprint });
+      jobFingerprint: CALENDAR_OBSERVATION_JOB.fingerprint,
+      ...(this.horizons ? { horizons: { leadMs: this.horizons.leadMs, jobFingerprint: CALENDAR_SERIES_HORIZON_JOB.fingerprint } } : {}) });
   }
 
   /** Physical owner proof and capture-only preparation. NEVER resolves SourceJobs. */
@@ -396,10 +421,54 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
     } catch (error) { return Promise.reject(error); }
   }
 
+  /** Reuse the same per-owner Jobs capability attached by intake/hydration.
+   * The evidence pin outlives caller cancellation until the actual body joins;
+   * the lane's separate fresh guard still cuts off new work at quiescence. */
+  executeHorizon(context: StepContext): Promise<CalendarSeriesHorizonJobResult> {
+    try {
+      this.assertEvidence();
+      if (!this.horizons) throw new CalendarError('CALENDAR_NOT_READY');
+      const identity = context.execution, attemptSignal = context.signal;
+      if (identity.kind !== 'system' || identity.legacyCompatibility || !(attemptSignal instanceof AbortSignal)) throw new CalendarError('CALENDAR_FORBIDDEN');
+      const scope = identity.scopeKind === 'application'
+        ? identity.scopeId === 'application' && identity.tenantId === null ? trustedSystemServiceDataScope({ scopeKind: 'application' }) : null
+        : identity.tenantId && identity.scopeId === identity.tenantId ? trustedSystemServiceDataScope({ scopeKind: 'tenant', tenantId: identity.tenantId }) : null;
+      if (!scope) throw new CalendarError('CALENDAR_FORBIDDEN');
+      const record = this.options.resolveOwner(scope);
+      if (!record || record.established !== 1 || serviceDataScopeKey(scope) !== record.scope_id
+        || identity.principal !== jobSourcePrincipal(this.horizonSourceId(record))) throw new CalendarError('CALENDAR_FORBIDDEN');
+      const authority = context.assertCurrentAuthority.bind(context), ownerHash = calendarHash(record);
+      const work = normalizeCalendarSeriesHorizonJobInput(context.input);
+      // A lost continuation acknowledgement can overlap distinct Torrent
+      // instances of this native run. They still share one evidence queue.
+      const evidenceKey = 'calendar-horizon-evidence:' + calendarHash([record.id, work.window.runId]);
+      return withoutLoggingAttribution(() => this.pinned(this.evidence, record.id, undefined, async (signal, pin) => {
+        const current = () => { this.assertEvidence(); signal.throwIfAborted(); authority(); signal.throwIfAborted(); };
+        current();
+        // Dormant startup may inspect/recover the original execution. During
+        // quiescence only a previously bound cell can continue evidence work.
+        const cell = this.cells.get(record.id) ?? (this.state === 'quiescing' ? undefined : await this.cell(record));
+        if (!cell || calendarHash(cell.owner.owner) !== ownerHash) throw new CalendarError('CALENDAR_NOT_READY');
+        if (this.state !== 'quiescing') pin.attach(cell);
+        const guard = () => {
+          current();
+          if (this.cells.get(record.id) !== cell || cell.phase !== 'open') throw new CalendarError('CALENDAR_NOT_READY');
+          cell.owner.assertCurrent();
+        };
+        guard(); await cell.owner.verify({ signal, assertCurrent: guard }); guard();
+        const lane = cell.horizon ?? this.horizonLane(cell);
+        const result = await lane.execute(Object.freeze({ ...context, input: work, signal, assertCurrentAuthority: guard }));
+        guard(); return result;
+      }, { key: evidenceKey,
+        signal: AbortSignal.any([attemptSignal, this.evidenceStop.signal]) }));
+    } catch (error) { return Promise.reject(error); }
+  }
+
   /** Runner-only read/attach lane. It never enters owner intake/controller
    * queues, installs capture, prepares controls or re-enters activate. The
    * caller's Jobs schedule gate may already be held. */
   hydrateSource(scope: ServiceDataScope, admission: JobAdmission, signal?: AbortSignal): Promise<boolean> {
+    if (admission.definition === CALENDAR_SERIES_HORIZON_JOB.name) return this.hydrateHorizonSource(scope, admission, signal);
     if (admission.definition !== CALENDAR_OBSERVATION_JOB.name) return Promise.resolve(false);
     try {
       this.assertIntake(); signal?.throwIfAborted();
@@ -453,6 +522,36 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
         } catch (error) {
           try { this.hint(createDatabaseRef(owner.owner.id)); } catch { /* Retained dirty metadata/Jobs retry owns continuation. */ }
           if (error instanceof JobsError && error.code === 'JOBS_NOT_READY') throw error;
+          throw new JobsError('JOBS_NOT_READY');
+        } finally { pin.release(); }
+      });
+      this.demand.add(task); void task.then(() => { this.demand.delete(task); }, () => { this.demand.delete(task); });
+      return task;
+    } catch { return Promise.reject(new JobsError('JOBS_NOT_READY')); }
+  }
+
+  private hydrateHorizonSource(scope: ServiceDataScope, admission: JobAdmission, signal?: AbortSignal): Promise<boolean> {
+    if (!this.horizons) return Promise.resolve(false);
+    try {
+      this.assertIntake(); signal?.throwIfAborted();
+      if (this.state !== 'running' && this.state !== 'starting' || this.demand.size >= this.maxOwners
+        || admission.definitionVersion !== CALENDAR_SERIES_HORIZON_JOB.version || admission.definitionHash !== CALENDAR_SERIES_HORIZON_JOB.fingerprint
+        || !admission.source || admission.scopeId !== serviceDataScopeKey(scope)) throw new JobsError('JOBS_NOT_READY');
+      const owner = this.operatorOwner(scope);
+      if (!owner || admission.source.id !== this.horizonSourceId(owner.owner)) throw new JobsError('JOBS_NOT_READY');
+      const operationSignal = signal ? AbortSignal.any([signal, this.intakeStop.signal]) : this.intakeStop.signal;
+      const pin = this.pin(owner.owner.id);
+      const task = withoutLoggingAttribution(async () => {
+        try {
+          pin.start(); const cell = await this.cell(owner.owner); pin.attach(cell);
+          const guard = () => { operationSignal.throwIfAborted(); this.assertCell(cell); cell.owner.assertCurrent(); };
+          guard(); await cell.owner.verify({ signal: operationSignal, assertCurrent: guard }); guard();
+          // Never enter the ordinary owner/process queue under the Jobs gate.
+          const hydrated = await this.horizonLane(cell).hydrate(admission, operationSignal);
+          guard(); if (hydrated !== true) throw new JobsError('JOBS_NOT_READY');
+          return true;
+        } catch {
+          try { this.hint(createDatabaseRef(owner.owner.id)); } catch { /* Jobs retries the original retained source. */ }
           throw new JobsError('JOBS_NOT_READY');
         } finally { pin.release(); }
       });
@@ -609,13 +708,45 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
           ?? this.bindJobs(owner, intent.policy, retiredGuards, owner.signal);
       } });
     cell = { owner, controller, dispatcher, hydrated: new Map(), ready: null, generation: ++this.generation, phase: 'open', queued: 0, physical: 0,
-      sourceIds: new Set([...this.rules.map(rule => this.sourceId(record, rule.id)), ...(policies ? this.policySourceIds(record, policies) : [])]), inventoryRead: !!policies,
+      sourceIds: new Set([...this.rules.map(rule => this.sourceId(record, rule.id)), ...(policies ? this.policySourceIds(record, policies) : []),
+        ...(this.horizons ? [this.horizonSourceId(record)] : [])]), inventoryRead: !!policies,
       revision: 0, nextWakeAt: this.time(), lastFailure: null, retiredRule: false, unselectedRule: false };
     this.cells.set(record.id, cell); this.refs.set(createDatabaseRef(record.id), cell); return cell;
   }
   private assertCell(cell: OwnerCell): void {
     this.assertIntake();
     if (cell.phase !== 'open' || this.cells.get(cell.owner.owner.id) !== cell) throw new CalendarError('CALENDAR_NOT_READY');
+  }
+  private horizonSourceId(record: CalendarOwnerRecord): string {
+    return jobSourceId(calendarSeriesHorizonSourceIdentity(record));
+  }
+  private horizonLane(cell: OwnerCell): CalendarSeriesHorizonOwnerLane {
+    this.assertCell(cell);
+    if (!this.horizons) throw new CalendarError('CALENDAR_NOT_READY');
+    if (cell.horizon) return cell.horizon;
+    const signal = AbortSignal.any([this.evidenceStop.signal, cell.owner.signal]);
+    const assertCurrent = () => {
+      this.assertEvidence(); signal.throwIfAborted();
+      // A native Jobs atomic detach checks its exact handles synchronously
+      // while the selected cell is evicting. No fresh work enters that phase.
+      if (cell.phase === 'detached' || this.cells.get(cell.owner.owner.id) !== cell) throw new CalendarError('CALENDAR_NOT_READY');
+      cell.owner.assertCurrent();
+    };
+    const assertFresh = () => {
+      assertCurrent(); this.assertCell(cell);
+      // During dormant recovery an exact sealed workflow may continue under
+      // existing retained admission. Process and hydrator have their own
+      // started gates; quiescence still closes every fresh lane via assertCell.
+    };
+    const lane = this.horizons.bind(cell.owner, Object.freeze({ signal, assertCurrent, assertFresh }));
+    if (!lane || lane.sourceId !== this.horizonSourceId(cell.owner.owner) || !lane.jobs || typeof lane.run !== 'function'
+      || typeof lane.hydrate !== 'function' || typeof lane.execute !== 'function') {
+      throw new CalendarError('CALENDAR_CONFIG_INVALID');
+    }
+    this.assertCell(cell);
+    const bound = Object.freeze({ sourceId: lane.sourceId, jobs: lane.jobs, run: lane.run.bind(lane), hydrate: lane.hydrate.bind(lane),
+      execute: lane.execute.bind(lane) });
+    cell.horizon = bound; return bound;
   }
   /** No await/callback after the native batch succeeds and before exact removal. */
   private evictIdle(): boolean {
@@ -629,7 +760,7 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
           || dispatcher.wakeQueued || dispatcher.wakeAgain || dispatcher.unsettledUninvokedClaims.length) continue;
         cell.phase = 'evicting';
         try {
-          const handles = cell.controller.sourceBindings().map(binding => binding.jobs);
+          const handles = [...cell.controller.sourceBindings().map(binding => binding.jobs), ...(cell.horizon ? [cell.horizon.jobs] : [])];
           if (this.options.jobs.tryDetachSources!(handles, [...cell.sourceIds]) !== 'detached') continue;
           this.cells.delete(cell.owner.owner.id); this.refs.delete(createDatabaseRef(cell.owner.owner.id));
           cell.phase = 'detached'; this.evictedOwners++;
@@ -730,6 +861,14 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
     cell.lastFailure = null;
     try {
       await cell.owner.verify({ signal: this.intakeStop.signal }); this.assertIntake(); verified = true;
+      if (this.horizons) try {
+        await this.horizonLane(cell).run(this.intakeStop.signal); this.assertCell(cell);
+      } catch (error) {
+        // Horizon enrollment owns independent durable work. Its failure must
+        // leave this wake dirty without starving observation reconciliation.
+        if (this.intakeStop.signal.aborted) throw error;
+        localFailure = true; cell.lastFailure = code(error); this.report(cell.lastFailure);
+      }
       const policies = await this.policies(cell);
       cell.unselectedRule = policies.some(policy => policy.state !== 'retired' && !this.rules.some(rule => rule.id === policy.ruleId));
       cell.retiredRule = policies.some(policy => policy.state === 'retired');
@@ -789,7 +928,7 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
         const proof = await cell.owner.read<CalendarIntegrationControlEvidence>('calendar.integration.controlEvidence', { ruleId: controlRule });
         durable = !!proof.pending?.lastFailure && proof.pending.nextAttemptMs > this.time();
       } catch { /* A failed evidence read cannot fabricate a durable retry marker. */ }
-      localFailure = !durable;
+      localFailure ||= !durable;
       if (verified && controlRule && !dispatching) try {
         // The first thrown activation failure needs this pass too, not just a
         // later returned-backoff result. No source lease crosses this Jobs wait.
@@ -805,7 +944,9 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
               nextWakeAt: this.time() + RETRY_MS,
             } : undefined;
             refreshRevision = cell.revision;
-            const nextWakeAt = await this.options.refreshWake(cell.owner.owner, failure);
+            const nextWakeAt = this.horizons
+              ? await this.options.refreshWake(cell.owner.owner, failure, this.horizons.leadMs)
+              : await this.options.refreshWake(cell.owner.owner, failure);
             cell.nextWakeAt = nextWakeAt === null ? null : calendarInteger(nextWakeAt, 0, 8_640_000_000_000_000);
           } else {
             const wake = await cell.owner.read<{ nextWakeAt: number | null }>('calendar.integration.nextWake', {});
@@ -817,7 +958,15 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
           // row. Back this owner off locally; durable control failures retain
           // their exact source deadline and independently progressing dispatch.
           if (localFailure) cell.nextWakeAt = this.time() + RETRY_MS;
-        } catch (error) { localFailure = true; cell.lastFailure = code(error); this.report(cell.lastFailure); cell.nextWakeAt = this.time() + RETRY_MS; }
+        } catch (error) {
+          localFailure = true; cell.lastFailure = code(error); this.report(cell.lastFailure); cell.nextWakeAt = this.time() + RETRY_MS;
+          if (this.horizons && this.options.refreshWake && !this.intakeStop.signal.aborted) try {
+            // A failed horizon next-wake read did not complete the canonical
+            // observation. Publish only retry metadata; never clear dirty.
+            const retry = await this.options.refreshWake(cell.owner.owner, { classification: 'retry', nextWakeAt: cell.nextWakeAt }, this.horizons.leadMs);
+            if (retry !== null) cell.nextWakeAt = calendarInteger(retry, 0, 8_640_000_000_000_000);
+          } catch { /* Keep the retained generation/wake and local retry floor. */ }
+        }
         // The native query/CAS covers this pass's own writes. Only hints arriving
         // during its final refresh can race publication/return to this RAM wake
         // owner. Comparing to pass start would make every empty claim spin.
@@ -963,7 +1112,11 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
   private async retryOwner(record: CalendarOwnerRecord): Promise<void> {
     if (!this.options.wakeCatalog || this.state === 'quiescing' || this.state === 'closed') return;
     this.catalogRetryAt = this.time() + RETRY_MS;
-    try { await this.options.refreshWake!(record, { classification: 'retry', nextWakeAt: this.catalogRetryAt }); }
+    try {
+      const failure = { classification: 'retry' as const, nextWakeAt: this.catalogRetryAt };
+      if (this.horizons) await this.options.refreshWake!(record, failure, this.horizons.leadMs);
+      else await this.options.refreshWake!(record, failure);
+    }
     catch { /* Dirty metadata is retained; local floor prevents busy recursion. */ }
     if (this.state === 'running' && !this.wakeTask) try { this.arm(); } catch { /* Wake failure remains explicit/restartable in diagnostics. */ }
   }

@@ -2,11 +2,17 @@
 import { CalendarError } from './error';
 import type { CalendarSeriesMaterializationWindow } from './series-materialization-controller';
 import type { CalendarSeriesPublishedWindow } from './series-native-source';
+import type { CalendarOwnerRecord } from './owner-schema';
 import { calendarHash, calendarInteger, calendarKey, calendarRecord } from './validation';
 
 export const CALENDAR_SERIES_HORIZON_JOB_KIND = 'calendar-series-horizon-v1';
+export const CALENDAR_SERIES_HORIZON_SOURCE_DOMAIN = 'calendar.series-horizon';
 export const CALENDAR_SERIES_HORIZON_MAX_SLICES = 32;
 export const CALENDAR_SERIES_HORIZON_COMMANDS_PER_SLICE = 8;
+
+export function calendarSeriesHorizonSourceIdentity(owner: CalendarOwnerRecord) {
+  return { domain: CALENDAR_SERIES_HORIZON_SOURCE_DOMAIN, databaseId: owner.id, ownerId: owner.owner_id, rootHash: owner.root_hash, scopeId: owner.scope_id };
+}
 
 const DAY_MS = 86_400_000;
 const MAX_WINDOW_DAYS = 31;

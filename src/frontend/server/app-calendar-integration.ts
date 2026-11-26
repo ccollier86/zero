@@ -3,6 +3,10 @@ import { CalendarError } from '../../calendar/error';
 import { CALENDAR_OBSERVATION_JOB, CALENDAR_OBSERVATION_WORKFLOW, CALENDAR_OBSERVATION_WORKFLOW_VERSION,
   CALENDAR_OBSERVATION_SEMANTICS, calendarObservationPinInput, type CalendarObservationExecution, type CalendarObservationRule } from '../../calendar/integration-catalog';
 import { calendarRealm } from '../../calendar/realm';
+import type { CalendarRuntimeOptions } from '../../calendar/runtime';
+import type { CalendarSeriesHorizonPlanningPolicy } from '../../calendar/series-horizon-enrollment';
+import { CALENDAR_SERIES_HORIZON_JOB, CALENDAR_SERIES_HORIZON_WORKFLOW, type CalendarSeriesHorizonJobResult } from '../../calendar/series-horizon-jobs';
+import type { StepContext } from '../../workflows/types';
 import { calendarHash } from '../../calendar/validation';
 import { CalendarIntegrationCoordinator } from '../../calendar/integration-coordinator';
 import type { CalendarAuthority } from '../../calendar/authority';
@@ -33,7 +37,19 @@ export function withManagedCalendarObservationJobs(config: ResolvedJobsConfig): 
   return Object.freeze({ ...config, catalog: new JobDefinitionCatalog([...definitions, CALENDAR_OBSERVATION_JOB]) });
 }
 
+/** Fixed native catalog, deliberately not installed for an ordinary app. */
+export function withManagedCalendarHorizonJobs(config: ResolvedJobsConfig): ResolvedJobsConfig {
+  const base = withManagedCalendarObservationJobs(config), definitions = base.catalog.list();
+  if (definitions.some(definition => definition.name === CALENDAR_SERIES_HORIZON_JOB.name && definition !== CALENDAR_SERIES_HORIZON_JOB)) {
+    throw new CalendarError('CALENDAR_CONFIG_INVALID');
+  }
+  if (definitions.includes(CALENDAR_SERIES_HORIZON_JOB)) return base;
+  return Object.freeze({ ...base, catalog: new JobDefinitionCatalog([...definitions, CALENDAR_SERIES_HORIZON_JOB]) });
+}
+
 export interface ManagedCalendarIntegrationOwner extends CalendarObservationExecution {
+  /** Private branded horizon workflow handler; absent on the ordinary profile. */
+  executeHorizon?(context: StepContext): Promise<CalendarSeriesHorizonJobResult>;
   readonly coordinator: CalendarIntegrationCoordinator;
   /** Private native controls only; NOT a request provider or public route. */
   readonly operations: CalendarIntegrationNativeOperations;
@@ -57,6 +73,10 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
   readonly workflows: WorkflowService;
   readonly jobs: ManagedJobsOwner;
   readonly rules: readonly CalendarObservationRule[];
+  readonly nativeHorizons?: {
+    readonly policy: CalendarSeriesHorizonPlanningPolicy;
+    readonly series: NonNullable<CalendarRuntimeOptions['series']> & { readonly profile: 'horizon-enrollment-v1' };
+  };
 }): Promise<ManagedCalendarIntegrationOwner | null> {
   const calendarConfig = input.config.calendar;
   if (!calendarConfig) return null;
@@ -67,6 +87,7 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
   let coordinator: CalendarIntegrationCoordinator | undefined;
   let removeHydrator: (() => void) | undefined;
   const construction = new AbortController();
+  const horizonLifetime = new AbortController();
   const signal = input.signal ? AbortSignal.any([input.signal, construction.signal]) : construction.signal;
   const failuresAfter = async (label: string, operations: readonly (() => void | Promise<void>)[]) => {
     const failures: unknown[] = [];
@@ -78,6 +99,18 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
     if (!input.config.jobs || input.config.workflows === false) throw new CalendarError('CALENDAR_NOT_READY');
     jobs.assertDependency(workflows, CALENDAR_OBSERVATION_JOB);
     const bridge = workflowDeferredStarts(workflows);
+    const horizonSetup = input.nativeHorizons;
+    const horizon = horizonSetup ? await (async () => {
+      jobs.assertDependency(workflows, CALENDAR_SERIES_HORIZON_JOB);
+      const { createCalendarSeriesHorizonIntegration } = await import('../../calendar/series-horizon-integration');
+      signal.throwIfAborted();
+      return createCalendarSeriesHorizonIntegration({ policy: horizonSetup.policy, policyGeneration: horizonSetup.series.transport.writerPolicy.policyGeneration,
+        signal: horizonLifetime.signal, jobs: jobs.service, workflows, runtime: () => {
+          if (!provider) throw new CalendarError('CALENDAR_NOT_READY');
+          return provider.persistence;
+        },
+      });
+    })() : undefined;
     coordinator = new CalendarIntegrationCoordinator({ rules: input.rules,
       owner: record => {
         if (!provider) throw new CalendarError('CALENDAR_NOT_READY');
@@ -92,9 +125,9 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
         if (!provider) throw new CalendarError('CALENDAR_NOT_READY');
         return provider.persistence.integrationOwnerForScope(scope);
       },
-      refreshWake: (record, failure) => {
+      refreshWake: (record, failure, horizonLeadMs) => {
         if (!provider) throw new CalendarError('CALENDAR_NOT_READY');
-        return provider.persistence.refreshIntegrationWake(record, failure);
+        return provider.persistence.refreshIntegrationWake(record, failure, horizonLeadMs);
       },
       wakeCatalog: () => {
         if (!provider) throw new CalendarError('CALENDAR_NOT_READY');
@@ -104,6 +137,7 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
         reason: 'Fixed native Calendar observation graph', scope: owner.scope }),
       CALENDAR_OBSERVATION_WORKFLOW, calendarObservationPinInput(), CALENDAR_OBSERVATION_WORKFLOW_VERSION),
       jobs: jobs.service,
+      ...(horizon ? { horizons: horizon.lane } : {}),
       inspect: (id, scope) => workflows.getInstance(id, scope),
       onFailure: code => emitPlatformEventTo(runtime.require(ZERO_OBSERVABILITY_RUNTIME), {
         level: 'warn', category: 'calendar', code: 'calendar.integration.retry',
@@ -135,9 +169,10 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
           () => selected.closeEvidence(), () => selected.drainPhysicalEvidence(),
         ]);
       },
-      async closeProvider() { await provider?.closeProvider(); },
+      async closeProvider() { horizonLifetime.abort(); await provider?.closeProvider(); },
     });
     preparation = prepareManagedCalendarCore({ ...input, signal }, { source: () => selected.source, closeWith: jobs.close, integrationWake: true,
+      ...(horizonSetup ? { series: horizonSetup.series } : {}),
       retainProvider: owner => { provider = owner; } });
     core = await preparation;
     signal.throwIfAborted();
@@ -161,15 +196,19 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
           accept: (context, operation) => runManagedCalendarOperatorAcceptance(prepared.logging, authority, context, operation) });
       },
       execute: (context: Parameters<CalendarObservationExecution['execute']>[0]) => selected.execute(context),
+      ...(horizon ? { executeHorizon: (context: StepContext) => selected.executeHorizon(context) } : {}),
       async start(scheduler: SchedulerService) {
         const assertPublished = () => {
           if (runtime.get(ZERO_WORKFLOW_SERVICE) !== workflows) throw new CalendarError('CALENDAR_NOT_READY');
           bridge.assertRuntimeCurrent();
         };
         assertPublished();
-        const configurationStamp = calendarHash({ coordinator: selected.configurationStamp(), realm: calendarRealm.fingerprint,
+        const configurationStamp = calendarHash({ coordinator: selected.configurationStamp(),
+          realm: horizonSetup?.series.transport.writerPolicy.realmFingerprint ?? calendarRealm.fingerprint,
           semantics: CALENDAR_OBSERVATION_SEMANTICS,
-          graph: bridge.registeredCatalogStamp(CALENDAR_OBSERVATION_WORKFLOW, CALENDAR_OBSERVATION_WORKFLOW_VERSION) });
+          graph: bridge.registeredCatalogStamp(CALENDAR_OBSERVATION_WORKFLOW, CALENDAR_OBSERVATION_WORKFLOW_VERSION),
+          ...(horizon ? { horizon: { policy: horizon.policyVersion, graph: bridge.registeredCatalogStamp(CALENDAR_SERIES_HORIZON_WORKFLOW, 1) } } : {}),
+        });
         await prepared.persistence.prepareIntegrationWakes(configurationStamp, Date.now(), assertPublished, signal);
         assertPublished();
         await selected.start(scheduler);
@@ -185,6 +224,7 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
       close: jobs.close,
     });
   } catch (error) {
+    horizonLifetime.abort();
     // This factory never seals/admit recovery itself. Cancellation is legal
     // only before the caller seals; it must not recursively stop that caller's
     // Workflow initializer. A concurrently initiated shared close still owns

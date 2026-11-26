@@ -10,7 +10,7 @@ import { stableStringify } from '../migrations/schema-snapshot';
 import { inspectCalendarSeriesCompilationSource, type CalendarSeriesCompilationBinding, type CalendarSeriesCompilationSource } from './series-compilation';
 import { inspectCalendarSeriesProjection, inspectCalendarSeriesProjectionStep, inspectCalendarSeriesProjectionCompilation,
   type CalendarSeriesProjection } from './series-projection';
-import { calendarInteger, calendarKey, calendarRecord } from './validation';
+import { calendarHash, calendarInteger, calendarKey, calendarRecord, calendarScope } from './validation';
 import { calendarNow } from './hold-time';
 import { CalendarError } from './error';
 import type { CalendarOwnerRecord } from './owner-schema';
@@ -21,6 +21,11 @@ const DOMAIN = 'zero.calendar.native-transport-v1';
 const OPERATIONS = ['calendar.series.run.begin', 'calendar.series.run.stage', 'calendar.series.run.seal',
   'calendar.series.run.publish', 'calendar.series.run.abort'] as const;
 export type CalendarSeriesNativeOperation = typeof OPERATIONS[number];
+export const CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY = 'calendar.series.horizon.enrollment';
+export const CALENDAR_SERIES_HORIZON_ENROLL_COMMAND = 'calendar.series.horizon.enroll';
+export const CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND = 'calendar.series.horizon.dispatch';
+export type CalendarSeriesHorizonControlCommand = typeof CALENDAR_SERIES_HORIZON_ENROLL_COMMAND | typeof CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND;
+const HORIZON_CONTROL_DOMAIN = 'zero.calendar.horizon-control-v1';
 export interface CalendarSeriesNativeTransportBinding {
   readonly rootHash: string;
   readonly realmFingerprint: string;
@@ -64,6 +69,13 @@ export interface CalendarSeriesChildEditEnvelope extends Omit<CalendarSeriesNati
   readonly command: typeof CALENDAR_SERIES_CHILD_EDIT_COMMAND;
 }
 export interface CalendarSeriesChildEditPacket { readonly envelope: CalendarSeriesChildEditEnvelope; readonly transportKey: string }
+export interface CalendarSeriesHorizonControlEnvelope extends Omit<CalendarSeriesNativeEnvelope, 'kind' | 'command' | 'source'> {
+  readonly kind: 'calendar-series-horizon-control-envelope-v1';
+  readonly command: CalendarSeriesHorizonControlCommand;
+  readonly owner: CalendarOwnerRecord;
+  readonly policyGeneration: string;
+}
+export interface CalendarSeriesHorizonControlPacket { readonly envelope: CalendarSeriesHorizonControlEnvelope; readonly transportKey: string }
 export interface CalendarSeriesNativeTransport {
   readonly writerPolicy: CalendarSeriesNativeWriterPolicy;
   /** Code-owned controls only. Source capture must come from the native read boundary. */
@@ -81,10 +93,12 @@ export interface CalendarSeriesNativeTransport {
     preparationTtlMs: number): CalendarInitialSeriesNativePacket;
   /** This signer is private to the real request broker. No raw browser authority. */
   sealChildEdit(frame: CalendarSeriesChildEditFrame): CalendarSeriesChildEditPacket;
+  /** Private owner-local enrollment metadata only; not booking or Jobs authority. */
+  sealHorizonControl(owner: CalendarOwnerRecord, command: CalendarSeriesHorizonControlCommand, payload: DatabaseSerializableValue): CalendarSeriesHorizonControlPacket;
   /** Fresh local work requires the exact minted packet, retaining its original
    * runtime-branded source/step engine proof. Copied envelopes are sufficient
    * only to reconcile a proven accepted receipt, never to authorize new work. */
-  assertPacketCurrent(packet: CalendarSeriesNativePacket | CalendarSeriesChildEditPacket): void;
+  assertPacketCurrent(packet: CalendarSeriesNativePacket | CalendarSeriesChildEditPacket | CalendarSeriesHorizonControlPacket): void;
   close(): void;
 }
 function forbidden(): never { throw new CalendarError('CALENDAR_FORBIDDEN'); }
@@ -105,6 +119,23 @@ function payloadHash(value: DatabaseSerializableValue): string {
 function proofHash(value: { readonly payload: DatabaseSerializableValue }): Buffer {
   const { payload: _payload, ...facts } = value;
   return createHash('sha256').update(DOMAIN + '\0envelope\0').update(stableStringify(facts)).digest();
+}
+function horizonCommand(value: unknown): value is CalendarSeriesHorizonControlCommand {
+  return value === CALENDAR_SERIES_HORIZON_ENROLL_COMMAND || value === CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND;
+}
+/** Detached full owner tuple; fingerprint is supplied only by fixed package code. */
+export function calendarSeriesHorizonControlOwner(value: unknown, expectedRealm: string, expectedRoot?: string) {
+  const r = calendarRecord(value, ['id', 'scope_id', 'owner_id', 'root_hash', 'realm_fingerprint', 'established']);
+  const scopeId = calendarScope(r.scope_id), id = 'calendar:' + calendarHash(scopeId), rootHash = hash(r.root_hash);
+  if (Object.keys(r).length !== 6 || r.id !== id || r.established !== 1 || r.realm_fingerprint !== realm(expectedRealm)
+    || expectedRoot !== undefined && rootHash !== expectedRoot) return forbidden();
+  return Object.freeze({ id, scope_id: scopeId, owner_id: calendarKey(r.owner_id), root_hash: rootHash, realm_fingerprint: expectedRealm, established: 1 } satisfies CalendarOwnerRecord);
+}
+function horizonLogicalKey(owner: CalendarOwnerRecord, command: CalendarSeriesHorizonControlCommand, payloadDigest: string): string {
+  return calendarHash([HORIZON_CONTROL_DOMAIN, owner, command, payloadDigest]);
+}
+function horizonSignature(secret: Buffer, body: { readonly payload: DatabaseSerializableValue }): Buffer {
+  return createHmac('sha256', secret).update(HORIZON_CONTROL_DOMAIN + '\0').update(proofHash(body)).digest();
 }
 /** Original logical receipt comparison. A fresh transport seal after restart
  * must not change an already-accepted native operation's semantic identity. */
@@ -157,7 +188,7 @@ export function createCalendarSeriesNativeTransport(input: CalendarSeriesNativeT
     policyGeneration: r.policyGeneration, keyId, verificationKey: secret.toString('hex'), maxAgeMs: r.maxAgeMs ?? 30_000 });
   let closed = false;
   const packetProofs = new WeakMap<object, () => void>();
-  const retain = <P extends CalendarSeriesNativePacket | CalendarSeriesChildEditPacket>(packet: P, assertCurrent: () => void): P => {
+  const retain = <P extends CalendarSeriesNativePacket | CalendarSeriesChildEditPacket | CalendarSeriesHorizonControlPacket>(packet: P, assertCurrent: () => void): P => {
     packetProofs.set(packet, assertCurrent); return packet;
   };
   const seal = (binding: CalendarSeriesCompilationBinding, command: CalendarSeriesNativeOperation, logicalInput: string, inputPayload: DatabaseSerializableValue): CalendarSeriesNativePacket => {
@@ -247,6 +278,20 @@ export function createCalendarSeriesNativeTransport(input: CalendarSeriesNativeT
         if (now < issuedAtMs || now >= envelope.expiresAtMs) return forbidden();
       });
     },
+    sealHorizonControl(suppliedOwner, command, inputPayload) {
+      if (closed || !horizonCommand(command)) return forbidden();
+      const owner = calendarSeriesHorizonControlOwner(suppliedOwner, selected.realmFingerprint, selected.rootHash);
+      const payload = cloneDatabaseSerializableValue(inputPayload), payloadDigest = payloadHash(payload);
+      const issuedAtMs = calendarInteger(calendarNow(), 0, Number.MAX_SAFE_INTEGER - selected.maxAgeMs);
+      const body = { kind: 'calendar-series-horizon-control-envelope-v1' as const, command, owner, policyGeneration: selected.policyGeneration,
+        logicalKey: horizonLogicalKey(owner, command, payloadDigest), keyId, issuedAtMs, expiresAtMs: issuedAtMs + selected.maxAgeMs, payload, payloadDigest };
+      const signature = horizonSignature(secret, body).toString('hex'), envelope = Object.freeze({ ...body, signature });
+      const transportKey = 'calendar-series-horizon:' + createHash('sha256').update(keyId).update('\0').update(signature).digest('hex');
+      return retain(Object.freeze({ envelope, transportKey }), () => {
+        const now = calendarNow();
+        if (now < issuedAtMs || now >= envelope.expiresAtMs) return forbidden();
+      });
+    },
     assertPacketCurrent(packet) {
       if (closed) return forbidden();
       const proof = packet !== null && typeof packet === 'object' ? packetProofs.get(packet) : undefined;
@@ -254,6 +299,29 @@ export function createCalendarSeriesNativeTransport(input: CalendarSeriesNativeT
     },
     close() { if (closed) return; closed = true; secret.fill(0); },
   });
+}
+
+/** A signed 026 control does not confer current physical owner or grant; the
+ * realm/store recheck those before changing enrollment evidence. */
+export function verifyCalendarSeriesHorizonControlEnvelope(writerPolicy: unknown, input: unknown,
+  expectedCommand: CalendarSeriesHorizonControlCommand): CalendarSeriesHorizonControlEnvelope {
+  const selected = policy(writerPolicy);
+  try {
+    const cloned = cloneDatabaseSerializableValue(input), r = databaseOperationRecord(cloned);
+    const fields = ['kind', 'command', 'owner', 'policyGeneration', 'logicalKey', 'keyId', 'issuedAtMs', 'expiresAtMs', 'payload', 'payloadDigest', 'signature'];
+    if (Object.keys(r).length !== fields.length || fields.some(field => !Object.hasOwn(r, field))
+      || r.kind !== 'calendar-series-horizon-control-envelope-v1' || !horizonCommand(expectedCommand) || r.command !== expectedCommand
+      || r.policyGeneration !== selected.policyGeneration || r.keyId !== selected.keyId) return forbidden();
+    const owner = calendarSeriesHorizonControlOwner(r.owner, selected.realmFingerprint, selected.rootHash);
+    const issued = calendarInteger(r.issuedAtMs), expires = calendarInteger(r.expiresAtMs), now = calendarNow();
+    const payloadDigest = payloadHash(r.payload as DatabaseSerializableValue);
+    if (issued > now || expires <= now || expires <= issued || expires - issued > selected.maxAgeMs || r.payloadDigest !== payloadDigest
+      || r.logicalKey !== horizonLogicalKey(owner, expectedCommand, payloadDigest)) return forbidden();
+    const { signature: _signature, ...body } = r;
+    const expected = horizonSignature(Buffer.from(selected.verificationKey, 'hex'), body as unknown as { payload: DatabaseSerializableValue });
+    if (!timingSafeEqual(expected, Buffer.from(hash(r.signature), 'hex'))) return forbidden();
+    return cloned as unknown as CalendarSeriesHorizonControlEnvelope;
+  } catch { return forbidden(); }
 }
 
 function assertChildEditBinding(frame: CalendarSeriesChildEditFrame, selected: CalendarSeriesNativeWriterPolicy) {

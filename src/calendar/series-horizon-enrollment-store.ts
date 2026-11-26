@@ -1,0 +1,248 @@
+/** Fixed-026 private source storage. No Jobs wait or timezone work runs in a
+ * Calendar read/write transaction. Due positions are not coverage proofs. */
+import type { DatabaseReadQueryContext, DatabaseWriteCommandContext } from '../databases/database-realm';
+import { jobSourceId, jobSourceScheduleId, type JobSourceRegistration } from '../jobs/source-model';
+import type { Row } from '../sync/types';
+import { CalendarError } from './error';
+import { calendarNow } from './hold-time';
+import type { CalendarOwnerRecord } from './owner-schema';
+import { CALENDAR_SERIES_CHILD_TABLES as c } from './realm-series-children-migration';
+import { CALENDAR_SERIES_HORIZON_ENROLLMENT_TABLES as t } from './realm-series-horizon-enrollment-migration';
+import { CALENDAR_SERIES_MATERIALIZATION_TABLES as n } from './realm-series-materialization-migration';
+import { calendarSeriesHorizonCreateKey, calendarSeriesHorizonSourceIdentity, normalizeCalendarSeriesHorizonJobInput,
+  type CalendarSeriesHorizonFrontier, type CalendarSeriesHorizonJobInput } from './series-horizon-job-input';
+import { calendarHash, calendarInteger, calendarJson, calendarKey, calendarRecord } from './validation';
+
+export const CALENDAR_SERIES_HORIZON_ENROLLMENT_LIMIT = 16;
+const MAX_TIME = 8_640_000_000_000_000;
+const DAY_MS = 86_400_000;
+const REVIEW = ['expired', 'stale-policy', 'jobs-admission', 'stale-frontier', 'time-rules-unavailable', 'ineligible'] as const;
+export type CalendarSeriesHorizonReviewCode = typeof REVIEW[number];
+export interface CalendarSeriesHorizonDueCandidate extends CalendarSeriesHorizonFrontier {
+  readonly seriesId: string;
+  readonly sourcePublicationId: string;
+  readonly windowUntilMs: number;
+  readonly nominalUntil: string;
+}
+type DuePosition = Pick<CalendarSeriesHorizonDueCandidate, 'seriesId' | 'headId' | 'headRevision' | 'progressDigest' | 'windowUntilMs'>;
+export type CalendarSeriesHorizonDueItem = CalendarSeriesHorizonDueCandidate | Readonly<DuePosition & { reviewOnly: true }>;
+export interface CalendarSeriesHorizonEnrollment {
+  readonly input: CalendarSeriesHorizonJobInput;
+  readonly registration: JobSourceRegistration;
+  readonly state: 'pending' | 'scheduled' | 'review';
+  readonly revision: number;
+  readonly nextAtMs: number | null;
+  readonly scheduleId: string | null;
+  readonly reviewCode: CalendarSeriesHorizonReviewCode | null;
+}
+export interface CalendarSeriesHorizonPage<T> { readonly items: readonly T[]; readonly more: boolean }
+export interface CalendarSeriesHorizonEnrollmentOptions { readonly signal: AbortSignal; assertCurrent(): void }
+export interface CalendarSeriesHorizonEnrollmentStore {
+  readonly owner: CalendarOwnerRecord;
+  readonly signal: AbortSignal;
+  assertCurrent(): void;
+  read<T>(request: unknown, opts: CalendarSeriesHorizonEnrollmentOptions): Promise<T>;
+  enroll<T>(input: unknown, opts: CalendarSeriesHorizonEnrollmentOptions): Promise<T>;
+  settleDispatch<T>(input: unknown, opts: CalendarSeriesHorizonEnrollmentOptions): Promise<T>;
+}
+
+type PointReader = (table: string, id: string) => Row | null;
+function fail(code: 'CALENDAR_STATE_INVALID' | 'CALENDAR_NOT_READY' | 'CALENDAR_FORBIDDEN' | 'CALENDAR_INPUT_INVALID'
+  | 'CALENDAR_REVISION_CONFLICT' | 'CALENDAR_INTENT_CONFLICT' = 'CALENDAR_STATE_INVALID'): never { throw new CalendarError(code); }
+function digest(value: unknown): string {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) return fail();
+  return value;
+}
+function time(value: unknown): number { return calendarInteger(value, 0, MAX_TIME); }
+function position(value: unknown): number { return calendarInteger(value, -MAX_TIME, MAX_TIME); }
+function reviewCode(value: unknown): CalendarSeriesHorizonReviewCode {
+  if (!(REVIEW as readonly unknown[]).includes(value)) return fail('CALENDAR_INPUT_INVALID');
+  return value as CalendarSeriesHorizonReviewCode;
+}
+function fromJson(value: unknown): unknown {
+  if (typeof value !== 'string') return fail();
+  try { return JSON.parse(value); }
+  catch { return fail(); }
+}
+function checkOwner(get: PointReader, owner: CalendarOwnerRecord) {
+  const row = get('_calendar_owner', 'application');
+  if (get(t.state, 'application')?.version !== 26) return fail('CALENDAR_NOT_READY');
+  if (owner.established !== 1 || owner.id !== 'calendar:' + calendarHash(owner.scope_id)
+    || row?.scope_id !== owner.scope_id || row.owner_id !== owner.owner_id) return fail('CALENDAR_FORBIDDEN');
+}
+function scoped(value: Row | null, owner: CalendarOwnerRecord): Row {
+  if (!value || value.scope_id !== owner.scope_id) return fail();
+  return value;
+}
+export function calendarSeriesHorizonEnrollmentRunId(owner: CalendarOwnerRecord,
+  candidate: Pick<CalendarSeriesHorizonDueCandidate, 'seriesId' | 'headId' | 'headRevision'>): string {
+  // The original source frontier, not the current wall clock or retry number.
+  return calendarHash(['calendar-series-horizon-enrollment-v1', owner.id, owner.owner_id, owner.root_hash, owner.realm_fingerprint,
+    candidate.seriesId, candidate.headId, candidate.headRevision]);
+}
+export function normalizeCalendarSeriesHorizonRegistration(value: unknown, owner: CalendarOwnerRecord): JobSourceRegistration {
+  const r = calendarRecord(value, ['id', 'generation', 'revision', 'state', 'policyHash']);
+  if (r.state !== 'active' || r.id !== jobSourceId(calendarSeriesHorizonSourceIdentity(owner))) return fail('CALENDAR_FORBIDDEN');
+  return Object.freeze({ id: r.id as string, generation: calendarInteger(r.generation, 1), revision: calendarInteger(r.revision, 1),
+    state: r.state, policyHash: digest(r.policyHash) });
+}
+function candidate(get: PointReader, owner: CalendarOwnerRecord, projected: Row, policyGeneration?: string): CalendarSeriesHorizonDueCandidate {
+  scoped(projected, owner);
+  const seriesId = calendarKey(projected.id), headId = calendarKey(projected.head_id);
+  const series = scoped(get('calendar_series', seriesId), owner), head = scoped(get(n.continuationHeads, headId), owner);
+  const pointer = scoped(get(c.current, seriesId), owner), view = scoped(get(c.views, calendarKey(pointer.current_view_id)), owner);
+  const run = scoped(get(n.runs, calendarKey(head.run_id)), owner), progress = scoped(get(n.progress, calendarKey(head.progress_id)), owner);
+  const state = scoped(get(n.runState, calendarKey(run.id)), owner);
+  if (projected.state !== 'open' || series.owner_id !== owner.owner_id || series.lifecycle !== 'active' || series.active_preparation_id !== null
+    || series.published_publication_id !== head.source_publication_id || series.published_generation_id !== head.generation_id
+    || series.current_grant_id !== head.grant_id || series.grant_epoch !== head.grant_epoch || head.series_id !== seriesId
+    || head.revision !== projected.head_revision || progress.after_digest !== projected.progress_digest || progress.run_id !== run.id
+    || progress.completion !== 'nominal-range-complete' || state.state !== 'published' || state.phase !== 'current'
+    || state.progress_id !== progress.id || run.series_id !== seriesId || run.owner_id !== owner.owner_id || run.source_id !== series.source_id
+    || run.source_publication_id !== head.source_publication_id || run.root_hash !== owner.root_hash || run.realm_fingerprint !== owner.realm_fingerprint
+    || run.window_until_ms !== projected.window_until_ms || pointer.owner_id !== owner.owner_id
+    || view.phase !== 'current' || view.series_id !== seriesId || view.owner_id !== owner.owner_id || view.root_hash !== owner.root_hash
+    || view.realm_fingerprint !== owner.realm_fingerprint || view.source_publication_id !== head.source_publication_id) return fail('CALENDAR_REVISION_CONFLICT');
+  if (policyGeneration !== undefined) {
+    const grant = scoped(get('_calendar_series_grants', calendarKey(head.grant_id)), owner);
+    if (run.policy_generation !== policyGeneration || grant.authority_digest !== calendarHash(['calendar.series.authority.v1', owner, policyGeneration])) {
+      return fail('CALENDAR_FORBIDDEN');
+    }
+  }
+  const nominalUntil = run.nominal_until;
+  if (typeof nominalUntil !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(nominalUntil)) return fail();
+  return Object.freeze({ seriesId, sourcePublicationId: calendarKey(head.source_publication_id), headId,
+    headRevision: calendarInteger(projected.head_revision, 1), progressDigest: digest(projected.progress_digest),
+    windowUntilMs: position(projected.window_until_ms), nominalUntil, viewId: calendarKey(view.id),
+    pointerRevision: calendarInteger(pointer.pointer_revision, 1), contentRevision: calendarInteger(pointer.content_revision, 1),
+    exceptionRevision: calendarInteger(pointer.exception_revision) });
+}
+function duePosition(row: Row): DuePosition {
+  return { seriesId: calendarKey(row.id), headId: calendarKey(row.head_id), headRevision: calendarInteger(row.head_revision, 1),
+    progressDigest: digest(row.progress_digest), windowUntilMs: position(row.window_until_ms) };
+}
+function enrollment(owner: CalendarOwnerRecord, raw: Row | null, settlement: Row | null): CalendarSeriesHorizonEnrollment {
+  const row = scoped(raw, owner), dispatch = scoped(settlement, owner);
+  const input = normalizeCalendarSeriesHorizonJobInput(fromJson(row.input_json)),
+    registration = normalizeCalendarSeriesHorizonRegistration(fromJson(row.registration_json), owner);
+  if (dispatch.id !== row.id || dispatch.series_id !== row.series_id || input.window.runId !== row.id || input.seriesId !== row.series_id
+    || calendarJson(input) !== row.input_json || calendarJson(registration) !== row.registration_json
+    || row.head_id !== input.frontier.headId || row.head_revision !== input.frontier.headRevision || row.exception_revision !== input.frontier.exceptionRevision
+    || input.slice !== 0 || (dispatch.state !== 'pending' && dispatch.state !== 'scheduled' && dispatch.state !== 'review')) return fail();
+  return Object.freeze({ input, registration, state: dispatch.state, revision: calendarInteger(dispatch.revision, 1),
+    nextAtMs: dispatch.next_at_ms === null ? null : time(dispatch.next_at_ms),
+    scheduleId: dispatch.schedule_id === null ? null : calendarKey(dispatch.schedule_id),
+    reviewCode: dispatch.review_code === null ? null : reviewCode(dispatch.review_code) });
+}
+function readEnvelope<T>(rows: Row[], limit: number, project: (row: Row) => T): CalendarSeriesHorizonPage<T> {
+  return Object.freeze({ items: Object.freeze(rows.slice(0, limit).map(project)), more: rows.length > limit });
+}
+/** Indexed due and dispatch queues. Paging first bounds all point proof work. */
+export function readCalendarSeriesHorizonEnrollment(context: DatabaseReadQueryContext, owner: CalendarOwnerRecord, input: unknown) {
+  const db = context.database;
+  const get: PointReader = (table, id) => db.query<Row>(`SELECT * FROM main.${table} WHERE id=? LIMIT 1`).get(id);
+  checkOwner(get, owner);
+  const kind = calendarRecord(input).kind, scope = owner.scope_id;
+  if (kind === 'intent') {
+    const r = calendarRecord(input, ['kind', 'runId']), id = calendarKey(r.runId), retained = get(t.intents, id);
+    return retained ? enrollment(owner, retained, get(t.dispatch, id)) : null;
+  }
+  if (kind === 'next') {
+    const r = calendarRecord(input, ['kind', 'leadMs']), lead = calendarInteger(r.leadMs, 0, 31 * DAY_MS);
+    const due = db.query<Row>(`SELECT window_until_ms FROM main.${t.due} INDEXED BY calendar_series_horizon_due_open
+      WHERE scope_id=? AND state='open' ORDER BY window_until_ms,id LIMIT 1`).get(scope);
+    const pending = db.query<Row>(`SELECT next_at_ms FROM main.${t.dispatch} INDEXED BY calendar_series_horizon_dispatch_pending
+      WHERE scope_id=? AND state='pending' ORDER BY next_at_ms,id LIMIT 1`).get(scope);
+    const value = Math.min(due ? Math.max(0, position(due.window_until_ms) - lead) : Infinity, pending ? time(pending.next_at_ms) : Infinity);
+    return Number.isFinite(value) ? value : null;
+  }
+  if (kind !== 'due' && kind !== 'pending') return fail('CALENDAR_INPUT_INVALID');
+  const r = calendarRecord(input, ['kind', 'throughMs', 'limit']), through = time(r.throughMs), limit = calendarInteger(r.limit, 1, CALENDAR_SERIES_HORIZON_ENROLLMENT_LIMIT);
+  if (kind === 'due') {
+    const page = db.query<Row>(`SELECT * FROM main.${t.due} INDEXED BY calendar_series_horizon_due_open
+      WHERE scope_id=? AND state='open' AND window_until_ms<=? ORDER BY window_until_ms,id LIMIT ?`).all(scope, through, limit + 1);
+    return readEnvelope<CalendarSeriesHorizonDueItem>(page, limit, row => {
+      try { return candidate(get, owner, row); }
+      catch (error) {
+        if (error instanceof CalendarError && error.code === 'CALENDAR_REVISION_CONFLICT') return Object.freeze({ ...duePosition(row), reviewOnly: true });
+        throw error;
+      }
+    });
+  }
+  const page = db.query<Row>(`SELECT * FROM main.${t.dispatch} INDEXED BY calendar_series_horizon_dispatch_pending
+    WHERE scope_id=? AND state='pending' AND next_at_ms<=? ORDER BY next_at_ms,id LIMIT ?`).all(scope, through, limit + 1);
+  return readEnvelope(page, limit, row => enrollment(owner, get(t.intents, calendarKey(row.id)), row));
+}
+
+/** Runs only behind the fixed signed runtime/actor command, in one tracked writer turn. */
+export function enrollCalendarSeriesHorizonOnWriter(context: DatabaseWriteCommandContext, owner: CalendarOwnerRecord, raw: unknown) {
+  const db = context.db, get = (table: string, id: string) => db.get(table, id);
+  checkOwner(get, owner);
+  const policyGeneration = digest(calendarRecord(context.writerPolicy).policyGeneration);
+  if (calendarRecord(raw).kind === 'review-due') {
+    const r = calendarRecord(raw, ['kind', 'candidate', 'reviewCode']), desired = calendarRecord(r.candidate), code = reviewCode(r.reviewCode);
+    const row = scoped(get(t.due, calendarKey(desired.seriesId)), owner);
+    if (row.state === 'review' && row.review_code === code && row.head_id === desired.headId && row.head_revision === desired.headRevision
+      && row.progress_digest === desired.progressDigest && row.window_until_ms === desired.windowUntilMs) return null;
+    if (row.state !== 'open') return fail('CALENDAR_REVISION_CONFLICT');
+    if (desired.reviewOnly === true) {
+      if (code !== 'ineligible' || calendarJson({ ...duePosition(row), reviewOnly: true }) !== calendarJson(desired)) return fail('CALENDAR_REVISION_CONFLICT');
+      let noLongerEligible = false;
+      try { candidate(get, owner, row); }
+      catch (error) {
+        if (!(error instanceof CalendarError) || error.code !== 'CALENDAR_REVISION_CONFLICT') throw error;
+        noLongerEligible = true;
+      }
+      if (!noLongerEligible) return fail('CALENDAR_REVISION_CONFLICT');
+    } else if (calendarJson(candidate(get, owner, row)) !== calendarJson(desired)) return fail('CALENDAR_REVISION_CONFLICT');
+    if (!db.updateIfCurrent(t.due, String(row.id), { state: 'review', review_code: code }, row)) return fail('CALENDAR_REVISION_CONFLICT');
+    return null;
+  }
+  const r = calendarRecord(raw, ['input', 'registration']), input = normalizeCalendarSeriesHorizonJobInput(r.input),
+    registration = normalizeCalendarSeriesHorizonRegistration(r.registration, owner), id = input.window.runId;
+  if (input.slice !== 0) return fail('CALENDAR_INPUT_INVALID');
+  const inputJson = calendarJson(input), registrationJson = calendarJson(registration), retained = get(t.intents, id);
+  if (retained) {
+    if (retained.scope_id !== owner.scope_id || retained.series_id !== input.seriesId
+      || retained.input_json !== inputJson || retained.registration_json !== registrationJson) return fail('CALENDAR_INTENT_CONFLICT');
+    return enrollment(owner, retained, get(t.dispatch, id));
+  }
+  const now = calendarNow(), row = scoped(get(t.due, input.seriesId), owner),
+    current = candidate(get, owner, row, policyGeneration), f = input.frontier;
+  if (input.createdAtMs > now || input.expiresAtMs <= now || id !== calendarSeriesHorizonEnrollmentRunId(owner, current)
+    || current.sourcePublicationId !== input.window.sourcePublicationId || current.windowUntilMs !== input.window.windowFromMs || current.nominalUntil !== input.window.nominalFrom
+    || current.headId !== f.headId || current.headRevision !== f.headRevision || current.progressDigest !== f.progressDigest
+    || current.viewId !== f.viewId || current.pointerRevision !== f.pointerRevision || current.contentRevision !== f.contentRevision
+    || current.exceptionRevision !== f.exceptionRevision) return fail('CALENDAR_REVISION_CONFLICT');
+  const intent: Row = { id, scope_id: owner.scope_id, series_id: input.seriesId, head_id: current.headId, head_revision: current.headRevision,
+    exception_revision: f.exceptionRevision, input_json: inputJson, registration_json: registrationJson };
+  const dispatch: Row = { id, scope_id: owner.scope_id, series_id: input.seriesId, state: 'pending', revision: 1,
+    next_at_ms: input.createdAtMs, schedule_id: null, review_code: null };
+  db.createStrict(t.intents, intent);
+  db.createStrict(t.dispatch, dispatch);
+  if (!db.updateIfCurrent(t.due, input.seriesId, { state: 'enrolled', intent_id: id }, row)) return fail('CALENDAR_REVISION_CONFLICT');
+  return enrollment(owner, intent, dispatch);
+}
+
+/** Cross-file acknowledgment attaches a known original schedule; replay never
+ * allocates another intent or reopens a manual-review disposition. */
+export function settleCalendarSeriesHorizonDispatchOnWriter(context: DatabaseWriteCommandContext, owner: CalendarOwnerRecord, raw: unknown) {
+  const db = context.db, get = (table: string, id: string) => db.get(table, id);
+  checkOwner(get, owner);
+  const basis = ['intentId', 'expectedRevision', 'outcome'], action = calendarRecord(raw).outcome;
+  const additional = action === 'scheduled' ? 'scheduleId' : action === 'retry' ? 'nextAtMs' : action === 'review' ? 'reviewCode' : fail('CALENDAR_INPUT_INVALID');
+  const r = calendarRecord(raw, [...basis, additional]), id = calendarKey(r.intentId), revision = calendarInteger(r.expectedRevision, 1);
+  const intent = scoped(get(t.intents, id), owner), dispatch = scoped(get(t.dispatch, id), owner), previous = enrollment(owner, intent, dispatch);
+  const next = action === 'scheduled' ? { state: 'scheduled', schedule_id: calendarKey(r.scheduleId), review_code: null, next_at_ms: null }
+    : action === 'retry' ? { state: 'pending', next_at_ms: time(r.nextAtMs), schedule_id: null, review_code: null }
+      : { state: 'review', review_code: reviewCode(r.reviewCode), next_at_ms: null, schedule_id: null };
+  if (action === 'scheduled' && next.schedule_id !== jobSourceScheduleId(calendarSeriesHorizonSourceIdentity(owner), calendarSeriesHorizonCreateKey(previous.input))) {
+    return fail('CALENDAR_INTENT_CONFLICT');
+  }
+  if (dispatch.revision === revision + 1 && Object.entries(next).every(([key, value]) => dispatch[key] === value)) return previous;
+  if (dispatch.state !== 'pending' || dispatch.revision !== revision || action === 'retry'
+    && (Number(next.next_at_ms) <= Number(dispatch.next_at_ms) || Number(next.next_at_ms) > previous.input.expiresAtMs)) return fail('CALENDAR_REVISION_CONFLICT');
+  const updated = { ...next, revision: revision + 1 };
+  if (!db.updateIfCurrent(t.dispatch, id, updated, dispatch)) return fail('CALENDAR_REVISION_CONFLICT');
+  return enrollment(owner, intent, { ...dispatch, ...updated });
+}

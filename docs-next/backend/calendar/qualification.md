@@ -18,6 +18,50 @@ This is feature-branch evidence, not a release certificate. No calendar backend
 archive has been selected by normal `zero-update`, and no application deployment
 or data migration is authorized by these checks.
 
+## Indexed discovery and durable enrollment: private 026
+
+An accepted native series publication now records its next due position in
+the same Calendar transaction. Discovery reads the partial due index in
+bounded pages; it never polls all series, scans retained publication history
+or enrolls an exhausted source. A due window must continue the exact selected
+nominal boundary in the series timezone. Disagreement with the retained UTC
+endpoint, an already-past boundary, or ineligible source evidence goes to
+review rather than silently creating bookings or certifying availability.
+
+Calendar commits the full original first window and Jobs registration
+identity before calling Jobs. An indexed dispatch row tracks pending,
+scheduled and review separately. A lost acknowledgment pairs the original
+Calendar intent with the exact Jobs admission; an expired intent checks the
+original create key without issuing a fresh create. Neither a retry nor a
+restart replaces the deadline, re-enrolls the same frontier or treats review
+as proof that a previously admitted actor has stopped.
+
+The private managed composition uses the existing Calendar owner pass and
+one absolute wake. Publication and enrollment writes mark it dirty before
+dispatch. Wake publication samples the SYSTEM generation before reading the observation and
+horizon queues and can only clear the sampled generation. Jobs uses the same
+native hydrator for both definitions. Its horizon branch only reattaches the
+original activation, and handoff, execution and successor scheduling share
+the same resident source capability. Idle owner removal includes that
+capability in the existing physical-detach checks.
+
+The combined SQLite MEMORY test uses a signed 026 Calendar writer, the
+publication-driven index, a real Jobs broker restart, cold read-only source
+hydration and the real Torrent workflow. It proves the Calendar commit fence
+rolls back the enrollment before Jobs can see it, then loses the local
+acknowledgment of an accepted schedule. Restart keeps that original deadline
+and schedule and publishes exactly once while preserving a moved occurrence.
+The affected Calendar, Jobs and managed-composition sweep passed all 105 tests
+across nine files. The no-emit TypeScript check reported zero diagnostics
+across 2,635 files. Runtime checks used synthetic SQLite MEMORY state only.
+
+Only fresh owners on this fixed private profile qualify. Migration 026 does
+not rewrite 001–025, backfill old series or adopt their historical issuer.
+No ordinary application setting enables this path. Existing-owner adoption,
+operational review/redrive, physical file/actor restart and custody, sparse UTC
+coverage, future/all editing and installed-package qualification are still
+separate gates.
+
 ## Durable Jobs slices for a retained recurring window: private 025
 
 A fixed, source-only Jobs definition starts a pinned Torrent workflow that
