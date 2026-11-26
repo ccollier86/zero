@@ -26,6 +26,18 @@ export interface CalendarSeriesHorizonDueCandidate extends CalendarSeriesHorizon
 }
 type DuePosition = Pick<CalendarSeriesHorizonDueCandidate, 'seriesId' | 'headId' | 'headRevision' | 'progressDigest' | 'windowUntilMs'>;
 export type CalendarSeriesHorizonDueItem = CalendarSeriesHorizonDueCandidate | Readonly<DuePosition & { reviewOnly: true }>;
+export interface CalendarSeriesHorizonFrontierReview {
+  readonly seriesId: string;
+  readonly headId: string;
+  readonly headRevision: number;
+  /** Exclusive civil endpoint, not a local-time or coverage interpretation. */
+  readonly nominalThrough: string | null;
+  /** Published native window endpoint, not a UTC availability certificate. */
+  readonly windowUntilMs: number;
+  readonly state: 'open' | 'enrolled' | 'exhausted' | 'review';
+  readonly reviewCode: CalendarSeriesHorizonReviewCode | null;
+  readonly runId: string | null;
+}
 export interface CalendarSeriesHorizonEnrollment {
   readonly input: CalendarSeriesHorizonJobInput;
   readonly registration: JobSourceRegistration;
@@ -137,12 +149,52 @@ function enrollment(owner: CalendarOwnerRecord, raw: Row | null, settlement: Row
 function readEnvelope<T>(rows: Row[], limit: number, project: (row: Row) => T): CalendarSeriesHorizonPage<T> {
   return Object.freeze({ items: Object.freeze(rows.slice(0, limit).map(project)), more: rows.length > limit });
 }
+
+function safeNominalThrough(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length !== 10 || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const ordinal = Date.parse(value + 'T00:00:00.000Z');
+  return Number.isFinite(ordinal) && new Date(ordinal).toISOString().slice(0, 10) === value ? value : null;
+}
+
+function frontierReview(context: DatabaseReadQueryContext, owner: CalendarOwnerRecord, seriesId: string): CalendarSeriesHorizonFrontierReview | null {
+  // Point lookup even when the selected source is no longer eligible for
+  // writes. Follow the retained publication, not the latest apparent run, and
+  // do not read the committed intent payload or Jobs registration at all.
+  const row = context.database.query<Row>(`SELECT d.id,d.head_id,d.head_revision,d.window_until_ms,d.state,d.review_code,d.intent_id,
+    r.nominal_until,p.completion,i.id AS matched_intent_id
+    FROM main.${t.due} d
+    LEFT JOIN main.calendar_series s ON s.id=d.id AND s.scope_id=d.scope_id AND s.owner_id=?
+    LEFT JOIN main.${n.continuationHeads} h ON h.id=d.head_id AND h.scope_id=s.scope_id AND h.series_id=s.id AND h.revision=d.head_revision
+    LEFT JOIN main.${n.runs} r ON r.id=h.run_id AND r.scope_id=h.scope_id AND r.series_id=h.series_id AND r.owner_id=s.owner_id AND r.source_id=s.source_id
+      AND r.root_hash=? AND r.realm_fingerprint=? AND r.generation_id=h.generation_id AND r.source_publication_id=h.source_publication_id
+      AND r.grant_id=h.grant_id AND r.grant_epoch=h.grant_epoch AND r.engine_generation=h.engine_generation AND r.window_until_ms=d.window_until_ms
+    LEFT JOIN main.${n.runState} q ON q.id=r.id AND q.scope_id=r.scope_id AND q.state='published' AND q.phase='current' AND q.progress_id=h.progress_id
+    LEFT JOIN main.${n.progress} p ON p.id=q.progress_id AND p.scope_id=q.scope_id AND p.run_id=q.id AND p.after_digest=d.progress_digest
+    LEFT JOIN main.${t.intents} i ON i.id=d.intent_id AND i.scope_id=d.scope_id AND i.series_id=d.id AND i.head_id=d.head_id AND i.head_revision=d.head_revision
+    WHERE d.id=? AND d.scope_id=? LIMIT 1`).get(owner.owner_id, owner.root_hash, owner.realm_fingerprint, seriesId, owner.scope_id);
+  if (!row) return null;
+  const state = row.state;
+  if (row.id !== seriesId || state !== 'open' && state !== 'enrolled' && state !== 'exhausted' && state !== 'review'
+    || row.completion !== (state === 'exhausted' ? 'nominal-source-complete' : 'nominal-range-complete')) return fail();
+  const headId = calendarKey(row.head_id), headRevision = calendarInteger(row.head_revision, 1);
+  const runId = state === 'enrolled' ? calendarSeriesHorizonEnrollmentRunId(owner, { seriesId, headId, headRevision }) : null;
+  if (row.intent_id !== runId || row.matched_intent_id !== runId) return fail();
+  const review = REVIEW.find(code => code === row.review_code);
+  if (state === 'review' ? !review : row.review_code !== null) return fail();
+  return Object.freeze({ seriesId, headId, headRevision, nominalThrough: safeNominalThrough(row.nominal_until),
+    windowUntilMs: position(row.window_until_ms), state, reviewCode: review ?? null, runId });
+}
+
 /** Indexed due and dispatch queues. Paging first bounds all point proof work. */
 export function readCalendarSeriesHorizonEnrollment(context: DatabaseReadQueryContext, owner: CalendarOwnerRecord, input: unknown) {
   const db = context.database;
   const get: PointReader = (table, id) => db.query<Row>(`SELECT * FROM main.${table} WHERE id=? LIMIT 1`).get(id);
   checkOwner(get, owner);
   const kind = calendarRecord(input).kind, scope = owner.scope_id;
+  if (kind === 'frontier') {
+    const r = calendarRecord(input, ['kind', 'seriesId']);
+    return frontierReview(context, owner, calendarKey(r.seriesId));
+  }
   if (kind === 'intent') {
     const r = calendarRecord(input, ['kind', 'runId']), id = calendarKey(r.runId), retained = get(t.intents, id);
     return retained ? enrollment(owner, retained, get(t.dispatch, id)) : null;

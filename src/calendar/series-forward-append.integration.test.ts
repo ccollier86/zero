@@ -34,7 +34,7 @@ import {
 } from './series-materialization-controller';
 import { createCalendarSeriesForwardPublishedSourceReader, type CalendarSeriesForwardPublishedSourceSnapshot, type CalendarSeriesPublishedWindow } from './series-native-source';
 import { CALENDAR_SERIES_SELECTED_PROJECTION_ROW_LIMIT } from './series-projection-budgets';
-import { createCalendarSeriesNativeOwner, type CalendarSeriesNativeOwnerDependencies } from './series-runtime-owner';
+import { createCalendarSeriesNativeOwner, type CalendarSeriesNativeAttemptAuthority, type CalendarSeriesNativeOwnerDependencies } from './series-runtime-owner';
 import { seriesMaterializationWriterFixture } from './test-support/series-materialization-writer-fixture';
 
 const BEGIN = 'calendar.series.run.begin', STAGE = 'calendar.series.run.stage', PUBLISH = 'calendar.series.run.publish';
@@ -108,7 +108,7 @@ function fixture(options: { resources?: number; count?: number; realm?: Database
     };
     const ownerCurrent = (current: typeof f.ownerRecord) => { expect(current).toEqual(f.ownerRecord); };
     const policyCurrent = (generation: string) => { expect(generation).toBe(f.snapshot.policyGeneration); };
-    const makeOwner = (attempt?: CalendarSeriesHorizonAttemptAuthority) => createCalendarSeriesNativeOwner({
+    const makeOwner = (attempt?: CalendarSeriesNativeAttemptAuthority) => createCalendarSeriesNativeOwner({
       profile: enrollment ? 'horizon-enrollment-v1' : 'forward-child-append-v1', owner: f.ownerRecord,
       transport: f.transport, signal: stop.signal, assertOwnerCurrent: ownerCurrent,
       assertSeriesPolicyCurrent: (_scope, value) => policyCurrent(value),
@@ -188,7 +188,7 @@ function fixture(options: { resources?: number; count?: number; realm?: Database
     };
     function refusePublish(observe: () => void) { refuseNextPublish = observe; }
     return { f, owner, rows, state, identity, child, occupancy, move, cancel, snapshot, horizon, retire, replay, refusePublish, calls, runJob, close,
-      command, query, beforeCommit(hook?: (name: string) => void) { beforeCommit = hook; },
+      command, query, makeOwner, beforeCommit(hook?: (name: string) => void) { beforeCommit = hook; },
     };
   } catch (error) { close(); throw error; }
 }
@@ -444,7 +444,7 @@ test('native Jobs starts real Torrent slices that extend one signed 025 series a
   } finally { try { await scheduling?.close(); } finally { subject.close(); } }
 }, 90_000);
 
-test('026 discovers a signed series, keeps its original enrollment across Jobs restart, hydrates read-only and publishes once', async () => {
+test('026 retains and inspects a signed enrollment through lost mapping, running Torrent, and publication on restart', async () => {
   const [{ memorySourceJobsFixture, untilMemoryJobs }, { calendarSeriesHorizonEnrollmentRealm }, { createCalendarSeriesHorizonIntegration },
     { CALENDAR_SERIES_HORIZON_ENROLLMENT_TABLES: tables }, control, horizon] = await Promise.all([
     import('../jobs/test-support/memory-source-fixture'), import('./series-horizon-enrollment-realm'), import('./series-horizon-integration'),
@@ -452,6 +452,7 @@ test('026 discovers a signed series, keeps its original enrollment across Jobs r
   ]);
   const today = Date.now(), days = (n: number) => new Date(today + n * 86_400_000).toISOString().slice(0, 10);
   const subject = fixture({ realm: calendarSeriesHorizonEnrollmentRealm, start: days(1) + 'T10:00:00.000', until: days(3), resources: 8, count: 30 });
+  const execution = Promise.withResolvers<void>();
   let scheduling: Awaited<ReturnType<typeof memorySourceJobsFixture>> | undefined;
   try {
     const record = subject.owner.owner, scope = subject.owner.scope, signal = subject.owner.signal;
@@ -493,6 +494,7 @@ test('026 discovers a signed series, keeps its original enrollment across Jobs r
     const integration = createCalendarSeriesHorizonIntegration({ signal, jobs: { forSource: cap => memory.service.forSource(cap) }, workflows: memory.workflows,
       policyGeneration: subject.f.snapshot.policyGeneration, policy: { leadMs: 7 * 86_400_000, windowDays: 14, ttlMs: 600_000, retryMs: 1000 },
       runtime: () => ({ forSeriesHorizonEnrollment: () => store,
+        forSeriesOwner: (_owner, attempt) => subject.makeOwner(attempt),
         async readSeriesForwardSource(_owner, window, opts) {
           opts.assertCurrent();
           return subject.query(CALENDAR_SERIES_FORWARD_SOURCE_QUERY, calendarSeriesForwardSourceProjectionInput(record,
@@ -503,7 +505,11 @@ test('026 discovers a signed series, keeps its original enrollment across Jobs r
     });
     const mint = () => integration.lane.bind(owner, { signal, assertCurrent: owner.assertCurrent, assertFresh: owner.assertCurrent });
     let lane = mint();
-    execute = context => lane.execute(context);
+    execute = async context => { await execution.promise; return lane.execute(context); };
+    const review = (runId?: string, seriesId = subject.f.snapshot.seriesId) => integration.lane.inspect(owner,
+      { seriesId, ...(runId === undefined ? {} : { runId }) }, { signal, assertCurrent: owner.assertCurrent, async confirmCurrent() {} });
+    expect(await review()).toMatchObject({ selection: 'current-frontier', frontier: { state: 'open', runId: null },
+      enrollment: null, materialization: null, jobs: [] });
     const snapshot = subject.snapshot();
     subject.beforeCommit(name => {
       if (name !== enroll) return;
@@ -529,9 +535,28 @@ test('026 discovers a signed series, keeps its original enrollment across Jobs r
       const result = await lane.hydrate(admission, dispatchSignal);
       hydrations++; return result;
     });
+    const beforeReview = subject.snapshot(), beforeReviewCommands = memory.commands.length;
+    expect(await review()).toMatchObject({ snapshot: 'separate-calendar-jobs-torrent-observations',
+      frontier: { state: 'enrolled', runId: work.window.runId }, enrollment: { state: 'pending', runId: work.window.runId },
+      materialization: { state: 'not-observed', cleanupPending: null },
+      jobs: [{ slice: 0, createAccepted: true, scheduleId: originalSchedule.id }] });
+    expect(await review(work.window.runId, 'different-series')).toBeNull();
+    expect(await review('different-run')).toBeNull();
+    expect(subject.snapshot()).toEqual(beforeReview);
+    expect(memory.commands).toHaveLength(beforeReviewCommands);
+    expect(hydrations).toBe(0);
+
     for (let slice = 0; slice < 8; slice++) {
       await memory.tick();
       const instance = () => memory.torrentDb.list('workflow_instances').find(row => typeof row.input === 'string' && JSON.parse(row.input).slice === slice);
+      if (slice === 0) {
+        await untilMemoryJobs(() => instance()?.status === 'running', 20_000);
+        const running = await review();
+        expect(running).toMatchObject({ materialization: { state: 'not-observed' },
+          jobs: [{ createAccepted: true, instanceId: instance()!.instance_id, workflowStatus: 'running' }, { slice: 1, createAccepted: false }] });
+        expect(running!.jobs[0]).not.toHaveProperty('workerOutcome');
+        execution.resolve();
+      }
       await untilMemoryJobs(() => ['completed', 'failed', 'cancelled'].includes(String(instance()?.status)), 20_000);
       expect(instance()!.status).toBe('completed');
       const result = JSON.parse(String(instance()!.output)) as CalendarSeriesHorizonJobResult;
@@ -546,8 +571,15 @@ test('026 discovers a signed series, keeps its original enrollment across Jobs r
     expect(subject.rows(tables.dispatch)).toEqual([expect.objectContaining({ state: 'scheduled', schedule_id: originalSchedule.id })]);
     expect(await store.read<CalendarSeriesHorizonEnrollment>({ kind: 'intent', runId: work.window.runId }, { signal, assertCurrent: owner.assertCurrent }))
       .toMatchObject({ input: work, state: 'scheduled' });
+    const published = await review(work.window.runId);
+    expect(published).toMatchObject({ selection: 'exact-run', enrollment: { state: 'scheduled', runId: work.window.runId },
+      materialization: { state: 'published', cleanupPending: false } });
+    expect(published!.jobs[0]).toMatchObject({ slice: 0, createAccepted: true, workflowStatus: 'completed', workerOutcome: { state: 'advanced' } });
+    expect(published!.jobs.at(-2)).toMatchObject({ createAccepted: true, workflowStatus: 'completed', workerOutcome: { state: 'published' } });
+    expect(published!.jobs.at(-1)).toEqual({ slice: published!.jobs.length - 1, createAccepted: false });
+    expect(JSON.stringify(published)).not.toMatch(/sourcePublicationId|registration|progressDigest|policyHash|booking/);
     expect(subject.rows(n.claims)).toEqual([]);
     expect(subject.child(before)).toMatchObject({ booking: { interval: { startAt: slot(days(1), 14) } } });
     expect(subject.f.db.query('PRAGMA foreign_key_check').all()).toEqual([]);
-  } finally { try { await scheduling?.close(); } finally { subject.close(); } }
+  } finally { execution.resolve(); try { await scheduling?.close(); } finally { subject.close(); } }
 }, 90_000);

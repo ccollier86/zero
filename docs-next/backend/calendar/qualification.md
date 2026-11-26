@@ -18,6 +18,51 @@ This is feature-branch evidence, not a release certificate. No calendar backend
 archive has been selected by normal `zero-update`, and no application deployment
 or data migration is authorized by these checks.
 
+## Targeted recurring-window review: private 026
+
+The managed private owner can bind a current Guardian manager to
+`horizonReviewForAuthority(authority).get(seriesId, { runId?, signal? })`.
+Without a run ID it reads the exact current indexed frontier, including a
+review recorded before any Jobs schedule existed. With one, it reads the
+retained original window even after the series advanced; a run belonging to
+another series is not returned. The ordinary Calendar profile has no such
+surface. There is no HTTP/SDK route or investigator UI yet.
+
+The result separates Calendar enrollment, native materialization and cleanup,
+Jobs schedule acceptance, sealed Torrent start, and the workflow outcome.
+For example, an unacknowledged Calendar mapping can coexist with an accepted
+Jobs schedule and running Torrent, and a review outcome can coexist with an
+active Calendar run. The read uses only retained IDs, timings, closed state
+and reason codes. It exposes no participant/booking details, source payloads,
+credentials or proofs. Guardian scope and authority are rechecked across waits
+and before returning private results.
+
+The read walks at most 32 original slice keys and stops at the first missing
+create or start evidence. It never registers or attaches a Jobs source, runs
+a workflow, writes Calendar, or takes an intake cell. Read-only Jobs receipt
+reconciliation joins that exact create gate; it does not fence future writers.
+Calendar and Jobs/Torrent observations are not atomic with each other. Local
+frontier/enrollment changes detected during an enrolled read refuse the
+combined result. A canceled schedule, terminal workflow, missing receipt, or
+`not-observed` Calendar state does **not** prove physical settlement. Exact
+historical evidence still requires the retained source contract and fixed
+workflow pin; a different policy or issuer is not silently substituted.
+
+The signed SQLite MEMORY integration verifies a lost Calendar mapping, Jobs
+restart, a real running Torrent instance, and an exact retained publication.
+Review itself added no Calendar or Jobs writes and did not hydrate the source.
+Separate tests cover the closed, indexed frontier query, current-scope
+Guardian checks (including late revocation), and a dormant coordinator's
+existing-owner proof without binding intake. The affected-path sweep passed
+126 tests; the review-specific signed and coordinator paths passed their
+final focused reruns. The scoped TypeScript review reported zero diagnostics
+over 2,640 files without emitting output. No generated fixtures were retained.
+
+026 still cannot issue a replacement for the same immutable frontier or
+renew the original deadline. Operator withdrawal and redrive require a
+separate source-atomic, audited acceptance and attempt fence with physical
+settlement proof. See [the redrive acceptance contract](../../_work/calendar-integration-plan.md#recurring-window-review-and-safe-redrive).
+
 ## Indexed discovery and durable enrollment: private 026
 
 An accepted native series publication now records its next due position in
@@ -58,7 +103,7 @@ across 2,635 files. Runtime checks used synthetic SQLite MEMORY state only.
 Only fresh owners on this fixed private profile qualify. Migration 026 does
 not rewrite 001–025, backfill old series or adopt their historical issuer.
 No ordinary application setting enables this path. Existing-owner adoption,
-operational review/redrive, physical file/actor restart and custody, sparse UTC
+operator withdrawal/redrive, physical file/actor restart and custody, sparse UTC
 coverage, future/all editing and installed-package qualification are still
 separate gates.
 

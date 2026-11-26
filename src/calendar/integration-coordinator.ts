@@ -31,6 +31,7 @@ import type { CalendarOwnerRecord } from './owner-schema';
 import type { CalendarRuntimeSource } from './runtime';
 import { calendarSeriesHorizonSourceIdentity, normalizeCalendarSeriesHorizonJobInput } from './series-horizon-job-input';
 import { CALENDAR_SERIES_HORIZON_JOB, type CalendarSeriesHorizonJobResult } from './series-horizon-jobs';
+import type { CalendarSeriesHorizonReview } from './series-horizon-review-service';
 import { calendarHash, calendarInteger, calendarKey, calendarRecord } from './validation';
 
 /** One native absolute wake, never a Jobs recurrence or a per-appointment timer. */
@@ -54,6 +55,8 @@ export interface CalendarSeriesHorizonOwnerLane {
 export interface CalendarSeriesHorizonCoordinatorLane {
   readonly leadMs: number;
   bind(owner: CalendarIntegrationOwner, state: { readonly signal: AbortSignal; assertCurrent(): void; assertFresh(): void }): CalendarSeriesHorizonOwnerLane;
+  inspect(owner: CalendarIntegrationOwner, selection: { readonly seriesId: string; readonly runId?: string },
+    options: { readonly signal: AbortSignal; assertCurrent(): void; confirmCurrent(): Promise<void> }): Promise<CalendarSeriesHorizonReview | null>;
 }
 export interface CalendarIntegrationCoordinatorOptions {
   readonly rules: readonly CalendarObservationRule[];
@@ -157,8 +160,11 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
     this.batchSize = calendarInteger(options.batchSize ?? 25, 1, CALENDAR_INTEGRATION_LIMITS.page);
     if (options.horizons !== undefined) {
       const horizon = options.horizons;
-      if (!options.wakeCatalog || !horizon || typeof horizon.bind !== 'function') throw new CalendarError('CALENDAR_CONFIG_INVALID');
-      this.horizons = Object.freeze({ leadMs: calendarInteger(horizon.leadMs, 0, 31 * 86_400_000), bind: horizon.bind.bind(horizon) });
+      if (!options.wakeCatalog || !horizon || typeof horizon.bind !== 'function' || typeof horizon.inspect !== 'function') {
+        throw new CalendarError('CALENDAR_CONFIG_INVALID');
+      }
+      this.horizons = Object.freeze({ leadMs: calendarInteger(horizon.leadMs, 0, 31 * 86_400_000), bind: horizon.bind.bind(horizon),
+        inspect: horizon.inspect.bind(horizon) });
     }
     const ids = new Set<string>();
     this.rules = Object.freeze(options.rules.map(input => {
@@ -313,6 +319,36 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
           pendingControl: after.rules.find(current => current.ruleId === rule.ruleId)!.pendingControl })),
         evidenceOwnerRequired: true, snapshot: 'separate-source-and-jobs-observations' };
       }, { key: 'calendar-inspection:' + calendarHash(owner.owner.id), signal: AbortSignal.any([this.evidenceStop.signal, ...(opts.signal ? [opts.signal] : [])]) }));
+    } catch (error) { return Promise.reject(error); }
+  }
+
+  /** Exceptional, targeted evidence read. No intake cell, hydrator, or
+   * replacement work. Jobs and Torrent observations are not a drain barrier. */
+  inspectHorizon(scope: ServiceDataScope, seriesId: string, options?: CalendarIntegrationOperatorReadOptions,
+    runId?: string): Promise<CalendarSeriesHorizonReview | null> {
+    try {
+      this.assertEvidence();
+      const lane = this.horizons, opts = calendarIntegrationOperatorOptions(options),
+        selection = Object.freeze({ seriesId: calendarKey(seriesId), ...(runId === undefined ? {} : { runId: calendarKey(runId) }) });
+      if (!lane) throw new CalendarError('CALENDAR_NOT_READY');
+      const owner = this.operatorOwner(scope);
+      if (!owner) return Promise.resolve(null);
+      return withoutLoggingAttribution(() => this.pinned(this.evidence, owner.owner.id, undefined, async signal => {
+        const assertCurrent = () => {
+          this.assertEvidence(); signal.throwIfAborted(); owner.assertCurrent();
+          if (opts.assertCurrent) invokeSynchronousAuthCallback(opts.assertCurrent, {
+            component: 'calendar', invariant: 'operator-horizon-authority-is-synchronous',
+            message: 'Calendar horizon inspection authority checks must not yield.',
+          });
+          signal.throwIfAborted();
+        };
+        const confirmCurrent = async () => { assertCurrent(); await opts.confirmCurrent?.(); assertCurrent(); };
+        const admitted = { signal, assertCurrent, confirmCurrent };
+        await confirmCurrent(); await owner.verify({ signal, assertCurrent }); await confirmCurrent();
+        const result = await lane.inspect(owner, selection, admitted); await confirmCurrent();
+        return result;
+      }, { key: 'calendar-horizon-inspection:' + calendarHash(owner.owner.id),
+        signal: AbortSignal.any([this.evidenceStop.signal, ...(opts.signal ? [opts.signal] : [])]) }));
     } catch (error) { return Promise.reject(error); }
   }
 

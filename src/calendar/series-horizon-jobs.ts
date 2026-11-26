@@ -62,7 +62,7 @@ function synchronous(callback: () => void): void {
   if (value !== undefined) return forbidden();
 }
 function equal(a: unknown, b: unknown): boolean { return calendarJson(a) === calendarJson(b); }
-function fixedSource(input: JobSourceContract): JobSourceContract {
+export function normalizeCalendarSeriesHorizonSourceContract(input: JobSourceContract): JobSourceContract {
   const source = normalizeJobSourceContract(input);
   if (source.identity.domain !== CALENDAR_SERIES_HORIZON_SOURCE_DOMAIN || source.identity.databaseId !== 'calendar:' + calendarHash(source.identity.scopeId)
     || source.workflow.name !== CALENDAR_SERIES_HORIZON_WORKFLOW || source.workflow.version !== VERSION
@@ -71,7 +71,7 @@ function fixedSource(input: JobSourceContract): JobSourceContract {
 }
 export function calendarSeriesHorizonSourceContract(owner: CalendarOwnerRecord, policyVersion: string, workflow: JobWorkflowPin): JobSourceContract {
   if (owner.established !== 1) return config();
-  return fixedSource({ identity: calendarSeriesHorizonSourceIdentity(owner),
+  return normalizeCalendarSeriesHorizonSourceContract({ identity: calendarSeriesHorizonSourceIdentity(owner),
     realmFingerprint: owner.realm_fingerprint, policyVersion, semanticsVersion: CALENDAR_SERIES_HORIZON_SEMANTICS, definition: DEFINITION, workflow });
 }
 
@@ -104,21 +104,50 @@ export async function scheduleCalendarSeriesHorizon(jobs: Pick<SourceJobs, 'sche
  * lost Calendar mapping acknowledgment. Never starts a new Jobs write. */
 export async function reconcileCalendarSeriesHorizonSchedule(jobs: Pick<SourceJobs, 'schedules'>, registration: JobSourceRegistration,
   input: CalendarSeriesHorizonJobInput, signal?: AbortSignal): Promise<JobSourceScheduleReceipt | null> {
+  return (await reconcileCalendarSeriesHorizonScheduleEvidence(jobs, registration, input, signal))?.receipt ?? null;
+}
+
+/** Review also supplies the fixed original contract and reads the current
+ * control separately from the immutable CREATE receipt. */
+export async function reconcileCalendarSeriesHorizonScheduleEvidence(jobs: Pick<SourceJobs, 'schedules'>, registration: JobSourceRegistration,
+  input: CalendarSeriesHorizonJobInput, signal?: AbortSignal,
+  review?: Readonly<{ source: JobSourceContract; assertCurrent(): void }>,
+): Promise<Readonly<{ receipt: JobSourceScheduleReceipt; scheduleControl: JobSourceScheduleReceipt['control'] }> | null> {
   const work = normalizeCalendarSeriesHorizonJobInput(input), key = calendarSeriesHorizonCreateKey(work),
     timing = { kind: 'once', at: new Date(work.dueAtMs).toISOString(), maxLatenessMs: work.expiresAtMs - work.dueAtMs - 1 };
-  signal?.throwIfAborted();
+  const current = () => { signal?.throwIfAborted(); review?.assertCurrent(); signal?.throwIfAborted(); };
+  current();
   const receipt = await jobs.schedules.reconcileCreate(key, signal ? { signal } : {});
-  signal?.throwIfAborted();
+  current();
   if (!receipt) return null;
-  const { schedule, admission } = await jobs.schedules.get(receipt.id);
-  signal?.throwIfAborted();
   if (receipt.sourceId !== registration.id || receipt.policyGeneration !== registration.generation || receipt.generation !== 1
-    || schedule.id !== receipt.id || schedule.generation !== 1 || admission.id !== receipt.id || admission.source?.id !== registration.id
+    || review && (receipt.id !== jobSourceScheduleId(review.source.identity, key) || receipt.control !== 'active' || receipt.revision !== 1
+      || !Number.isSafeInteger(receipt.createdAt) || receipt.createdAt < 0 || receipt.createdAt !== receipt.updatedAt)) {
+    throw new CalendarError('CALENDAR_INTENT_CONFLICT');
+  }
+  const { schedule, admission, receipt: currentReceipt } = await jobs.schedules.get(receipt.id);
+  current();
+  if (schedule.id !== receipt.id || schedule.generation !== 1 || admission.id !== receipt.id || admission.source?.id !== registration.id
     || admission.source.generation !== registration.generation || admission.source.policyHash !== registration.policyHash
     || admission.definitionHash !== DEFINITION.fingerprint || !equal(admission.input, work) || !equal(admission.timing, timing)) {
     throw new CalendarError('CALENDAR_INTENT_CONFLICT');
   }
-  return receipt;
+  if (review) {
+    const { source } = review;
+    if (schedule.scope_id !== source.identity.scopeId || schedule.source_id !== registration.id || schedule.actor_id !== null
+      || schedule.principal !== null || schedule.updated_by !== null || schedule.run_as !== 'service' || schedule.definition_name !== source.definition.name
+      || schedule.definition_version !== source.definition.version || schedule.created_at !== receipt.createdAt
+      || !Number.isSafeInteger(schedule.updated_at) || schedule.updated_at < 0
+      || !(schedule.control === 'active' && schedule.revision === 1 && schedule.updated_at === receipt.updatedAt
+        || schedule.control === 'cancelled' && schedule.revision === 2)
+      || admission.scopeId !== source.identity.scopeId || admission.actorId !== null || admission.principal !== null || admission.runAs !== 'service'
+      || admission.initiatedBy !== undefined || admission.overlap !== 'skip' || admission.definition !== source.definition.name
+      || admission.definitionVersion !== source.definition.version || !equal(admission.workflow, source.workflow)
+      || !equal(currentReceipt, { ...receipt, control: schedule.control, revision: schedule.revision, updatedAt: schedule.updated_at })) {
+      throw new CalendarError('CALENDAR_INTENT_CONFLICT');
+    }
+  }
+  return Object.freeze({ receipt, scheduleControl: schedule.control });
 }
 
 /** No application start surface. The branded Job and this fixed graph are a
@@ -141,7 +170,7 @@ export function registerCalendarSeriesHorizonWorkflow(registry: WorkflowRegistry
 }
 
 export async function executeCalendarSeriesHorizonJob(deps: CalendarSeriesHorizonJobDependencies, context: StepContext): Promise<CalendarSeriesHorizonJobResult> {
-  const source = fixedSource(deps.source), sourceId = jobSourceId(source.identity), policyHash = calendarHash(source);
+  const source = normalizeCalendarSeriesHorizonSourceContract(deps.source), sourceId = jobSourceId(source.identity), policyHash = calendarHash(source);
   const identity = context.execution, signal = context.signal, scopeId = source.identity.scopeId;
   if (identity.kind !== 'system' || identity.legacyCompatibility || identity.principal !== jobSourcePrincipal(sourceId)
     || !(signal instanceof AbortSignal) || context.stepIndex !== 0

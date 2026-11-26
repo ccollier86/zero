@@ -24,7 +24,7 @@ import type { CalendarSeriesHorizonEnrollment, CalendarSeriesHorizonEnrollmentOp
 import { calendarHash, calendarJson } from './validation';
 
 interface Dependencies {
-  runtime(): Pick<CalendarRuntime, 'forSeriesHorizonEnrollment' | 'readSeriesForwardSource' | 'runSeriesHorizonSlice'>;
+  runtime(): Pick<CalendarRuntime, 'forSeriesHorizonEnrollment' | 'forSeriesOwner' | 'readSeriesForwardSource' | 'runSeriesHorizonSlice'>;
   readonly jobs: Pick<JobsService, 'forSource'>;
   readonly workflows: WorkflowService;
   readonly policy: CalendarSeriesHorizonPlanningPolicy;
@@ -47,6 +47,37 @@ export function createCalendarSeriesHorizonIntegration(deps: Dependencies) {
   if (!/^[a-f0-9]{64}$/.test(deps.policyGeneration) || !(deps.signal instanceof AbortSignal)) throw new CalendarError('CALENDAR_CONFIG_INVALID');
   const bridge = workflowDeferredStarts(deps.workflows);
   const policyVersion = calendarHash(['calendar-native-horizon-policy-v1', deps.policyGeneration, policy]);
+  const contract = (owner: CalendarIntegrationOwner) => {
+    const sourceId = jobSourceId(calendarSeriesHorizonSourceIdentity(owner.owner));
+    const pin = bridge.pinRegistered(bridge.system({ principal: jobSourcePrincipal(sourceId), scope: owner.scope,
+      reason: 'Fixed native Calendar horizon graph' }), CALENDAR_SERIES_HORIZON_WORKFLOW, pinInput, 1);
+    return calendarSeriesHorizonSourceContract(owner.owner, policyVersion, pin);
+  };
+  const inspect: CalendarSeriesHorizonCoordinatorLane['inspect'] = async (owner, selection, admitted) => {
+    const runtime = deps.runtime(), store = runtime.forSeriesHorizonEnrollment(owner.owner);
+    const signal = AbortSignal.any([owner.signal, admitted.signal, deps.signal]);
+    const current = () => { signal.throwIfAborted(); owner.assertCurrent(); admitted.assertCurrent(); signal.throwIfAborted(); };
+    const confirm = async () => { current(); await admitted.confirmCurrent(); current(); };
+    const noFresh = (): never => { throw new CalendarError('CALENDAR_FORBIDDEN'); };
+    current();
+    const { inspectCalendarSeriesHorizon } = await import('./series-horizon-review');
+    current();
+    return inspectCalendarSeriesHorizon({ store, openNativeEvidence: () => runtime.forSeriesOwner(owner.owner, {
+      signal, assertCurrent: current, assertFresh: noFresh,
+    }), async inspectJobs(retained) {
+      current();
+      const { inspectCalendarSeriesHorizonJobs } = await import('./series-horizon-review-jobs');
+      current();
+      const source = contract(owner);
+      // A cold, request-bound handle can only read original evidence. It is
+      // not attached to the Jobs hydrator or exposed to the investigator.
+      const jobs = deps.jobs.forSource(createTrustedJobSource({ ...source, definition: CALENDAR_SERIES_HORIZON_JOB, scope: owner.scope, signal,
+        assertOwnerCurrent: current, async confirmOwnerCurrent() { await owner.verify({ signal, assertCurrent: current }); await confirm(); },
+        assertEligible: noFresh, confirmEligible: noFresh }));
+      return inspectCalendarSeriesHorizonJobs({ jobs, source, scope: owner.scope,
+        inspectInstance: (id, scope) => deps.workflows.getInstance(id, scope) }, retained, { signal, assertCurrent: current });
+    } }, selection, { signal, assertCurrent: current, confirmCurrent: confirm });
+  };
   const bind = (owner: CalendarIntegrationOwner, state: {
     readonly signal: AbortSignal; assertCurrent(): void; assertFresh(): void;
   }) => {
@@ -55,9 +86,7 @@ export function createCalendarSeriesHorizonIntegration(deps: Dependencies) {
     const current = () => { lifetime.throwIfAborted(); owner.assertCurrent(); state.assertCurrent(); store.assertCurrent(); lifetime.throwIfAborted(); };
     const fresh = () => { current(); state.assertFresh(); current(); };
     current();
-    const pin = bridge.pinRegistered(bridge.system({ principal: jobSourcePrincipal(sourceId), scope: owner.scope,
-      reason: 'Fixed native Calendar horizon graph' }), CALENDAR_SERIES_HORIZON_WORKFLOW, pinInput, 1);
-    const source = calendarSeriesHorizonSourceContract(owner.owner, policyVersion, pin);
+    const source = contract(owner), pin = source.workflow;
     const activationKey = calendarHash(['calendar-horizon-activate-v1', sourceId, calendarHash(source)]);
     const handle = deps.jobs.forSource(createTrustedJobSource({ ...source, definition: CALENDAR_SERIES_HORIZON_JOB, scope: owner.scope, signal: lifetime,
       assertOwnerCurrent: current, async confirmOwnerCurrent() { await owner.verify({ signal: lifetime, assertCurrent: current }); current(); },
@@ -160,6 +189,6 @@ export function createCalendarSeriesHorizonIntegration(deps: Dependencies) {
   };
   return Object.freeze({
     policyVersion,
-    lane: Object.freeze({ leadMs: policy.leadMs, bind } satisfies CalendarSeriesHorizonCoordinatorLane),
+    lane: Object.freeze({ leadMs: policy.leadMs, bind, inspect } satisfies CalendarSeriesHorizonCoordinatorLane),
   });
 }

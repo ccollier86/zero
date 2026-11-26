@@ -6,6 +6,7 @@ import { calendarRealm } from '../../calendar/realm';
 import type { CalendarRuntimeOptions } from '../../calendar/runtime';
 import type { CalendarSeriesHorizonPlanningPolicy } from '../../calendar/series-horizon-enrollment';
 import { CALENDAR_SERIES_HORIZON_JOB, CALENDAR_SERIES_HORIZON_WORKFLOW, type CalendarSeriesHorizonJobResult } from '../../calendar/series-horizon-jobs';
+import { calendarSeriesHorizonReviewForAuthority, type CalendarSeriesHorizonReviewForAuthority } from '../../calendar/series-horizon-review-service';
 import type { StepContext } from '../../workflows/types';
 import { calendarHash } from '../../calendar/validation';
 import { CalendarIntegrationCoordinator } from '../../calendar/integration-coordinator';
@@ -50,6 +51,8 @@ export function withManagedCalendarHorizonJobs(config: ResolvedJobsConfig): Reso
 export interface ManagedCalendarIntegrationOwner extends CalendarObservationExecution {
   /** Private branded horizon workflow handler; absent on the ordinary profile. */
   executeHorizon?(context: StepContext): Promise<CalendarSeriesHorizonJobResult>;
+  /** Private, current-scope manager observation. No browser/request route. */
+  horizonReviewForAuthority?(request: CalendarAuthority): CalendarSeriesHorizonReviewForAuthority;
   readonly coordinator: CalendarIntegrationCoordinator;
   /** Private native controls only; NOT a request provider or public route. */
   readonly operations: CalendarIntegrationNativeOperations;
@@ -196,7 +199,9 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
           accept: (context, operation) => runManagedCalendarOperatorAcceptance(prepared.logging, authority, context, operation) });
       },
       execute: (context: Parameters<CalendarObservationExecution['execute']>[0]) => selected.execute(context),
-      ...(horizon ? { executeHorizon: (context: StepContext) => selected.executeHorizon(context) } : {}),
+      ...(horizon ? { executeHorizon: (context: StepContext) => selected.executeHorizon(context),
+        horizonReviewForAuthority: (request: CalendarAuthority) => calendarSeriesHorizonReviewForAuthority(selected,
+          createManagedCalendarOperatorAuthority(runtime, request, prepared.logging), calendarConfig, signal) } : {}),
       async start(scheduler: SchedulerService) {
         const assertPublished = () => {
           if (runtime.get(ZERO_WORKFLOW_SERVICE) !== workflows) throw new CalendarError('CALENDAR_NOT_READY');

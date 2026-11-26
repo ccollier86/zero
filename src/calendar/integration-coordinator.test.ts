@@ -52,6 +52,7 @@ function scheduler() {
 
 async function fixture(options: { tenancy?: 'single' | 'multi'; maxOwners?: number; commitHints?: boolean; nativeJobsWriter?: boolean;
   catalog?: true;
+  horizons?: CalendarIntegrationCoordinatorOptions['horizons'];
   refreshWake?: CalendarIntegrationCoordinatorOptions['refreshWake'];
   beforeJobsRead?: (operation: MemoryJobsOperation) => void | Promise<void>;
   beforeJobsWrite?: (operation: MemoryJobsOperation) => void | Promise<void>;
@@ -106,6 +107,7 @@ async function fixture(options: { tenancy?: 'single' | 'multi'; maxOwners?: numb
         jobs: { forSource(source) { capabilityCalls++; expect(calendar.stats().activeLeases).toBe(0); const client = jobs!.service.forSource(source); clients.push(client); return client; },
           tryDetachSources: (handles, ids) => jobs!.service.tryDetachSources(handles, ids) },
         ...(wakeCatalog ? { wakeCatalog: () => wakeCatalog! } : {}),
+        ...(options.horizons ? { horizons: options.horizons } : {}),
         inspect: (id, scope) => jobs!.workflows.getInstance(id, scope), now: () => jobs!.now(),
         refreshWake: options.refreshWake ?? (wakeCatalog ? (record, failure) => calendar.runtime.refreshIntegrationWake(record, failure) : undefined),
       });
@@ -939,6 +941,32 @@ test('native inspection is existing-only and never hydrates an owner, pins a gra
     const cancelled = new AbortController(); cancelled.abort(new Error('pre-aborted-inspection'));
     await expect(cold.inspect(f.session.scope, { signal: cancelled.signal })).rejects.toThrow('pre-aborted-inspection');
     expect(cold.diagnostics().retainedOwners).toBe(0); expect(f.calendar.stats().activeLeases).toBe(0);
+  } finally { await f.close(); }
+});
+
+test('targeted horizon review proves an existing owner without binding the intake lane', async () => {
+  let reviews = 0, authorityLive = true;
+  const revoked = new Error('synthetic review authority revoked');
+  const f = await fixture({ tenancy: 'multi', catalog: true, horizons: {
+    leadMs: 7 * 86_400_000, bind() { throw new Error('Review must not bind a horizon intake cell.'); },
+    async inspect(_owner, selection, options) {
+      expect(selection).toEqual({ seriesId: 'series-a', runId: 'original-run' });
+      options.assertCurrent(); reviews++; return null;
+    },
+  } });
+  try {
+    const scope = f.session.scope, before = f.counters();
+    expect(await f.coordinator.inspectHorizon(trustedSystemServiceDataScope({ scopeKind: 'tenant', tenantId: 'no-owner' }), 'series-a')).toBeNull();
+    expect(f.counters()).toEqual(before);
+    expect(await f.coordinator.inspectHorizon(scope, 'series-a', {}, 'original-run')).toBeNull();
+    expect(reviews).toBe(1); expect(f.counters()).toMatchObject({ proofs: before.proofs + 1, pinCalls: 0, discoveryCalls: 0, capabilityCalls: 0 });
+    expect(f.coordinator.diagnostics()).toMatchObject({ state: 'dormant', residentOwners: 0 });
+    f.pauseVerify(async () => { authorityLive = false; });
+    await expect(f.coordinator.inspectHorizon(scope, 'series-a', {
+      assertCurrent() { if (!authorityLive) throw revoked; },
+    }, 'original-run')).rejects.toThrow(revoked.message);
+    expect(reviews).toBe(1); expect(f.jobs.commands).toHaveLength(0); expect(f.jobs.stats().planes).toBe(0);
+    expect(f.calendar.stats().activeLeases).toBe(0);
   } finally { await f.close(); }
 });
 
