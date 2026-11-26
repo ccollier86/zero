@@ -13,6 +13,7 @@ import { assertCalendarSeriesMaterializationOwner as owner, assertCalendarSeries
   calendarSeriesMaterializationOutcome as outcome, calendarSeriesMaterializationReceiptRow as receiptRow,
   CALENDAR_SERIES_MATERIALIZATION_COUNTERS as counters, type CalendarSeriesMaterializationDeltas } from './series-materialization-writer';
 import { CalendarError, calendarCommand } from './error';
+import { assertCalendarSeriesHorizonWritable } from './series-horizon-cutoff-guard';
 import { calendarNow } from './hold-time';
 import { calendarHash as h, calendarInteger, calendarJson, calendarKey, calendarRecord } from './validation';
 import { admitCalendarBookingHardCandidate, type CalendarBookingCandidate } from './booking-admission';
@@ -87,6 +88,7 @@ function sealMaterialization(context: DatabaseWriteCommandContext, input: unknow
     const frame = verifyCalendarSeriesNativeEnvelope(context.writerPolicy, input, 'calendar.series.run.seal'), s = owner(context, frame);
     const p = calendarRecord(frame.payload, ['runId', 'expectedRevision', 'limit']), runId = calendarKey(p.runId), claim = prior(context, frame, runId, 'batch');
     if (claim.row) return outcome(frame, claim.row);
+    assertCalendarSeriesHorizonWritable(context, s, runId);
     const forward = selected === 'forward' && s.exceptionRevision > 0;
     if (selected && !forward) assertCalendarSeriesSelectedDerivationCurrent(context, s);
     const { run, head } = ownedRun(context, s, runId);
@@ -186,6 +188,7 @@ function publishMaterialization(context: DatabaseWriteCommandContext, input: unk
     const frame = verifyCalendarSeriesNativeEnvelope(context.writerPolicy, input, 'calendar.series.run.publish'), s = owner(context, frame);
     const p = calendarRecord(frame.payload, ['runId', 'expectedRevision']), runId = calendarKey(p.runId), claim = prior(context, frame, runId, 'publish');
     if (claim.row) return outcome(frame, claim.row);
+    assertCalendarSeriesHorizonWritable(context, s, runId);
     const forward = selected === 'forward' && s.exceptionRevision > 0;
     if (selected && !forward) assertCalendarSeriesSelectedDerivationCurrent(context, s);
     const { run, head } = ownedRun(context, s, runId);

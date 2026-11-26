@@ -7,6 +7,7 @@ import { cloneDatabaseSerializableValue, type DatabaseSerializableValue } from '
 import { stableStringify } from '../migrations/schema-snapshot';
 import type { Row } from '../sync/types';
 import { CalendarError, calendarCommand } from './error';
+import { assertCalendarSeriesHorizonWritable } from './series-horizon-cutoff-guard';
 import { calendarNow } from './hold-time';
 import { calendarHash, calendarInteger, calendarJson, calendarKey, calendarRecord, calendarScope } from './validation';
 import { normalizeCalendarTimedSeriesAuthoring } from './series-authoring';
@@ -138,6 +139,7 @@ function beginMaterialization(context: DatabaseWriteCommandContext, input: unkno
     const frame = verifyCalendarSeriesNativeEnvelope(context.writerPolicy, input, 'calendar.series.run.begin'), s = owner(context, frame);
     const r = record(frame.payload, ['runId', 'kind', 'sourcePublicationId', 'windowFromMs', 'windowUntilMs', 'nominalFrom', 'nominalUntil', 'initialProgressDigest', 'initialProjectionCheckpoint']);
     const runId = calendarKey(r.runId), claim = prior(context, frame, runId, 'batch'); if (claim.row) return outcome(frame, claim.row);
+    assertCalendarSeriesHorizonWritable(context, s, runId, r);
     const forward = selected === 'forward' && s.exceptionRevision > 0;
     if (selected && !forward) assertCalendarSeriesSelectedDerivationCurrent(context, s);
     if (forward && r.kind !== 'horizon') return reject('CALENDAR_NOT_READY');
@@ -240,6 +242,7 @@ function stageMaterialization(context: DatabaseWriteCommandContext, input: unkno
     const frame = verifyCalendarSeriesNativeEnvelope(context.writerPolicy, input, 'calendar.series.run.stage'), s = owner(context, frame);
     const p = record(frame.payload, ['kind', 'runId', 'binding', 'instructions', 'rowCount', 'originalStepKey', 'stepDigest', 'progress', 'compilationProgress', 'compilationWork']);
     const runId = calendarKey(p.runId), claim = prior(context, frame, runId, 'batch'); if (claim.row) return outcome(frame, claim.row);
+    assertCalendarSeriesHorizonWritable(context, s, runId);
     const forward = selected === 'forward' && s.exceptionRevision > 0;
     if (selected && !forward) assertCalendarSeriesSelectedDerivationCurrent(context, s);
     if (selected && calendarInteger(p.rowCount, 0, LIMIT) > CALENDAR_SERIES_SELECTED_PROJECTION_ROW_LIMIT) throw new CalendarError('CALENDAR_CAPACITY');

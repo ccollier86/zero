@@ -73,13 +73,13 @@ test('a corrupt row under a canonical key never gets trusted by its primary key 
   } finally { db.dispose(); }
 });
 
-test('namespace resolution has nine fixed point probes and no retained-history query', () => {
+test('namespace resolution has ten fixed point probes and no retained-history query', () => {
   const db = fixture();
   try {
     const probes: string[] = [];
     const read = { hasTable: (table: string) => db.hasTable(table), get: (table: string, id: string) => { probes.push(table); return db.get(table, id); } };
     const before = db.currentSeq;
-    expect(CALENDAR_HUMAN_RECEIPT_FAMILIES).toHaveLength(9);
+    expect(CALENDAR_HUMAN_RECEIPT_FAMILIES).toHaveLength(10);
     expect(readCalendarHumanKeyClaim(read, scopeId, principal, requestId)).toBeNull();
     expect(probes).toEqual(CALENDAR_HUMAN_RECEIPT_FAMILIES.map(row => row.table));
     expect(db.currentSeq).toBe(before);
@@ -101,7 +101,7 @@ test('selected-child human acceptance occupies the original key without invoking
   } finally { db.dispose(); }
 });
 
-test('a selected-child key colliding with any earlier family is corruption in either insertion order', () => {
+test('a selected-child key colliding with another family is corruption in either insertion order', () => {
   const child = '_calendar_series_child_receipts';
   for (const family of CALENDAR_HUMAN_RECEIPT_FAMILIES.filter(row => row.family !== 'series-child')) {
     for (const childFirst of [true, false]) {

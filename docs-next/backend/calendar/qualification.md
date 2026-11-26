@@ -18,6 +18,41 @@ This is feature-branch evidence, not a release certificate. No calendar backend
 archive has been selected by normal `zero-update`, and no application deployment
 or data migration is authorized by these checks.
 
+## Durable stop admission for an original recurring attempt: private 027
+
+The private native writer now has a source-local stop for one retained
+recurring window. It accepts only the exact enrolled series/run under the
+current owner, with both the enrollment revision and the observed native
+revision (or explicitly no native run). A first acceptance commits an
+immutable initiating request, a cutoff keyed to the original run, and the
+source audit fact together. The original human key returns the same receipt;
+a changed request under that key is refused.
+
+The stop and the four fresh native mutations use the same Calendar writer.
+When the stop commits first, begin, stage, seal and publish are refused.
+An unenrolled run ID cannot stand in for the stopped window. When publication
+commits first, the stop cannot change the published bookings. Accepted
+native receipt replay and exact abort/cleanup remain available. Cleanup
+continues to address only the stopped run's own working rows and claims.
+The source audit action records **stop requested**, not work completed or
+appointments canceled.
+
+This is a new fixed native realm with its own ledger identity; 001–026 are
+unchanged, and the migration rejects a populated historical Calendar series
+instead of adopting or relabeling it. The native 027 writer is exercised in
+SQLite MEMORY only. It is not selectable through managed Calendar startup,
+does not yet expose a browser route or a manager action, and does not stop a
+Jobs schedule, certify Torrent settlement, or admit a replacement.
+
+The affected five-file MEMORY sweep passed 40 of 41 tests. The remaining
+test was asserting whole-database byte equality after a refused migration;
+the migrator intentionally retains a failure event. The corrected test
+passed on rerun and proves the existing schema, applied ledger, selected
+Calendar rows and sequence are unchanged. The stop regressions include
+live staged claims, exact receipt replay, audit-outbox pressure, and a
+refusal at the final writer commit check. The no-emit TypeScript pass
+reported zero diagnostics across 2,621 files.
+
 ## Targeted recurring-window review: private 026
 
 The managed private owner can bind a current Guardian manager to

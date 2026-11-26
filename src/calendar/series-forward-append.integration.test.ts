@@ -10,6 +10,9 @@ import { runDatabaseRealmCommand, type DatabaseRealm } from '../databases/databa
 import { DatabaseRuntime } from '../databases/database-runtime';
 import { DatabaseWriterOperationEngine } from '../databases/database-writer-engine';
 import { Migrator } from '../migrations/migrator';
+import { LoggingActorSource, normalizeLoggingActorSourceBinding } from '../logging/logging-actor-source';
+import { LoggingSourceOutbox } from '../logging/logging-source-outbox';
+import { loggingContext, loggingEvent } from '../logging/test-support/logging-fixture';
 import { createPlatformSQLiteService } from '../persistence';
 import type { CalendarRequestAuthority } from './authority';
 import { CalendarError, readCalendarRejection } from './error';
@@ -45,7 +48,7 @@ const jan1 = '2030-01-01', jan2 = '2030-01-02', jan3 = '2030-01-03', jan4 = '203
 
 function fixture(options: { resources?: number; count?: number; realm?: DatabaseRealm; start?: string; until?: string } = {}) {
   const stop = new AbortController(), sqlite = createPlatformSQLiteService({ mode: 'ephemeral', emitTelemetry: false });
-  const realm = options.realm ?? forwardRealm, enrollment = realm.version === '26';
+  const realm = options.realm ?? forwardRealm, cutoff = realm.version === '27', enrollment = cutoff || realm.version === '26';
   let base: ReturnType<typeof seriesMaterializationWriterFixture> | undefined, nativeOwner: ReturnType<typeof createCalendarSeriesNativeOwner> | undefined;
   let runtime: DatabaseRuntime | undefined, engine: DatabaseWriterOperationEngine | undefined;
   const close = () => {
@@ -62,7 +65,9 @@ function fixture(options: { resources?: number; count?: number; realm?: Database
       install(db) {
         const migrator = new Migrator({ dbPath: ':memory:', database: db, createBackups: false, log() {}, migrations: realm.migrations,
           migrationTableStages: realm.migrationTableStages });
-        try { expect(migrator.run(enrollment ? '026' : '025')).toEqual(['022', '023', '024', '025', ...(enrollment ? ['026'] : [])]); } finally { migrator.dispose(); }
+        try {
+          expect(migrator.run(cutoff ? '027' : enrollment ? '026' : '025')).toEqual(['022', '023', '024', '025', ...(enrollment ? ['026'] : []), ...(cutoff ? ['027'] : [])]);
+        } finally { migrator.dispose(); }
       } });
     expect(realm.migrationChecksums.slice(0, 24)).toEqual([...calendarSeriesAdoptedEditRealm.migrationChecksums]);
     expect(f.db.query('SELECT version,checksum FROM _migrations ORDER BY version').all()).toEqual([...realm.migrationChecksums]);
@@ -189,6 +194,14 @@ function fixture(options: { resources?: number; count?: number; realm?: Database
     function refusePublish(observe: () => void) { refuseNextPublish = observe; }
     return { f, owner, rows, state, identity, child, occupancy, move, cancel, snapshot, horizon, retire, replay, refusePublish, calls, runJob, close,
       command, query, makeOwner, beforeCommit(hook?: (name: string) => void) { beforeCommit = hook; },
+      logging() {
+        const tenantId = owner.scope.tenantId;
+        const binding = normalizeLoggingActorSourceBinding({ records: false, workflow: true, policyVersion: 'calendar-horizon-stop-test',
+          scope: tenantId === null ? { kind: 'application', tenantId } : { kind: 'tenant', tenantId }, sourceQueue: { maxEvents: 1 } });
+        const outbox = new LoggingSourceOutbox(appRuntime.db, binding.sourceQueue), source = new LoggingActorSource(appRuntime.db, binding);
+        const attribution = { ...loggingContext(tenantId), actor: { kind: 'user' as const, id: f.actor.userId, sessionId: 'synthetic-stop-session', initiatorId: null } };
+        return { source, attribution, fill: () => outbox.enqueue({ ...loggingEvent('synthetic-audit-pressure', tenantId), sourceId: outbox.sourceId }) };
+      },
     };
   } catch (error) { close(); throw error; }
 }
@@ -444,6 +457,118 @@ test('native Jobs starts real Torrent slices that extend one signed 025 series a
   } finally { try { await scheduling?.close(); } finally { subject.close(); } }
 }, 90_000);
 
+for (const scenario of ['unstarted', 'staged', 'published'] as const) {
+  test('027 serializes audited stop against the original ' + scenario + ' horizon', async () => {
+    const [{ calendarSeriesHorizonCutoffRealm: realm }, { calendarSeriesHorizonEnrollmentRealm: old },
+      { CALENDAR_SERIES_HORIZON_CUTOFF_TABLES: tables }, { CALENDAR_SERIES_HORIZON_ENROLLMENT_TABLES: enrollment },
+      { calendarSeriesHorizonEnrollmentRunId }, { calendarSeriesHorizonSourceIdentity }, { jobSourceId }, transport, control] = await Promise.all([
+      import('./series-horizon-cutoff-realm'), import('./series-horizon-enrollment-realm'), import('./realm-series-horizon-cutoff-migration'),
+      import('./realm-series-horizon-enrollment-migration'), import('./series-horizon-enrollment-store'), import('./series-horizon-job-input'),
+      import('../jobs/source-model'), import('./series-native-transport'), import('./series-horizon-cutoff'),
+    ]);
+    expect(old.fingerprint).toBe('sha256:e632b812ae4ddf70ee303846eceaccb13e925b611212bcea876fc359dff3ccd4');
+    expect(realm.migrationChecksums.slice(0, -1)).toEqual([...old.migrationChecksums]);
+    const today = Date.now(), dayAfter = (n: number) => new Date(today + n * 86_400_000).toISOString().slice(0, 10);
+    const f = fixture({ realm, start: dayAfter(1) + 'T10:00:00.000', until: dayAfter(3), count: 30,
+      ...(scenario === 'staged' ? { resources: 8 } : {}) });
+    let logs: ReturnType<typeof f.logging> | undefined;
+    try {
+      const owner = f.owner.owner, seriesId = f.f.snapshot.seriesId, actor = f.f.actor, child = f.identity(dayAfter(1));
+      await f.move('027-moved', child, 1, dayAfter(1), 14);
+      const due = f.rows(enrollment.due)[0]!;
+      const runId = calendarSeriesHorizonEnrollmentRunId(owner,
+        { seriesId, headId: String(due.head_id), headRevision: Number(due.head_revision) });
+      const work = f.horizon(runId, dayAfter(3), dayAfter(17));
+      const packet = f.f.transport.sealHorizonControl(owner, transport.CALENDAR_SERIES_HORIZON_ENROLL_COMMAND,
+        cloneDatabaseSerializableValue({ input: work.job,
+          registration: { id: jobSourceId(calendarSeriesHorizonSourceIdentity(owner)), state: 'active',
+            generation: 1, revision: 1, policyHash: 'd'.repeat(64) } }));
+      const execOptions = (requestId: string) => ({ requestId, guard: f.owner.assertCurrent });
+      const name = control.CALENDAR_SERIES_HORIZON_STOP_COMMAND, queryName = control.CALENDAR_SERIES_HORIZON_STOP_RECEIPT_QUERY;
+      const receiptInput = { actor, expectedOwnerId: owner.owner_id, requestId: 'stop-current-horizon' };
+      if (scenario === 'unstarted') {
+        const absent = f.snapshot();
+        expect(() => f.command(name, cloneDatabaseSerializableValue({ ...receiptInput, seriesId, runId,
+          expectedEnrollmentRevision: 1, expectedRunRevision: null }), execOptions('unenrolled-horizon')))
+          .toThrow(expect.objectContaining({ code: 'CALENDAR_NOT_FOUND' }));
+        expect(f.snapshot()).toEqual(absent);
+      }
+      f.command(transport.CALENDAR_SERIES_HORIZON_ENROLL_COMMAND, cloneDatabaseSerializableValue(packet.envelope), execOptions(packet.transportKey));
+      if (scenario === 'staged') {
+        expect(await work.run(2)).toMatchObject({ state: 'pending', commands: 2 });
+        expect(f.rows(n.claims).some(row => row.run_id === runId)).toBe(true);
+      }
+      if (scenario === 'published') expect(await work.run()).toMatchObject({ state: 'published', cleanupPending: false });
+      const input = { ...receiptInput, seriesId, runId, expectedEnrollmentRevision: 1, expectedRunRevision: f.state(runId)?.revision ?? null };
+      const audit = logs = f.logging();
+      const stop = (value = input, transportId = 'owner-stop-actual') => audit.source.run(audit.attribution,
+        () => f.command(name, cloneDatabaseSerializableValue(value), execOptions(transportId)));
+      const read = () => f.query(queryName, cloneDatabaseSerializableValue(receiptInput));
+      const events = () => audit.source.control({}).rows.map(row => row.event);
+      const before = f.snapshot();
+      if (scenario === 'published') {
+        expect(() => stop()).toThrow(expect.objectContaining({ code: 'CALENDAR_REVISION_CONFLICT' }));
+        expect(read()).toBeNull(); expect(f.snapshot()).toEqual(before); expect(events()).toHaveLength(0);
+        return;
+      }
+      expect(() => stop({ ...input, expectedEnrollmentRevision: 2 }, 'wrong-enrollment')).toThrow(expect.objectContaining({ code: 'CALENDAR_REVISION_CONFLICT' }));
+      expect(() => stop({ ...input, actor: { ...actor, manageAll: false } }, 'not-manager')).toThrow(expect.objectContaining({ code: 'CALENDAR_FORBIDDEN' }));
+      expect(() => stop({ ...input, requestId: '027-moved' }, 'reuse-child-key')).toThrow(expect.objectContaining({ code: 'CALENDAR_INTENT_CONFLICT' }));
+      expect(f.snapshot()).toEqual(before);
+      if (scenario === 'staged') {
+        f.beforeCommit(command => {
+          if (command === name) throw new DatabaseError('DATABASE_AUTHORITY_CHANGED', 'Synthetic stop COMMIT refused.', { outcome: 'not-committed' });
+        });
+        expect(() => stop()).toThrow(expect.objectContaining({ code: 'CALENDAR_FORBIDDEN' }));
+        f.beforeCommit();
+        expect(read()).toBeNull(); expect(f.snapshot()).toEqual(before); expect(events()).toHaveLength(0);
+        audit.fill();
+        const full = f.snapshot();
+        expect(() => stop()).toThrow(expect.objectContaining({ code: 'DATABASE_BACKPRESSURE', outcome: 'not-committed' }));
+        expect(read()).toBeNull(); expect(f.snapshot()).toEqual(full);
+        expect(events().map(event => event.id)).toEqual(['synthetic-audit-pressure']);
+        audit.source.control({ acknowledge: ['synthetic-audit-pressure'] });
+      }
+      const accepted = stop();
+      expect(accepted).toEqual({ receiptId: expect.any(String), acceptedAtMs: expect.any(Number),
+        runId, seriesId, state: 'stop-requested', runRevision: input.expectedRunRevision, enrollmentRevision: 1 });
+      expect(read()).toEqual(accepted);
+      expect(stop(input, 'same-human-key-new-transport')).toEqual(accepted);
+      expect(() => stop({ ...input, expectedEnrollmentRevision: 2 }, 'different-human-intent')).toThrow(expect.objectContaining({ code: 'CALENDAR_INTENT_CONFLICT' }));
+      expect(f.rows(tables.stops)).toEqual([expect.objectContaining({ id: runId, receipt_id: (accepted as { receiptId: string }).receiptId })]);
+      expect(f.rows(tables.requests)).toHaveLength(1); expect(events()).toHaveLength(1);
+      expect(events()[0]).toMatchObject({ action: 'calendar.series.horizon.stop-requested', target: { type: 'calendar.series', id: seriesId },
+        actor: { kind: 'user', id: actor.userId, sessionId: 'synthetic-stop-session' }, outcome: 'succeeded', evidence: 'server-confirmed' });
+      const afterStop = f.snapshot();
+      if (scenario === 'unstarted') {
+        await expect(f.move(receiptInput.requestId, child, 2, dayAfter(1), 15)).rejects.toMatchObject({ code: 'CALENDAR_INTENT_CONFLICT' });
+        const lookalike = f.horizon('unretained-replacement-key', dayAfter(3), dayAfter(17));
+        await expect(lookalike.run(1)).rejects.toMatchObject({ code: 'CALENDAR_NOT_READY' });
+      }
+      const callCount = f.calls.length;
+      await expect(work.run(1)).rejects.toMatchObject({ code: 'CALENDAR_POLICY_STALE' });
+      expect(f.calls.slice(callCount).map(call => call.name)).toEqual([scenario === 'staged' ? STAGE : BEGIN]);
+      expect(f.snapshot()).toEqual(afterStop);
+      if (scenario === 'staged') {
+        const source = captureCalendarSeriesCompilationSource(work.snapshot, limits);
+        for (const op of ['calendar.series.run.seal', PUBLISH] as const) {
+          const forbidden = f.f.transport.sealSource(source, op, 'stopped-' + op, cloneDatabaseSerializableValue({ runId,
+            expectedRevision: Number(input.expectedRunRevision), ...(op === PUBLISH ? {} : { limit: 128 }) }));
+          expect(() => f.command(op, cloneDatabaseSerializableValue(forbidden.envelope), execOptions(forbidden.transportKey)))
+            .toThrow(expect.objectContaining({ code: 'CALENDAR_POLICY_STALE' }));
+        }
+        expect(f.snapshot()).toEqual(afterStop);
+        f.replay(BEGIN, runId); f.replay(STAGE, runId);
+        expect(await f.retire(runId)).toMatchObject({ state: 'aborted', cleanupPending: false });
+        expect(f.rows(n.claims).some(row => row.run_id === runId)).toBe(false);
+        expect(read()).toEqual(accepted);
+      } else expect(f.state(runId)).toBeNull();
+      expect(f.child(child)).toMatchObject({ booking: { interval: { startAt: slot(dayAfter(1), 14) } } });
+      expect(f.f.db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+    } finally { try { logs?.source.close(); } finally { f.close(); } }
+  }, 90_000);
+}
+
 test('026 retains and inspects a signed enrollment through lost mapping, running Torrent, and publication on restart', async () => {
   const [{ memorySourceJobsFixture, untilMemoryJobs }, { calendarSeriesHorizonEnrollmentRealm }, { createCalendarSeriesHorizonIntegration },
     { CALENDAR_SERIES_HORIZON_ENROLLMENT_TABLES: tables }, control, horizon] = await Promise.all([
@@ -581,5 +706,22 @@ test('026 retains and inspects a signed enrollment through lost mapping, running
     expect(subject.rows(n.claims)).toEqual([]);
     expect(subject.child(before)).toMatchObject({ booking: { interval: { startAt: slot(days(1), 14) } } });
     expect(subject.f.db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+    const { calendarSeriesHorizonCutoffRealm: successor } = await import('./series-horizon-cutoff-realm');
+    const readOldSource = () => ({
+      schema: subject.f.db.query('SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY name').all(),
+      applied: subject.f.db.query('SELECT * FROM _migrations ORDER BY version').all(),
+      rows: [tables.due, tables.intents, tables.dispatch, n.continuationHeads, n.receipts, c.heads].map(subject.rows),
+      sequence: subject.snapshot().seq,
+    });
+    const unchanged = readOldSource();
+    const migrator = new Migrator({ dbPath: ':memory:', database: subject.f.db, createBackups: false, log() {},
+      migrations: successor.migrations, migrationTableStages: successor.migrationTableStages });
+    try {
+      expect(() => migrator.run('027')).toThrow();
+      expect(subject.f.db.query("SELECT 1 FROM _migrations WHERE version='027'").get()).toBeNull();
+      expect(subject.f.db.query("SELECT 1 FROM sqlite_schema WHERE name GLOB '_calendar_series_cutoff_*'").get()).toBeNull();
+      expect(migrator.status().find(row => row.version === '027')).toMatchObject({ applied: false, lastStatus: 'failed' });
+      expect(readOldSource()).toEqual(unchanged);
+    } finally { migrator.dispose(); }
   } finally { execution.resolve(); try { await scheduling?.close(); } finally { subject.close(); } }
 }, 90_000);

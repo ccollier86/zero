@@ -102,6 +102,8 @@ export const calendarSeriesChildEditReceiptBatchId = (id: string) => childBatchI
 const field = (value: unknown) => calendarKey(value);
 
 const RECEIPT_TABLES = new Set<string>(CALENDAR_HUMAN_RECEIPT_FAMILIES.map(family => family.table));
+const CUTOFF_RECEIPTS = '_calendar_series_cutoff_requests';
+const readReceiptTable = (table: string, cutoff: boolean) => RECEIPT_TABLES.has(table) && (table !== CUTOFF_RECEIPTS || cutoff);
 const EDIT_READ_TABLES = new Set([...RECEIPT_TABLES, '_calendar_owner', 'calendar_series', '_calendar_series_generations',
   '_calendar_series_grants', c.views, e.declarations, c.changes, c.publications, c.variants, c.batches, c.grants]);
 function editReadLookup(context: DatabaseReadQueryContext): Lookup {
@@ -173,18 +175,18 @@ function editRequestFromRead(input: unknown, mode: typeof CALENDAR_SERIES_CHILD_
   const request = normalizeCalendarSeriesChildEditRequest(r.edit, () => ({ scopeId: actor.scopeId, principal: actor.principal, requestId: calendarKey(r.requestId) }));
   return { r, actor, owner, request };
 }
-export function readCalendarSeriesChildEditReceipt(context: DatabaseReadQueryContext, input: unknown): CalendarSeriesChildEditReceipt | null {
+export function readCalendarSeriesChildEditReceipt(context: DatabaseReadQueryContext, input: unknown, cutoff = false): CalendarSeriesChildEditReceipt | null {
   const { actor, owner, request } = editRequestFromRead(input, CALENDAR_SERIES_CHILD_EDIT_RECEIPT);
   const get = editReadLookup(context); assertPlacement(get, owner);
-  return originalEditOutcome(get, request, actor.userId, table => RECEIPT_TABLES.has(table), () => {
+  return originalEditOutcome(get, request, actor.userId, table => readReceiptTable(table, cutoff), () => {
     readCalendarSeriesChildManageTarget(context, { actor, id: request.intent.appointmentId });
   });
 }
 export function preflightCalendarSeriesChildEdit(context: DatabaseReadQueryContext, input: unknown,
-  inspectAttachment?: ResolveAttachment<DatabaseReadQueryContext>): CalendarSeriesChildEditPreflight {
+  inspectAttachment?: ResolveAttachment<DatabaseReadQueryContext>, cutoff = false): CalendarSeriesChildEditPreflight {
   const { r, actor, owner, request } = editRequestFromRead(input, CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT, inspectAttachment !== undefined);
   const get = editReadLookup(context); assertPlacement(get, owner);
-  const prior = originalEditOutcome(get, request, actor.userId, table => RECEIPT_TABLES.has(table),
+  const prior = originalEditOutcome(get, request, actor.userId, table => readReceiptTable(table, cutoff),
     () => { readCalendarSeriesChildManageTarget(context, { actor, id: request.intent.appointmentId }); });
   if (prior) return Object.freeze({ kind: 'accepted', receipt: prior });
   const plan = admitFreshCalendarSeriesChildEdit(context, actor, request, calendarSeriesChildEditLimits(r.limits));
