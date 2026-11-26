@@ -14,7 +14,7 @@ import { calendarHash, calendarInteger, calendarJson, calendarKey, calendarRecor
 
 export type CalendarSeriesHorizonWorkerOutcome =
   | Readonly<{ state: 'advanced' | 'published' | 'aborted' | 'source-complete' }>
-  | Readonly<{ state: 'needs-review'; reason: 'stale' | 'expired' | 'blocked' | 'slice-limit'; cleanupPending?: true }>;
+  | Readonly<{ state: 'needs-review'; reason: 'stale' | 'expired' | 'blocked' | 'slice-limit' | 'operator-stop'; cleanupPending?: true }>;
 
 type AcceptedSchedule = Readonly<{ slice: number; createAccepted: true; scheduleId: string; scheduleControl: 'active' | 'paused' | 'cancelled' }>;
 type AcceptedStart = Readonly<{ occurrenceId: string; instanceId: string }>;
@@ -53,7 +53,7 @@ function workerOutcome(output: unknown, input: CalendarSeriesHorizonJobInput): C
       return Object.freeze({ state });
     }
     if (state !== 'needs-review' || (cleanup !== undefined && cleanup !== true)
-      || (reason !== 'stale' && reason !== 'expired' && reason !== 'blocked' && reason !== 'slice-limit')
+      || (reason !== 'stale' && reason !== 'expired' && reason !== 'blocked' && reason !== 'slice-limit' && reason !== 'operator-stop')
       || reason === 'slice-limit' && (cleanup !== undefined || input.slice + 1 !== CALENDAR_SERIES_HORIZON_MAX_SLICES)) return invalid();
     return Object.freeze({ state, reason, ...(cleanup === true ? { cleanupPending: true as const } : {}) });
   } catch { return invalid(); }

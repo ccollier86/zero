@@ -20,6 +20,7 @@ export interface CalendarSeriesHorizonReview {
     readonly expiresAtMs: number;
     readonly nextAtMs: CalendarSeriesHorizonEnrollment['nextAtMs'];
     readonly reviewCode: CalendarSeriesHorizonEnrollment['reviewCode'];
+    readonly cutoff?: CalendarSeriesHorizonEnrollment['cutoff'];
   };
   readonly materialization: null | {
     /** 'not-observed' does not certify that no commit could still happen. */

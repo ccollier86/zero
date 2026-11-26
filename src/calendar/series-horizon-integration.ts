@@ -30,6 +30,8 @@ interface Dependencies {
   readonly policy: CalendarSeriesHorizonPlanningPolicy;
   readonly policyGeneration: string;
   readonly signal: AbortSignal;
+  /** A closed managed 027 profile, not an authored Jobs option. */
+  readonly cutoffs?: true;
   now?(): number;
 }
 const pinInput = normalizeCalendarSeriesHorizonJobInput({
@@ -77,6 +79,60 @@ export function createCalendarSeriesHorizonIntegration(deps: Dependencies) {
       return inspectCalendarSeriesHorizonJobs({ jobs, source, scope: owner.scope,
         inspectInstance: (id, scope) => deps.workflows.getInstance(id, scope) }, retained, { signal, assertCurrent: current });
     } }, selection, { signal, assertCurrent: current, confirmCurrent: confirm });
+  };
+  const recover: NonNullable<CalendarSeriesHorizonCoordinatorLane['recover']> = async (owner, selection, admitted) => {
+    if (!deps.cutoffs) throw new CalendarError('CALENDAR_NOT_READY');
+    const runtime = deps.runtime(), store = runtime.forSeriesHorizonEnrollment(owner.owner), { signal } = admitted;
+    const confirm = async () => { admitted.assertCurrent(); await admitted.confirmCurrent(); admitted.assertCurrent(); };
+    const noFresh = (): never => { throw new CalendarError('CALENDAR_FORBIDDEN'); };
+    const retained = await store.read<CalendarSeriesHorizonEnrollment | null>({ kind: 'intent', runId: selection.runId }, admitted);
+    await confirm();
+    if (!retained || retained.input.seriesId !== selection.seriesId) throw new CalendarError('CALENDAR_NOT_FOUND');
+    if (!retained.cutoff || retained.input.window.runId !== selection.runId) throw new CalendarError('CALENDAR_REVISION_CONFLICT');
+    const { settleStoppedCalendarSeriesHorizon } = await import('./series-horizon-task');
+    const source = contract(owner), { inspectCalendarSeriesHorizonJobs } = await import('./series-horizon-review-jobs');
+    await confirm();
+    if (retained.registration.id !== jobSourceId(source.identity) || retained.registration.policyHash !== calendarHash(source)) {
+      throw new CalendarError('CALENDAR_INTENT_CONFLICT');
+    }
+    const native = runtime.forSeriesOwner(owner.owner, { signal, assertCurrent: admitted.assertCurrent, assertFresh: noFresh });
+    let calendar;
+    try { calendar = await settleStoppedCalendarSeriesHorizon(native, retained.input); }
+    finally { native.close(); }
+    await confirm();
+    const jobs = deps.jobs.forSource(createTrustedJobSource({ ...source, definition: CALENDAR_SERIES_HORIZON_JOB, scope: owner.scope, signal,
+      assertOwnerCurrent: admitted.assertCurrent,
+      async confirmOwnerCurrent() { await owner.verify({ signal, assertCurrent: admitted.assertCurrent }); await confirm(); },
+      assertEligible: noFresh, confirmEligible: noFresh }));
+    const observe = () => inspectCalendarSeriesHorizonJobs({ jobs, source, scope: owner.scope,
+      inspectInstance: (id, scope) => deps.workflows.getInstance(id, scope) }, retained, admitted);
+    const before = await observe(); await confirm();
+    for (const slice of before) {
+      if (!slice.createAccepted || slice.scheduleControl !== 'active') continue;
+      try {
+        const receipt = await jobs.schedules.cancel(slice.scheduleId, { expectedRevision: 1, signal,
+          idempotencyKey: calendarHash(['calendar-operator-stop-jobs-v1', retained.cutoff.receiptId, selection.runId, slice.slice]) });
+        if (receipt.id !== slice.scheduleId || receipt.control !== 'cancelled' || receipt.revision !== 2
+          || receipt.sourceId !== retained.registration.id || receipt.policyGeneration !== retained.registration.generation || receipt.generation !== 1) {
+          throw new CalendarError('CALENDAR_INTENT_CONFLICT');
+        }
+      } catch (error) {
+        await confirm();
+        if (!(error instanceof JobsError) || error.code !== 'JOBS_REVISION_CONFLICT' && error.code !== 'JOBS_OUTCOME_UNKNOWN') throw error;
+        const observed = (await observe()).find(value => value.slice === slice.slice); await confirm();
+        if (!observed?.createAccepted || observed.scheduleId !== slice.scheduleId || observed.scheduleControl !== 'cancelled') {
+          throw new CalendarError('CALENDAR_OUTCOME_UNKNOWN');
+        }
+      }
+      await confirm();
+    }
+    const after = await observe(); await confirm();
+    const schedules = after.filter(slice => slice.createAccepted), started = schedules.filter(slice => slice.instanceId);
+    return Object.freeze({ ...selection, calendar, jobs: Object.freeze({ observed: schedules.length,
+      cancelled: schedules.filter(slice => slice.scheduleControl === 'cancelled').length, started: started.length,
+      logicalUnsettled: started.filter(slice => slice.workflowStatus !== 'completed' && slice.workflowStatus !== 'cancelled' && slice.workflowStatus !== 'failed').length,
+      physicalSettlement: 'unverified' as const }),
+      retry: 'not-approved' });
   };
   const bind = (owner: CalendarIntegrationOwner, state: {
     readonly signal: AbortSignal; assertCurrent(): void; assertFresh(): void;
@@ -135,6 +191,23 @@ export function createCalendarSeriesHorizonIntegration(deps: Dependencies) {
         || original.registration.policyHash !== policyHash) return notReady();
       return original;
     };
+    const stopAwareSchedules: SourceJobs['schedules'] = !deps.cutoffs ? handle.schedules : { ...handle.schedules, async create(input, controls) {
+      const admitted = options(controls.signal ?? lifetime, fresh);
+      const retained = await proveIntent(normalizeCalendarSeriesHorizonJobInput(input.input), admitted);
+      if (retained.cutoff) throw new CalendarError('CALENDAR_POLICY_STALE');
+      admitted.assertCurrent();
+      // A cross-file create already in flight can still land. Never use this
+      // precheck as physical settlement or as permission for a new attempt.
+      return handle.schedules.create(input, controls);
+    } };
+    const workerStop = async (work: CalendarSeriesHorizonJobInput, attempt: Parameters<CalendarRuntime['runSeriesHorizonSlice']>[2]) => {
+      const { settleStoppedCalendarSeriesHorizon } = await import('./series-horizon-task');
+      const native = runtime.forSeriesOwner(owner.owner, { ...attempt, assertFresh: () => { throw new CalendarError('CALENDAR_POLICY_STALE'); } });
+      try {
+        const result = await settleStoppedCalendarSeriesHorizon(native, work);
+        return { state: 'needs-review' as const, reason: 'operator-stop' as const, ...(result === 'cleanup-pending' ? { cleanupPending: true as const } : {}) };
+      } finally { native.close(); }
+    };
     return Object.freeze({
       sourceId, jobs: handle,
       async run(signal: AbortSignal) {
@@ -144,7 +217,7 @@ export function createCalendarSeriesHorizonIntegration(deps: Dependencies) {
         admitted.assertCurrent();
         if (next === null || next > clock()) return;
         await ensure(admitted);
-        return runCalendarSeriesHorizonEnrollmentTurn({ store, jobs: handle, policy, now: clock,
+        return runCalendarSeriesHorizonEnrollmentTurn({ store, jobs: { ...handle, schedules: stopAwareSchedules }, policy, now: clock,
           readForward: (window, opts) => runtime.readSeriesForwardSource(owner.owner, window, opts),
         }, { signal: admitted.signal });
       },
@@ -155,6 +228,7 @@ export function createCalendarSeriesHorizonIntegration(deps: Dependencies) {
           || admission.definitionVersion !== CALENDAR_SERIES_HORIZON_JOB.version || admission.definitionHash !== CALENDAR_SERIES_HORIZON_JOB.fingerprint
           || admission.source?.id !== sourceId || admission.source.policyHash !== policyHash || !equal(admission.workflow, pin)) return notReady();
         const work = normalizeCalendarSeriesHorizonJobInput(admission.input), retained = await proveIntent(work, admitted);
+        if (retained.cutoff) return false;
         const currentRegistration = requireRegistration(await handle.registration.get());
         admitted.assertCurrent();
         if (!equal(currentRegistration, retained.registration) || currentRegistration.generation !== admission.source.generation
@@ -176,12 +250,20 @@ export function createCalendarSeriesHorizonIntegration(deps: Dependencies) {
           // cell handle; a workflow must never activate a replacement source.
           if (!handle.hydration?.inspect().attached) await attach(requireRegistration(await handle.registration.get()), admitted);
           admitted.assertCurrent();
-          return handle.schedules.create(...args);
+          return stopAwareSchedules.create(...args);
         } };
         return executeCalendarSeriesHorizonJob({ source, jobs: { ...handle, schedules }, inspect: (id, scope) => deps.workflows.getInstance(id, scope),
+          ...(deps.cutoffs ? { isStopped: async (work: CalendarSeriesHorizonJobInput, signal: AbortSignal) =>
+            (await proveIntent(work, options(signal))).cutoff !== undefined } : {}),
           assertCurrent: current, assertFresh: fresh, now: clock, async run(work, attempt) {
-            await proveIntent(work, options(attempt.signal, attempt.assertCurrent));
-            return runtime.runSeriesHorizonSlice(owner.owner, work, attempt);
+            const admitted = options(attempt.signal, attempt.assertCurrent);
+            if ((await proveIntent(work, admitted)).cutoff) return workerStop(work, attempt);
+            try { return await runtime.runSeriesHorizonSlice(owner.owner, work, attempt); }
+            catch (error) {
+              if (error instanceof CalendarError && error.code === 'CALENDAR_POLICY_STALE' && deps.cutoffs
+                && (await proveIntent(work, admitted)).cutoff) return workerStop(work, attempt);
+              throw error;
+            }
           },
         }, context);
       },
@@ -189,6 +271,6 @@ export function createCalendarSeriesHorizonIntegration(deps: Dependencies) {
   };
   return Object.freeze({
     policyVersion,
-    lane: Object.freeze({ leadMs: policy.leadMs, bind, inspect } satisfies CalendarSeriesHorizonCoordinatorLane),
+    lane: Object.freeze({ leadMs: policy.leadMs, bind, inspect, ...(deps.cutoffs ? { recover } : {}) } satisfies CalendarSeriesHorizonCoordinatorLane),
   });
 }

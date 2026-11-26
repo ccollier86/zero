@@ -114,7 +114,7 @@ function fixture(options: { resources?: number; count?: number; realm?: Database
     const ownerCurrent = (current: typeof f.ownerRecord) => { expect(current).toEqual(f.ownerRecord); };
     const policyCurrent = (generation: string) => { expect(generation).toBe(f.snapshot.policyGeneration); };
     const makeOwner = (attempt?: CalendarSeriesNativeAttemptAuthority) => createCalendarSeriesNativeOwner({
-      profile: enrollment ? 'horizon-enrollment-v1' : 'forward-child-append-v1', owner: f.ownerRecord,
+      profile: cutoff ? 'horizon-cutoff-v1' : enrollment ? 'horizon-enrollment-v1' : 'forward-child-append-v1', owner: f.ownerRecord,
       transport: f.transport, signal: stop.signal, assertOwnerCurrent: ownerCurrent,
       assertSeriesPolicyCurrent: (_scope, value) => policyCurrent(value),
       ...(attempt ? { attempt } : {}),
@@ -569,15 +569,18 @@ for (const scenario of ['unstarted', 'staged', 'published'] as const) {
   }, 90_000);
 }
 
-test('026 retains and inspects a signed enrollment through lost mapping, running Torrent, and publication on restart', async () => {
+for (const mode of ['026-restart', '027-stop-running', '027-stop-during-create'] as const) test(mode + ' reconciles the original signed Jobs and Torrent horizon', async () => {
   const [{ memorySourceJobsFixture, untilMemoryJobs }, { calendarSeriesHorizonEnrollmentRealm }, { createCalendarSeriesHorizonIntegration },
     { CALENDAR_SERIES_HORIZON_ENROLLMENT_TABLES: tables }, control, horizon] = await Promise.all([
     import('../jobs/test-support/memory-source-fixture'), import('./series-horizon-enrollment-realm'), import('./series-horizon-integration'),
     import('./realm-series-horizon-enrollment-migration'), import('./series-native-transport'), import('./series-horizon-jobs'),
   ]);
+  const useCutoff = mode !== '026-restart', { calendarSeriesHorizonCutoffRealm } = await import('./series-horizon-cutoff-realm');
+  const realm = useCutoff ? calendarSeriesHorizonCutoffRealm : calendarSeriesHorizonEnrollmentRealm;
   const today = Date.now(), days = (n: number) => new Date(today + n * 86_400_000).toISOString().slice(0, 10);
-  const subject = fixture({ realm: calendarSeriesHorizonEnrollmentRealm, start: days(1) + 'T10:00:00.000', until: days(3), resources: 8, count: 30 });
-  const execution = Promise.withResolvers<void>();
+  const subject = fixture({ realm, start: days(1) + 'T10:00:00.000', until: days(3), resources: 8, count: 30 });
+  const execution = Promise.withResolvers<void>(), insideCreate = Promise.withResolvers<void>(), continueCreate = Promise.withResolvers<void>();
+  let intake: Promise<unknown> | undefined;
   let scheduling: Awaited<ReturnType<typeof memorySourceJobsFixture>> | undefined;
   try {
     const record = subject.owner.owner, scope = subject.owner.scope, signal = subject.owner.signal;
@@ -611,19 +614,21 @@ test('026 retains and inspects a signed enrollment through lost mapping, running
     let execute: Parameters<typeof horizon.registerCalendarSeriesHorizonWorkflow>[1] | undefined;
     const memory = scheduling = await memorySourceJobsFixture({ tenancy: 'multi', nativeWriter: true, definition: horizon.CALENDAR_SERIES_HORIZON_JOB,
       registerWorkflow(registry) { horizon.registerCalendarSeriesHorizonWorkflow(registry, context => execute!(context)); },
-      beforeWrite(operation) {
+      async beforeWrite(operation) {
         if (operation.name === 'jobs.source.schedule.create') expect(subject.rows(tables.intents)).toHaveLength(1);
+        if (operation.name === 'jobs.source.schedule.create' && mode === '027-stop-during-create') { insideCreate.resolve(); await continueCreate.promise; }
       },
     });
     memory.advance(Date.now() - memory.now());
     const integration = createCalendarSeriesHorizonIntegration({ signal, jobs: { forSource: cap => memory.service.forSource(cap) }, workflows: memory.workflows,
       policyGeneration: subject.f.snapshot.policyGeneration, policy: { leadMs: 7 * 86_400_000, windowDays: 14, ttlMs: 600_000, retryMs: 1000 },
+      ...(useCutoff ? { cutoffs: true as const } : {}),
       runtime: () => ({ forSeriesHorizonEnrollment: () => store,
         forSeriesOwner: (_owner, attempt) => subject.makeOwner(attempt),
         async readSeriesForwardSource(_owner, window, opts) {
           opts.assertCurrent();
           return subject.query(CALENDAR_SERIES_FORWARD_SOURCE_QUERY, calendarSeriesForwardSourceProjectionInput(record,
-            subject.f.snapshot.policyGeneration, window, calendarSeriesHorizonEnrollmentRealm.fingerprint)) as unknown as CalendarSeriesForwardPublishedSourceSnapshot;
+            subject.f.snapshot.policyGeneration, window, realm.fingerprint)) as unknown as CalendarSeriesForwardPublishedSourceSnapshot;
         },
         runSeriesHorizonSlice: (_owner, input, authority) => subject.runJob(input, { authority }),
       }),
@@ -633,6 +638,12 @@ test('026 retains and inspects a signed enrollment through lost mapping, running
     execute = async context => { await execution.promise; return lane.execute(context); };
     const review = (runId?: string, seriesId = subject.f.snapshot.seriesId) => integration.lane.inspect(owner,
       { seriesId, ...(runId === undefined ? {} : { runId }) }, { signal, assertCurrent: owner.assertCurrent, async confirmCurrent() {} });
+    const stopRun = (work: CalendarSeriesHorizonJobInput) => subject.command('calendar.series.horizon.stop',
+      cloneDatabaseSerializableValue({ actor: subject.f.actor, expectedOwnerId: record.owner_id, requestId: 'runtime-stop',
+        seriesId: work.seriesId, runId: work.window.runId, expectedEnrollmentRevision: 1, expectedRunRevision: null }),
+      { requestId: 'managed-stop-transport', guard: owner.assertCurrent });
+    const reconcile = (work: CalendarSeriesHorizonJobInput) => integration.lane.recover!(owner, { seriesId: work.seriesId, runId: work.window.runId },
+      { signal, assertCurrent: owner.assertCurrent, async confirmCurrent() {} });
     expect(await review()).toMatchObject({ selection: 'current-frontier', frontier: { state: 'open', runId: null },
       enrollment: null, materialization: null, jobs: [] });
     const snapshot = subject.snapshot();
@@ -645,6 +656,22 @@ test('026 retains and inspects a signed enrollment through lost mapping, running
     expect(subject.snapshot()).toEqual(snapshot);
     expect(memory.rows(scope, 'job_schedules')).toEqual([]);
     subject.beforeCommit();
+
+    if (mode === '027-stop-during-create') {
+      intake = lane.run(signal); void intake.catch(() => {});
+      await Promise.race([insideCreate.promise, intake.then(() => { throw new Error('Original Jobs create did not enter the test barrier.'); })]);
+      const work = JSON.parse(String(subject.rows(tables.intents)[0]!.input_json)) as CalendarSeriesHorizonJobInput;
+      expect(stopRun(work)).toMatchObject({ state: 'stop-requested' });
+      expect(memory.rows(scope, 'job_schedules')).toEqual([]);
+      continueCreate.resolve();
+      expect(await intake).toMatchObject({ scheduled: 0 });
+      expect(memory.rows(scope, 'job_schedules')).toHaveLength(1);
+      expect(await reconcile(work)).toMatchObject({ calendar: 'not-started', retry: 'not-approved', jobs: { observed: 1, cancelled: 1, started: 0 } });
+      await lane.run(signal);
+      expect(memory.commands.filter(op => op.name === 'jobs.source.schedule.create')).toHaveLength(1);
+      expect(subject.state(work.window.runId)).toBeNull();
+      return;
+    }
 
     refuseMapping = true;
     await expect(lane.run(signal)).rejects.toMatchObject({ code: 'CALENDAR_OUTCOME_UNKNOWN' });
@@ -680,11 +707,28 @@ test('026 retains and inspects a signed enrollment through lost mapping, running
         expect(running).toMatchObject({ materialization: { state: 'not-observed' },
           jobs: [{ createAccepted: true, instanceId: instance()!.instance_id, workflowStatus: 'running' }, { slice: 1, createAccepted: false }] });
         expect(running!.jobs[0]).not.toHaveProperty('workerOutcome');
+        if (useCutoff) {
+          expect(stopRun(work)).toMatchObject({ state: 'stop-requested' });
+          expect(await reconcile(work)).toMatchObject({ retry: 'not-approved', jobs: {
+            observed: 1, cancelled: 1, started: 1, logicalUnsettled: 1, physicalSettlement: 'unverified',
+          } });
+          expect(instance()!.status).toBe('running');
+        }
         execution.resolve();
       }
       await untilMemoryJobs(() => ['completed', 'failed', 'cancelled'].includes(String(instance()?.status)), 20_000);
       expect(instance()!.status).toBe('completed');
       const result = JSON.parse(String(instance()!.output)) as CalendarSeriesHorizonJobResult;
+      if (useCutoff) {
+        expect(result).toMatchObject({ state: 'needs-review', reason: 'operator-stop' });
+        expect(await review(work.window.runId)).toMatchObject({ enrollment: { state: 'review', reviewCode: 'operator-stop', cutoff: { receiptId: expect.any(String) } } });
+        expect(await reconcile(work)).toMatchObject({ calendar: 'not-started', retry: 'not-approved', jobs: { observed: 1, cancelled: 1, started: 1 } });
+        expect(await reconcile(work)).toMatchObject({ calendar: 'not-started', retry: 'not-approved', jobs: { observed: 1, cancelled: 1, started: 1 } });
+        expect(subject.state(work.window.runId)).toBeNull(); expect(subject.rows(n.claims)).toEqual([]);
+        expect(memory.commands.filter(op => op.name === 'jobs.source.schedule.create')).toHaveLength(1);
+        expect(memory.commands.filter(op => op.name === 'jobs.source.schedule.change')).toHaveLength(1);
+        return;
+      }
       if (slice === 0) expect(result.state).toBe('advanced');
       if (result.state !== 'advanced') { expect(result.state).toBe('published'); break; }
     }
@@ -723,5 +767,5 @@ test('026 retains and inspects a signed enrollment through lost mapping, running
       expect(migrator.status().find(row => row.version === '027')).toMatchObject({ applied: false, lastStatus: 'failed' });
       expect(readOldSource()).toEqual(unchanged);
     } finally { migrator.dispose(); }
-  } finally { execution.resolve(); try { await scheduling?.close(); } finally { subject.close(); } }
+  } finally { execution.resolve(); continueCreate.resolve(); await intake?.catch(() => undefined); try { await scheduling?.close(); } finally { subject.close(); } }
 }, 90_000);

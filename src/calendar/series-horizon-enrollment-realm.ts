@@ -57,14 +57,14 @@ const readRunFor = (fingerprint: () => string): DatabaseReadQueryHandler => (con
   if (calendarRecord(value).kind !== CALENDAR_SERIES_FORWARD_SOURCE_KIND) return prior.queries[CALENDAR_SERIES_FORWARD_SOURCE_QUERY]!(context, value);
   return readCalendarSeriesForwardSourceProjection(context, value, fingerprint()) as unknown as DatabaseSerializableValue;
 });
-const readEnrollmentFor = (fingerprint: () => string): DatabaseReadQueryHandler => (context, value) => calendarRead(() => {
+const readEnrollmentFor = (fingerprint: () => string, cutoff: boolean): DatabaseReadQueryHandler => (context, value) => calendarRead(() => {
   const r = calendarRecord(value, ['owner', 'request']);
   if (Object.keys(r).length !== 2) throw new CalendarError('CALENDAR_INPUT_INVALID');
   const owner = calendarSeriesHorizonControlOwner(r.owner, fingerprint());
   requireMarker(context.database.query<{ version: number }>(`SELECT version FROM main.${t.state} WHERE id='application'`).get());
   const local = context.database.query<{ owner_id: string; scope_id: string }>("SELECT owner_id,scope_id FROM main._calendar_owner WHERE id='application'").get();
   if (local?.scope_id !== owner.scope_id || local.owner_id !== owner.owner_id) throw new CalendarError('CALENDAR_FORBIDDEN');
-  return readCalendarSeriesHorizonEnrollment(context, owner, r.request) as unknown as DatabaseSerializableValue;
+  return readCalendarSeriesHorizonEnrollment(context, owner, r.request, cutoff) as unknown as DatabaseSerializableValue;
 });
 const command = (name: CalendarSeriesHorizonControlCommand, fingerprint: () => string) => (context: DatabaseWriteCommandContext, input: DatabaseSerializableValue) =>
   calendarCommand(() => context.db.transaction(() => {
@@ -78,7 +78,7 @@ const command = (name: CalendarSeriesHorizonControlCommand, fingerprint: () => s
 
 /** Reuse the exact 026 protocol with an explicitly fixed successor issuer.
  * No caller-provided fingerprint selects any realm or admits old owners. */
-export function calendarSeriesHorizonEnrollmentComposition(fingerprint: () => string) {
+export function calendarSeriesHorizonEnrollmentComposition(fingerprint: () => string, cutoff = false) {
   return {
     writerAdmission: admissionFor(fingerprint),
     commands: { ...prior.commands,
@@ -91,7 +91,7 @@ export function calendarSeriesHorizonEnrollmentComposition(fingerprint: () => st
       }) as unknown as DatabaseSerializableValue,
     },
     queries: { ...prior.queries, [CALENDAR_SERIES_FORWARD_SOURCE_QUERY]: readRunFor(fingerprint),
-      [CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY]: readEnrollmentFor(fingerprint) },
+      [CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY]: readEnrollmentFor(fingerprint, cutoff) },
   };
 }
 

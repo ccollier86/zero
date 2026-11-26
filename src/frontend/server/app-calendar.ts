@@ -15,6 +15,7 @@ import {
   ZERO_AUTHORIZATION_ROLE_SERVICE,
 } from '../../runtime/service-keys';
 import { CalendarRuntime, type CalendarRuntimeOptions } from '../../calendar/runtime';
+import type { CalendarSeriesHorizonProfile } from '../../calendar/series-native-profile';
 import { resolveCalendarPersistenceConfig } from '../../calendar/persistence-config';
 import { CalendarService } from '../../calendar/service';
 import { ManagedCalendarParticipantDirectory } from '../../calendar/participants-directory';
@@ -52,7 +53,7 @@ export async function prepareManagedCalendarCore(input: ManagedCalendarInput, na
   readonly closeWith?: () => Promise<void>;
   readonly integrationWake?: true;
   /** Fixed private composition, never an authored CalendarConfig setting. */
-  readonly series?: NonNullable<CalendarRuntimeOptions['series']> & { readonly profile: 'horizon-enrollment-v1' };
+  readonly series?: NonNullable<CalendarRuntimeOptions['series']> & { readonly profile: CalendarSeriesHorizonProfile };
   /** Capture exact ownership before participant/route publication can fail. */
   readonly retainProvider?: (owner: ManagedCalendarProviderOwner) => void;
 } = {}): Promise<ManagedCalendarCoreOwner | null> {

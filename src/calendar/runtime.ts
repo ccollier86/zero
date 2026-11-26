@@ -42,13 +42,15 @@ import type { DatabaseOpenAdmission } from '../databases/database-open-admission
 import { CalendarIntegrationWakeCatalog, installCalendarIntegrationWakeCatalog, type CalendarIntegrationWakeCoverage } from './integration-wake-catalog';
 import { normalizeCalendarResourceLocationPolicy } from './location-policy-model';
 import { normalizeCalendarAppointmentOverride, normalizeCalendarOverrideGrant } from './override-model';
-import { calendarSeriesNativeProfile, type CalendarSeriesNativeProfile } from './series-native-profile';
+import { calendarSeriesNativeProfile, isCalendarSeriesHorizonProfile, type CalendarSeriesNativeProfile } from './series-native-profile';
 import type { CalendarSeriesChildEditBroker } from './series-child-edit-broker';
 import type { CalendarSeriesOwnerAttachmentTransition } from './series-owner-attachment';
 import type { CalendarSeriesForwardPublishedSourceSnapshot, CalendarSeriesPublishedWindow } from './series-native-source';
 import type { CalendarSeriesHorizonAttemptAuthority, CalendarSeriesHorizonSliceResult } from './series-horizon-jobs';
 import type { CalendarSeriesHorizonJobInput } from './series-horizon-job-input';
 import type { CalendarSeriesHorizonEnrollmentOptions, CalendarSeriesHorizonEnrollmentStore } from './series-horizon-enrollment-store';
+import type { CalendarSeriesHorizonStopNative } from './series-horizon-stop-service';
+import type { CalendarSeriesHorizonStopReceipt } from './series-horizon-cutoff';
 
 type AdoptedOwnerReader = (owner: CalendarOwnerRecord, expected?: CalendarSeriesOwnerAttachmentTransition) => CalendarSeriesOwnerAttachmentTransition | null;
 
@@ -120,7 +122,8 @@ export class CalendarRuntime implements CalendarServiceBroker {
     // The fixed native profile must use its matching source actor and actual
     // durable SYSTEM revision fence; a callback-only fallback is not supported.
     const profile = options.series ? calendarSeriesNativeProfile(options.series.profile) : null;
-    const realm = profile?.id === 'horizon-enrollment-v1' ? (await import('./series-horizon-enrollment-realm')).calendarSeriesHorizonEnrollmentRealm
+    const realm = profile?.id === 'horizon-cutoff-v1' ? (await import('./series-horizon-cutoff-realm')).calendarSeriesHorizonCutoffRealm
+      : profile?.id === 'horizon-enrollment-v1' ? (await import('./series-horizon-enrollment-realm')).calendarSeriesHorizonEnrollmentRealm
       : profile?.id === 'forward-child-append-v1' ? (await import('./series-forward-append-realm')).calendarSeriesForwardAppendRealm
       : profile?.id === 'adopted-child-edits-v1' ? (await import('./series-adopted-edit-realm')).calendarSeriesAdoptedEditRealm
       : profile?.id === 'single-child-edits-v1' ? (await import('./series-child-edit-realm')).calendarSeriesChildEditRealm
@@ -131,13 +134,13 @@ export class CalendarRuntime implements CalendarServiceBroker {
       if (!options.authority.actorContext || binding.realmFingerprint !== realm.fingerprint
         || binding.rootHash !== calendarHash(canonicalDatabaseRootIdentity(options.config.rootDirectory))
         || options.persistence.defaultActorEntrypoint !== null && !options.persistence.defaultActorEntrypoint.endsWith('/' + profile!.actorEntrypoint)
-        || (profile?.id === 'single-child-edits-v1' || profile?.id === 'adopted-child-edits-v1' || profile?.id === 'forward-child-append-v1' || profile?.id === 'horizon-enrollment-v1')
+        || (profile?.id === 'single-child-edits-v1' || profile?.id === 'adopted-child-edits-v1' || profile?.id === 'forward-child-append-v1' || isCalendarSeriesHorizonProfile(profile?.id))
           && options.persistence.defaultActorEntrypoint === null) {
         throw new CalendarError('CALENDAR_CONFIG_INVALID');
       }
     }
     if (options.persistence.defaultActorEntrypoint && !existsSync(options.persistence.defaultActorEntrypoint)) throw new CalendarError('CALENDAR_NOT_READY');
-    if (profile?.id === 'adopted-child-edits-v1' || profile?.id === 'forward-child-append-v1' || profile?.id === 'horizon-enrollment-v1') {
+    if (profile?.id === 'adopted-child-edits-v1' || profile?.id === 'forward-child-append-v1' || isCalendarSeriesHorizonProfile(profile?.id)) {
       options.authority.actorContext!.assertSystemHandle(options.system);
       assertDatabaseFileAuthorityCommitAdmission(options.system, options.authority.coordinator);
     }
@@ -404,6 +407,58 @@ export class CalendarRuntime implements CalendarServiceBroker {
     });
   }
 
+  /** Existing-only private Guardian control, never a generic Calendar write. */
+  horizonStopReceipt(...args: Parameters<CalendarSeriesHorizonStopNative['horizonStopReceipt']>) {
+    return this.horizonStopAccess(false, ...args);
+  }
+
+  async horizonStopRequest(...args: Parameters<CalendarSeriesHorizonStopNative['horizonStopRequest']>): Promise<CalendarSeriesHorizonStopReceipt> {
+    const value = await this.horizonStopAccess(true, ...args);
+    if (!value) throw new CalendarError('CALENDAR_OUTCOME_UNKNOWN');
+    return value;
+  }
+
+  private horizonStopAccess(write: boolean, scope: ServiceDataScope, input: unknown, assertCurrent: () => void, supplied: AbortSignal) {
+    return this.track(async () => {
+      const actorContext = this.options.authority.actorContext;
+      if (this.options.series?.profile !== 'horizon-cutoff-v1' || !this.wakeCatalog || !actorContext) throw new CalendarError('CALENDAR_NOT_READY');
+      const signal = AbortSignal.any([this.stop.signal, supplied]), guard = this.guard(assertCurrent, signal);
+      guard();
+      const r = calendarRecord(calendarValue(input), ['actor', 'requestId', ...(write ? ['seriesId', 'runId', 'expectedEnrollmentRevision', 'expectedRunRevision'] : [])]),
+        actor = calendarActor(r.actor), requestId = calendarKey(r.requestId);
+      if (!actor.manageAll || actor.scopeId !== serviceDataScopeKey(scope)) throw new CalendarError('CALENDAR_FORBIDDEN');
+      const owner = this.integrationOwnerForScope(scope);
+      if (!owner) {
+        if (write) throw new CalendarError('CALENDAR_NOT_FOUND');
+        return null;
+      }
+      const ownerGuard = () => {
+        guard();
+        actorContext.assertSystemHandle(this.options.system);
+        assertDatabaseFileAuthorityCommitAdmission(this.options.system, this.options.authority.coordinator);
+        this.assertIntegrationOwner(owner);
+      };
+      const { CALENDAR_SERIES_HORIZON_STOP_COMMAND, CALENDAR_SERIES_HORIZON_STOP_RECEIPT_QUERY } = await import('./series-horizon-cutoff');
+      const identity = { actor, expectedOwnerId: owner.owner_id, requestId };
+      const read = async () => {
+        ownerGuard();
+        const value = await this.executePrivate<CalendarSeriesHorizonStopReceipt | null>(owner, 'query', CALENDAR_SERIES_HORIZON_STOP_RECEIPT_QUERY,
+          identity, ownerGuard, undefined, false, signal);
+        ownerGuard(); return value;
+      };
+      if (!write) return read();
+      ownerGuard();
+      const body = { ...r, ...identity };
+      const result = await this.execute<CalendarSeriesHorizonStopReceipt>(owner, 'command', CALENDAR_SERIES_HORIZON_STOP_COMMAND,
+        body, ownerGuard, 'calendar-horizon-stop:' + calendarHash([this.realm.fingerprint, body]), false, signal, ownerGuard);
+      try {
+        const accepted = await read();
+        if (!accepted || calendarJson(result) !== calendarJson(accepted)) throw new CalendarError('CALENDAR_OUTCOME_UNKNOWN');
+        return result;
+      } catch { throw new CalendarError('CALENDAR_OUTCOME_UNKNOWN'); }
+    });
+  }
+
   /** @internal Detached metadata only. Enumeration never provisions a file, binds an owner or acquires an actor. */
   integrationOwners(): readonly CalendarOwnerRecord[] {
     this.assertReady();
@@ -493,7 +548,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
       guard();
       // Only native publication can change the due frontier. Begin, stage,
       // seal and cleanup do not need an extra SYSTEM write per batch.
-      if (setup.profile === 'horizon-enrollment-v1' && kind === 'command' && name === 'calendar.series.run.publish') {
+      if (isCalendarSeriesHorizonProfile(setup.profile) && kind === 'command' && name === 'calendar.series.run.publish') {
         return this.execute<T>(selected, kind, name, input, guard, operation.requestId, false, signal,
           operation.finalCommitGuard ? this.guard(operation.finalCommitGuard, signal) : undefined);
       }
@@ -513,7 +568,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
    * intent/receipt DTOs; no generic actor operation or authority is exposed. */
   forSeriesHorizonEnrollment(owner: CalendarOwnerRecord): CalendarSeriesHorizonEnrollmentStore {
     const setup = this.options.series, actorContext = this.options.authority.actorContext;
-    if (setup?.profile !== 'horizon-enrollment-v1' || !this.wakeCatalog || !actorContext) throw new CalendarError('CALENDAR_NOT_READY');
+    if (!setup || !isCalendarSeriesHorizonProfile(setup.profile) || !this.wakeCatalog || !actorContext) throw new CalendarError('CALENDAR_NOT_READY');
     const selected = Object.freeze({ ...owner });
     const assertCurrent = () => {
       actorContext.assertSystemHandle(this.options.system);
@@ -557,7 +612,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
    * human request. The caller must retain admitted Guardian and audit context. */
   async forSeriesChildEdits(owner: CalendarOwnerRecord): Promise<CalendarSeriesChildEditBroker> {
     const setup = this.options.series;
-    if ((setup?.profile !== 'single-child-edits-v1' && setup?.profile !== 'adopted-child-edits-v1' && setup?.profile !== 'forward-child-append-v1' && setup?.profile !== 'horizon-enrollment-v1')
+    if ((setup?.profile !== 'single-child-edits-v1' && setup?.profile !== 'adopted-child-edits-v1' && setup?.profile !== 'forward-child-append-v1' && !isCalendarSeriesHorizonProfile(setup?.profile))
       || !this.options.authority.actorContext) throw new CalendarError('CALENDAR_NOT_READY');
     const selected = Object.freeze({ ...owner });
     this.assertIntegrationOwner(selected);
@@ -583,7 +638,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
     authority: { readonly signal: AbortSignal; assertCurrent(): void }): Promise<CalendarSeriesForwardPublishedSourceSnapshot> {
     return this.track(async () => {
       const setup = this.options.series, actorContext = this.options.authority.actorContext;
-      if ((setup?.profile !== 'forward-child-append-v1' && setup?.profile !== 'horizon-enrollment-v1') || !actorContext) throw new CalendarError('CALENDAR_NOT_READY');
+      if (!setup || (setup.profile !== 'forward-child-append-v1' && !isCalendarSeriesHorizonProfile(setup.profile)) || !actorContext) throw new CalendarError('CALENDAR_NOT_READY');
       const authoritySignal = authority.signal;
       if (!(authoritySignal instanceof AbortSignal) || typeof authority.assertCurrent !== 'function') throw new CalendarError('CALENDAR_CONFIG_INVALID');
       const assertCurrent = authority.assertCurrent.bind(authority);
@@ -638,7 +693,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
     attempt: CalendarSeriesHorizonAttemptAuthority): Promise<CalendarSeriesHorizonSliceResult> {
     return this.track(async () => {
       const setup = this.options.series;
-      if (setup?.profile !== 'forward-child-append-v1' && setup?.profile !== 'horizon-enrollment-v1') throw new CalendarError('CALENDAR_NOT_READY');
+      if (!setup || (setup.profile !== 'forward-child-append-v1' && !isCalendarSeriesHorizonProfile(setup.profile))) throw new CalendarError('CALENDAR_NOT_READY');
       if (calendarJson(attempt.owner) !== calendarJson(owner)) throw new CalendarError('CALENDAR_FORBIDDEN');
       const { runCalendarSeriesHorizonSlice } = await import('./series-horizon-task');
       const native = this.forSeriesOwner(owner, attempt);
@@ -705,7 +760,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
     // adoption. Do not automatically migrate a private022 owner into 023.
     return this.options.installAllowed && this.options.series?.profile !== 'single-child-edits-v1'
       && this.options.series?.profile !== 'adopted-child-edits-v1' && this.options.series?.profile !== 'forward-child-append-v1'
-      && this.options.series?.profile !== 'horizon-enrollment-v1';
+      && !isCalendarSeriesHorizonProfile(this.options.series?.profile);
   }
   private assertRetained(record: CalendarOwnerRecord): void {
     assertCalendarOwnerRecord(record, this.rootHash, this.realm.fingerprint, this.canPrepareRetainedOwner());

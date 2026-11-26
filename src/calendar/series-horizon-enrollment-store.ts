@@ -8,6 +8,7 @@ import { calendarNow } from './hold-time';
 import type { CalendarOwnerRecord } from './owner-schema';
 import { CALENDAR_SERIES_CHILD_TABLES as c } from './realm-series-children-migration';
 import { CALENDAR_SERIES_HORIZON_ENROLLMENT_TABLES as t } from './realm-series-horizon-enrollment-migration';
+import { CALENDAR_SERIES_HORIZON_CUTOFF_TABLES as cutoffTables } from './realm-series-horizon-cutoff-migration';
 import { CALENDAR_SERIES_MATERIALIZATION_TABLES as n } from './realm-series-materialization-migration';
 import { calendarSeriesHorizonCreateKey, calendarSeriesHorizonSourceIdentity, normalizeCalendarSeriesHorizonJobInput,
   type CalendarSeriesHorizonFrontier, type CalendarSeriesHorizonJobInput } from './series-horizon-job-input';
@@ -16,7 +17,7 @@ import { calendarHash, calendarInteger, calendarJson, calendarKey, calendarRecor
 export const CALENDAR_SERIES_HORIZON_ENROLLMENT_LIMIT = 16;
 const MAX_TIME = 8_640_000_000_000_000;
 const DAY_MS = 86_400_000;
-const REVIEW = ['expired', 'stale-policy', 'jobs-admission', 'stale-frontier', 'time-rules-unavailable', 'ineligible'] as const;
+const REVIEW = ['expired', 'stale-policy', 'jobs-admission', 'stale-frontier', 'time-rules-unavailable', 'ineligible', 'operator-stop'] as const;
 export type CalendarSeriesHorizonReviewCode = typeof REVIEW[number];
 export interface CalendarSeriesHorizonDueCandidate extends CalendarSeriesHorizonFrontier {
   readonly seriesId: string;
@@ -46,6 +47,7 @@ export interface CalendarSeriesHorizonEnrollment {
   readonly nextAtMs: number | null;
   readonly scheduleId: string | null;
   readonly reviewCode: CalendarSeriesHorizonReviewCode | null;
+  readonly cutoff?: Readonly<{ receiptId: string; acceptedAtMs: number }>;
 }
 export interface CalendarSeriesHorizonPage<T> { readonly items: readonly T[]; readonly more: boolean }
 export interface CalendarSeriesHorizonEnrollmentOptions { readonly signal: AbortSignal; assertCurrent(): void }
@@ -70,6 +72,10 @@ function position(value: unknown): number { return calendarInteger(value, -MAX_T
 function reviewCode(value: unknown): CalendarSeriesHorizonReviewCode {
   if (!(REVIEW as readonly unknown[]).includes(value)) return fail('CALENDAR_INPUT_INVALID');
   return value as CalendarSeriesHorizonReviewCode;
+}
+function intakeReviewCode(value: unknown): CalendarSeriesHorizonReviewCode {
+  if (value === 'operator-stop') return fail('CALENDAR_INPUT_INVALID');
+  return reviewCode(value);
 }
 function fromJson(value: unknown): unknown {
   if (typeof value !== 'string') return fail();
@@ -186,7 +192,7 @@ function frontierReview(context: DatabaseReadQueryContext, owner: CalendarOwnerR
 }
 
 /** Indexed due and dispatch queues. Paging first bounds all point proof work. */
-export function readCalendarSeriesHorizonEnrollment(context: DatabaseReadQueryContext, owner: CalendarOwnerRecord, input: unknown) {
+export function readCalendarSeriesHorizonEnrollment(context: DatabaseReadQueryContext, owner: CalendarOwnerRecord, input: unknown, cutoff = false) {
   const db = context.database;
   const get: PointReader = (table, id) => db.query<Row>(`SELECT * FROM main.${table} WHERE id=? LIMIT 1`).get(id);
   checkOwner(get, owner);
@@ -197,7 +203,18 @@ export function readCalendarSeriesHorizonEnrollment(context: DatabaseReadQueryCo
   }
   if (kind === 'intent') {
     const r = calendarRecord(input, ['kind', 'runId']), id = calendarKey(r.runId), retained = get(t.intents, id);
-    return retained ? enrollment(owner, retained, get(t.dispatch, id)) : null;
+    if (!retained) return null;
+    const selected = enrollment(owner, retained, get(t.dispatch, id));
+    if (!cutoff) return selected;
+    const stop = get(cutoffTables.stops, id);
+    if (!stop) {
+      if (selected.reviewCode === 'operator-stop') return fail();
+      return selected;
+    }
+    const receiptId = calendarKey(stop.receipt_id), receipt = get(cutoffTables.requests, receiptId);
+    if (stop.series_id !== selected.input.seriesId || stop.scope_id !== owner.scope_id || !receipt || receipt.run_id !== id
+      || receipt.series_id !== stop.series_id || receipt.scope_id !== owner.scope_id || receipt.owner_id !== owner.owner_id || selected.state === 'pending') return fail();
+    return Object.freeze({ ...selected, cutoff: Object.freeze({ receiptId, acceptedAtMs: time(receipt.accepted_ms) }) });
   }
   if (kind === 'next') {
     const r = calendarRecord(input, ['kind', 'leadMs']), lead = calendarInteger(r.leadMs, 0, 31 * DAY_MS);
@@ -232,7 +249,7 @@ export function enrollCalendarSeriesHorizonOnWriter(context: DatabaseWriteComman
   checkOwner(get, owner);
   const policyGeneration = digest(calendarRecord(context.writerPolicy).policyGeneration);
   if (calendarRecord(raw).kind === 'review-due') {
-    const r = calendarRecord(raw, ['kind', 'candidate', 'reviewCode']), desired = calendarRecord(r.candidate), code = reviewCode(r.reviewCode);
+    const r = calendarRecord(raw, ['kind', 'candidate', 'reviewCode']), desired = calendarRecord(r.candidate), code = intakeReviewCode(r.reviewCode);
     const row = scoped(get(t.due, calendarKey(desired.seriesId)), owner);
     if (row.state === 'review' && row.review_code === code && row.head_id === desired.headId && row.head_revision === desired.headRevision
       && row.progress_digest === desired.progressDigest && row.window_until_ms === desired.windowUntilMs) return null;
@@ -287,7 +304,7 @@ export function settleCalendarSeriesHorizonDispatchOnWriter(context: DatabaseWri
   const intent = scoped(get(t.intents, id), owner), dispatch = scoped(get(t.dispatch, id), owner), previous = enrollment(owner, intent, dispatch);
   const next = action === 'scheduled' ? { state: 'scheduled', schedule_id: calendarKey(r.scheduleId), review_code: null, next_at_ms: null }
     : action === 'retry' ? { state: 'pending', next_at_ms: time(r.nextAtMs), schedule_id: null, review_code: null }
-      : { state: 'review', review_code: reviewCode(r.reviewCode), next_at_ms: null, schedule_id: null };
+      : { state: 'review', review_code: intakeReviewCode(r.reviewCode), next_at_ms: null, schedule_id: null };
   if (action === 'scheduled' && next.schedule_id !== jobSourceScheduleId(calendarSeriesHorizonSourceIdentity(owner), calendarSeriesHorizonCreateKey(previous.input))) {
     return fail('CALENDAR_INTENT_CONFLICT');
   }

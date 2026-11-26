@@ -15,7 +15,7 @@ import { preflightCalendarSeriesChildEdit, readCalendarSeriesChildEditReceipt } 
 
 const tables = calendarSeriesHorizonCutoffTables();
 const fingerprint = (): string => calendarSeriesHorizonCutoffRealm.fingerprint;
-const enrollment = calendarSeriesHorizonEnrollmentComposition(fingerprint);
+const enrollment = calendarSeriesHorizonEnrollmentComposition(fingerprint, true);
 function requireMarker(marker: { readonly version?: unknown } | null | undefined): void {
   if (marker?.version !== 27) throw new CalendarError('CALENDAR_NOT_READY');
 }

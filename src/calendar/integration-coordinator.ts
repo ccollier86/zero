@@ -32,6 +32,7 @@ import type { CalendarRuntimeSource } from './runtime';
 import { calendarSeriesHorizonSourceIdentity, normalizeCalendarSeriesHorizonJobInput } from './series-horizon-job-input';
 import { CALENDAR_SERIES_HORIZON_JOB, type CalendarSeriesHorizonJobResult } from './series-horizon-jobs';
 import type { CalendarSeriesHorizonReview } from './series-horizon-review-service';
+import type { CalendarSeriesHorizonStopRecovery } from './series-horizon-stop-service';
 import { calendarHash, calendarInteger, calendarKey, calendarRecord } from './validation';
 
 /** One native absolute wake, never a Jobs recurrence or a per-appointment timer. */
@@ -57,6 +58,8 @@ export interface CalendarSeriesHorizonCoordinatorLane {
   bind(owner: CalendarIntegrationOwner, state: { readonly signal: AbortSignal; assertCurrent(): void; assertFresh(): void }): CalendarSeriesHorizonOwnerLane;
   inspect(owner: CalendarIntegrationOwner, selection: { readonly seriesId: string; readonly runId?: string },
     options: { readonly signal: AbortSignal; assertCurrent(): void; confirmCurrent(): Promise<void> }): Promise<CalendarSeriesHorizonReview | null>;
+  recover?(owner: CalendarIntegrationOwner, selection: { readonly seriesId: string; readonly runId: string },
+    options: { readonly signal: AbortSignal; assertCurrent(): void; confirmCurrent(): Promise<void> }): Promise<CalendarSeriesHorizonStopRecovery>;
 }
 export interface CalendarIntegrationCoordinatorOptions {
   readonly rules: readonly CalendarObservationRule[];
@@ -160,11 +163,12 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
     this.batchSize = calendarInteger(options.batchSize ?? 25, 1, CALENDAR_INTEGRATION_LIMITS.page);
     if (options.horizons !== undefined) {
       const horizon = options.horizons;
-      if (!options.wakeCatalog || !horizon || typeof horizon.bind !== 'function' || typeof horizon.inspect !== 'function') {
+      if (!options.wakeCatalog || !horizon || typeof horizon.bind !== 'function' || typeof horizon.inspect !== 'function'
+        || horizon.recover !== undefined && typeof horizon.recover !== 'function') {
         throw new CalendarError('CALENDAR_CONFIG_INVALID');
       }
       this.horizons = Object.freeze({ leadMs: calendarInteger(horizon.leadMs, 0, 31 * 86_400_000), bind: horizon.bind.bind(horizon),
-        inspect: horizon.inspect.bind(horizon) });
+        inspect: horizon.inspect.bind(horizon), ...(horizon.recover ? { recover: horizon.recover.bind(horizon) } : {}) });
     }
     const ids = new Set<string>();
     this.rules = Object.freeze(options.rules.map(input => {
@@ -352,6 +356,41 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
     } catch (error) { return Promise.reject(error); }
   }
 
+  /** Post-acceptance recovery joins this owner's original enrollment turn
+   * before joining only this run's native bodies. Never a global drain. */
+  reconcileHorizonStop(scope: ServiceDataScope, selection: { readonly seriesId: string; readonly runId: string },
+    options: CalendarIntegrationOperatorReadOptions): Promise<CalendarSeriesHorizonStopRecovery> {
+    try {
+      this.assertIntake();
+      const run = this.horizons?.recover, opts = calendarIntegrationOperatorOptions(options);
+      if (!run) throw new CalendarError('CALENDAR_NOT_READY');
+      const owner = this.operatorOwner(scope);
+      if (!owner) throw new CalendarError('CALENDAR_NOT_FOUND');
+      const r = calendarRecord(selection, ['seriesId', 'runId']), selected = Object.freeze({ seriesId: calendarKey(r.seriesId), runId: calendarKey(r.runId) });
+      const signal = AbortSignal.any([this.intakeStop.signal, this.evidenceStop.signal, ...(opts.signal ? [opts.signal] : [])]);
+      // Intake -> evidence is the only lock order for this path. A previous
+      // enrollment may have crossed into Jobs before the cutoff was committed.
+      return withoutLoggingAttribution(() => this.pinned(this.intake, owner.owner.id, undefined, async ownerSignal =>
+        this.pinned(this.evidence, owner.owner.id, undefined, async runSignal => {
+          const assertCurrent = () => {
+            this.assertIntake(); this.assertEvidence(); runSignal.throwIfAborted(); owner.assertCurrent();
+            if (opts.assertCurrent) invokeSynchronousAuthCallback(opts.assertCurrent, { component: 'calendar',
+              invariant: 'operator-horizon-recovery-authority-is-synchronous', message: 'Calendar horizon recovery authority must not yield.' });
+            runSignal.throwIfAborted();
+          };
+          const confirmCurrent = async () => { assertCurrent(); await opts.confirmCurrent?.(); assertCurrent(); };
+          await confirmCurrent(); await owner.verify({ signal: runSignal, assertCurrent }); await confirmCurrent();
+          const result = await run(owner, selected, { signal: runSignal, assertCurrent, confirmCurrent });
+          await confirmCurrent(); return result;
+        }, { key: this.horizonEvidenceKey(owner.owner.id, selected.runId), signal: ownerSignal }),
+      { key: 'calendar-owner:' + calendarHash(owner.owner.id), signal }));
+    } catch (error) { return Promise.reject(error); }
+  }
+
+  private horizonEvidenceKey(ownerId: string, runId: string) {
+    return 'calendar-horizon-evidence:' + calendarHash([ownerId, runId]);
+  }
+
   /** Private native controls only. A browser mutation must additionally acquire
    * a source-atomic initiating-actor/receipt/audit boundary before projection.
    */
@@ -477,7 +516,7 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
       const work = normalizeCalendarSeriesHorizonJobInput(context.input);
       // A lost continuation acknowledgement can overlap distinct Torrent
       // instances of this native run. They still share one evidence queue.
-      const evidenceKey = 'calendar-horizon-evidence:' + calendarHash([record.id, work.window.runId]);
+      const evidenceKey = this.horizonEvidenceKey(record.id, work.window.runId);
       return withoutLoggingAttribution(() => this.pinned(this.evidence, record.id, undefined, async (signal, pin) => {
         const current = () => { this.assertEvidence(); signal.throwIfAborted(); authority(); signal.throwIfAborted(); };
         current();

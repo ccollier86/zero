@@ -858,11 +858,22 @@ The fixed 027 writer implements the local cutoff part of step 1. It claims
 the shared human request key and records the cutoff and source audit
 atomically for one exact enrollment. It refuses fresh begin/stage/seal/publish
 afterward while retaining original accepted receipts and scoped cleanup.
-026 owners are not adopted, and 027 is not yet a managed runtime profile.
-Next, expose this existing-only command through the Guardian manager broker
-and exact actor, make the existing Jobs/Torrent lane consume it without
-rescheduling the stopped work, and establish the bounded same-run settlement
-barrier. Do not wire a retry button to this stop receipt alone.
+026 owners are not adopted. The managed private 027 profile now exposes
+existing-only Guardian stop, receipt and explicit reconciliation methods.
+Pending Calendar dispatch is silenced atomically; Jobs/Torrent use the
+original identities and no new native writes can land after the cutoff.
+An explicit reconciliation joins the same owner intake key, then the
+same-run evidence key, and reports observed—not globally settled—facts.
+It does not make cleanup unattended after a disconnect or permit retry.
+Next, persist one indexed recovery row per accepted stop, with separately
+truthful progress for Jobs admission, physical workflow settlement and
+native cleanup. Fold it into the existing owner wake, then qualify one
+replacement only after the original is safely settled. Do not wire a
+retry button to the stop receipt or schedule-cancellation result alone.
+Normal app activation remains a separate atomic composition change: register
+the fixed Jobs definition before preparing Jobs, prepare the integration
+before sealing dependencies in Torrent recovery, suppress the ordinary
+Calendar mount for that owner, and start it only after publication.
 
 Before exposing a retry action:
 

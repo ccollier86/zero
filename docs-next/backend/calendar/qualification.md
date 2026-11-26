@@ -18,6 +18,48 @@ This is feature-branch evidence, not a release certificate. No calendar backend
 archive has been selected by normal `zero-update`, and no application deployment
 or data migration is authorized by these checks.
 
+## Managed stop, inspection, and explicit reconciliation: private 027
+
+The private managed Calendar factory selects the exact 027 actor/profile
+and exposes `horizonControlsForAuthority(request)` only for that profile.
+Its `stop(seriesId, runId, {idempotencyKey, expectedEnrollmentRevision,
+expectedRunRevision, signal?})` accepts only the current Guardian manager
+in the owner's scope and retains the initiating audit. The matching
+`receipts.get(key)` resolves an uncertain acknowledgment under current
+authority. Neither method trusts a caller-supplied owner or actor. The
+ordinary application startup and public configuration do not mount this.
+
+A stop withdraws an original pending dispatch from Calendar's existing
+indexed queue; later intake and successor scheduling check the exact
+retained cutoff. An original Jobs write in flight across that boundary
+can still land. The native writer independently refuses fresh Calendar
+commands, and a sealed Torrent attempt observing the stop may clean its
+own hidden working rows without starting another slice.
+
+The separate authorized `reconcile(seriesId, runId)` call joins that
+owner's intake and then the exact run's evidence gate. It cleans only the
+stopped Calendar run and cancels observed original Jobs schedules by their
+deterministic identities and original revisions. It does not cancel the
+whole source or approve a replacement. Counts describe observed schedules
+and logical workflow state; absence is not a certificate. Physical
+settlement is explicitly `unverified`, and retry is `not-approved`.
+
+The stop receipt is durable even if the manager disconnects. However,
+unattended reconciliation is not yet a guarantee: if no existing Torrent
+attempt performs cleanup, a current manager must call or repeat
+reconciliation. A persisted, bounded recovery queue and physical
+settlement proof are still required for automatic retry. Nothing is
+enabled on a populated 026 owner.
+
+The focused Calendar/Jobs/managed sweep passed 96 tests. The signed
+Calendar/Jobs/Torrent and pure build-transform sweep passed 17 tests,
+including an already-running Torrent instance and a Jobs create held
+across cutoff. Separate final Guardian and coordinator checks passed.
+The build-transform test proves inherited migration pins without emitting
+or starting an installed actor. The no-emit check reported zero
+diagnostics across 2,639 files. File-backed actor, installed-app bootstrap
+and release packaging still need qualification.
+
 ## Durable stop admission for an original recurring attempt: private 027
 
 The private native writer now has a source-local stop for one retained
@@ -40,9 +82,9 @@ appointments canceled.
 This is a new fixed native realm with its own ledger identity; 001–026 are
 unchanged, and the migration rejects a populated historical Calendar series
 instead of adopting or relabeling it. The native 027 writer is exercised in
-SQLite MEMORY only. It is not selectable through managed Calendar startup,
-does not yet expose a browser route or a manager action, and does not stop a
-Jobs schedule, certify Torrent settlement, or admit a replacement.
+SQLite MEMORY only. The managed private composition above adds a manager
+control, but there is no ordinary app mount, public configuration/browser
+route, physical Torrent certificate, or replacement admission.
 
 The affected five-file MEMORY sweep passed 40 of 41 tests. The remaining
 test was asserting whole-database byte equality after a refused migration;

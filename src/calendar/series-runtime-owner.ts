@@ -17,7 +17,7 @@ import { verifyCalendarInitialSeriesNativeEnvelope, verifyCalendarSeriesNativeEn
   type CalendarSeriesNativePacket, type CalendarSeriesNativeTransport, type CalendarSeriesNativeOperation } from './series-native-transport';
 import { CalendarError } from './error';
 import { calendarHash, calendarInteger, calendarJson, calendarKey, calendarRecord, calendarScope, calendarValue } from './validation';
-import { calendarSeriesNativeProfile, type CalendarSeriesNativeProfile } from './series-native-profile';
+import { calendarSeriesNativeProfile, isCalendarSeriesHorizonProfile, type CalendarSeriesNativeProfile } from './series-native-profile';
 
 export type CalendarSeriesNativeRead = 'calendar.series.run' | 'calendar.series.run.receipt';
 /** Trusted native execution lifetime. Historical settlement need not pass the
@@ -83,7 +83,7 @@ export function createCalendarSeriesNativeOwner(dependencies: CalendarSeriesNati
   const scope = trustedSystemServiceDataScope(scopeId === 'application' ? { scopeKind: 'application' } : { scopeKind: 'tenant', tenantId: scopeId.slice(7) });
   if (serviceDataScopeKey(scope) !== scopeId) return notReady();
   const attempt = dependencies.attempt;
-  if (attempt && ((profile !== 'forward-child-append-v1' && profile !== 'horizon-enrollment-v1') || !(attempt.signal instanceof AbortSignal)
+  if (attempt && ((profile !== 'forward-child-append-v1' && !isCalendarSeriesHorizonProfile(profile)) || !(attempt.signal instanceof AbortSignal)
     || typeof attempt.assertCurrent !== 'function' || typeof attempt.assertFresh !== 'function')) return notReady();
   const stop = new AbortController(), signal = AbortSignal.any([dependencies.signal, stop.signal, ...(attempt ? [attempt.signal] : [])]);
   const checkAttempt = attempt?.assertCurrent.bind(attempt), checkFresh = attempt?.assertFresh.bind(attempt);

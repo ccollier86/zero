@@ -4,7 +4,7 @@
  * network listeners, dependencies or generated output; every owner closes in finally.
  */
 import { expect, spyOn, test } from 'bun:test';
-import { trustedSystemServiceDataScope } from '../auth/service-data-scope';
+import { serviceDataScopeKey, trustedSystemServiceDataScope } from '../auth/service-data-scope';
 import { createDatabaseRef } from '../databases/database-file';
 import { observeDatabaseCoordinatorCommits } from '../databases/database-coordinator-commit-notifications';
 import { JobsError } from '../jobs/error';
@@ -966,6 +966,35 @@ test('targeted horizon review proves an existing owner without binding the intak
       assertCurrent() { if (!authorityLive) throw revoked; },
     }, 'original-run')).rejects.toThrow(revoked.message);
     expect(reviews).toBe(1); expect(f.jobs.commands).toHaveLength(0); expect(f.jobs.stats().planes).toBe(0);
+    expect(f.calendar.stats().activeLeases).toBe(0);
+  } finally { await f.close(); }
+});
+
+test('targeted stopped-horizon recovery does not provision an owner and rechecks caller authority under its barriers', async () => {
+  let recovered = 0, authorityLive = true;
+  const revoked = new Error('synthetic recovery authority revoked');
+  const selection = { seriesId: 'series-a', runId: 'original-run' };
+  const f = await fixture({ tenancy: 'multi', catalog: true, horizons: {
+    leadMs: 0, bind() { throw new Error('Explicit recovery must not bind an intake cell.'); },
+    async inspect() { throw new Error('Explicit recovery must not use the observation lane.'); },
+    async recover(owner, selected, opts) {
+      opts.assertCurrent(); expect(owner.owner.scope_id).toBe(serviceDataScopeKey(owner.scope));
+      expect(selected).toEqual(selection); recovered++;
+      return { ...selected, calendar: 'not-started', retry: 'not-approved',
+        jobs: { observed: 0, cancelled: 0, started: 0, logicalUnsettled: 0, physicalSettlement: 'unverified' } };
+    },
+  } });
+  try {
+    const scope = f.session.scope, before = f.counters();
+    await expect(f.coordinator.reconcileHorizonStop(trustedSystemServiceDataScope({ scopeKind: 'tenant', tenantId: 'no-owner' }), selection, {}))
+      .rejects.toMatchObject({ code: 'CALENDAR_NOT_FOUND' });
+    expect(f.counters()).toEqual(before);
+    expect(await f.coordinator.reconcileHorizonStop(scope, selection, {})).toMatchObject({ retry: 'not-approved', jobs: { physicalSettlement: 'unverified' } });
+    f.pauseVerify(async () => { authorityLive = false; });
+    await expect(f.coordinator.reconcileHorizonStop(scope, selection, { assertCurrent() { if (!authorityLive) throw revoked; } }))
+      .rejects.toThrow(revoked.message);
+    expect(recovered).toBe(1);
+    expect(f.coordinator.diagnostics().residentOwners).toBe(0);
     expect(f.calendar.stats().activeLeases).toBe(0);
   } finally { await f.close(); }
 });

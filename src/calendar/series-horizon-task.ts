@@ -10,6 +10,7 @@ import { createCalendarSeriesMaterializationController, settleCalendarSeriesMate
 import type { CalendarSeriesForwardPublishedSourceSnapshot, CalendarSeriesPublishedWindow } from './series-native-source';
 import type { CalendarSeriesNativeTransport } from './series-native-transport';
 import type { CalendarSeriesNativeOwner } from './series-runtime-owner';
+import { isCalendarSeriesHorizonProfile } from './series-native-profile';
 import { calendarHash, calendarInteger, calendarJson } from './validation';
 
 interface BoundedDependencies {
@@ -26,7 +27,7 @@ const REVIEW_CODES = new Set(['CALENDAR_BOOKING_CONFLICT', 'CALENDAR_AVAILABILIT
 
 export async function runCalendarSeriesHorizonSlice(deps: BoundedDependencies, work: CalendarSeriesHorizonJobInput): Promise<CalendarSeriesHorizonSliceResult> {
   const input = normalizeCalendarSeriesHorizonJobInput(work), { owner, authority } = deps, { window, seriesId } = input;
-  if (owner.profile !== 'forward-child-append-v1' && owner.profile !== 'horizon-enrollment-v1') throw new CalendarError('CALENDAR_NOT_READY');
+  if (owner.profile !== 'forward-child-append-v1' && !isCalendarSeriesHorizonProfile(owner.profile)) throw new CalendarError('CALENDAR_NOT_READY');
   if (calendarJson(authority.owner) !== calendarJson(owner.owner)) throw new CalendarError('CALENDAR_FORBIDDEN');
   const current = () => { authority.signal.throwIfAborted(); authority.assertCurrent(); owner.assertCurrent(); authority.signal.throwIfAborted(); };
   const now = () => calendarInteger((deps.now ?? calendarNow)(), 0, 8_640_000_000_000_000);
@@ -101,4 +102,28 @@ export async function runCalendarSeriesHorizonSlice(deps: BoundedDependencies, w
     if (error instanceof CalendarError && error.outcome !== 'unknown' && REVIEW_CODES.has(error.code)) return review('blocked');
     throw error;
   }
+}
+
+/** Exact Calendar cleanup after the caller verified the immutable 027 stop.
+ * Neither this helper nor its result says anything about downstream drain. */
+export async function settleStoppedCalendarSeriesHorizon(owner: CalendarSeriesNativeOwner, work: CalendarSeriesHorizonJobInput):
+  Promise<'not-started' | 'aborted' | 'cleanup-pending'> {
+  if (owner.profile !== 'horizon-cutoff-v1') throw new CalendarError('CALENDAR_NOT_READY');
+  const { seriesId, window, frontier, expiresAtMs } = normalizeCalendarSeriesHorizonJobInput(work), runId = window.runId;
+  const settle = (maxCommands: number) => settleCalendarSeriesMaterialization(owner, { seriesId, runId, window, maxCommands,
+    horizon: { expiresAtMs, initialProgressDigest: frontier.progressDigest, exceptionRevision: frontier.exceptionRevision } });
+  owner.assertCurrent();
+  let observed = await settle(0);
+  owner.assertCurrent();
+  if (observed.state === 'unknown') return 'not-started'; // The 027 writer cannot admit a late begin.
+  let budget = BUDGET;
+  if (observed.state === 'active' && observed.revision !== null) {
+    await owner.retire({ seriesId, runId, expectedRevision: observed.revision, limit: 128,
+      logicalKey: calendarHash(['calendar-series-operator-stop-retire-v1', runId, observed.revision]) });
+    owner.assertCurrent(); budget--;
+    observed = await settle(budget);
+  } else if (observed.state === 'aborted' && observed.cleanupPending) observed = await settle(budget);
+  owner.assertCurrent();
+  if (observed.state !== 'aborted') throw new CalendarError('CALENDAR_STATE_INVALID');
+  return observed.cleanupPending ? 'cleanup-pending' : 'aborted';
 }

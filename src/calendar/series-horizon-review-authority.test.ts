@@ -7,6 +7,7 @@ import { createAuthorizationKernel } from '../auth/authorization-kernel';
 import { serviceDataScopeKey } from '../auth/service-data-scope';
 import type { CalendarAuthority } from './authority';
 import { calendarSeriesHorizonReviewForAuthority } from './series-horizon-review-service';
+import { calendarSeriesHorizonStopForAuthority, type CalendarSeriesHorizonStopNative } from './series-horizon-stop-service';
 import { memoryCalendarServiceFixture } from './test-support/memory-service-fixture';
 
 type Native = Parameters<typeof calendarSeriesHorizonReviewForAuthority>[0];
@@ -29,6 +30,51 @@ function nativeFixture(read: NativeRead = async () => null) {
   const native: Native = { async inspectHorizon(...args) { calls.push(args); return read(...args); } };
   return { native, calls };
 }
+
+test('manager stop injects the current Guardian actor and preserves unknown acceptance after revocation', async () => {
+  const f = memoryCalendarServiceFixture({ tenancy: 'multi' }), closing = new AbortController();
+  let calls = 0, revokeAfterWrite = false;
+  const result = { receiptId: 'stop-receipt', seriesId: SERIES, runId: RUN, enrollmentRevision: 1, runRevision: null,
+    acceptedAtMs: 27, state: 'stop-requested' as const };
+  try {
+    const manager = f.session('stop-manager', { manager: true, tenantId: 'first' }),
+      ordinary = f.session('not-a-manager', { tenantId: 'first' });
+    const native: CalendarSeriesHorizonStopNative = {
+      async horizonStopReceipt(scope, input, guard) {
+        calls++; guard(); expect(serviceDataScopeKey(scope)).toBe('tenant:first'); expect(input.actor.userId).toBe('stop-manager');
+        return input.requestId === 'original-key' ? result : null;
+      },
+      async horizonStopRequest(scope, input, guard) {
+        calls++; guard(); expect(serviceDataScopeKey(scope)).toBe('tenant:first');
+        expect(input).toMatchObject({ actor: { userId: 'stop-manager', scopeId: 'tenant:first', manageAll: true }, requestId: 'original-key',
+          seriesId: SERIES, runId: RUN, expectedEnrollmentRevision: 1, expectedRunRevision: null });
+        if (revokeAfterWrite) manager.revoke();
+        return result;
+      },
+    };
+    const service = (request: CalendarAuthority) => calendarSeriesHorizonStopForAuthority(request, f.config, closing.signal, native,
+      async (scope, selection, options) => {
+        calls++; options.assertCurrent?.(); await options.confirmCurrent?.();
+        expect(serviceDataScopeKey(scope)).toBe('tenant:first');
+        return { ...selection, calendar: 'not-started', retry: 'not-approved',
+          jobs: { observed: 0, cancelled: 0, started: 0, logicalUnsettled: 0, physicalSettlement: 'unverified' } };
+      }, async (authority, operation) => { authority.guard(); return operation(); });
+    const opts = { idempotencyKey: 'original-key', expectedEnrollmentRevision: 1, expectedRunRevision: null };
+    await expect(service(ordinary.authority).stop(SERIES, RUN, opts)).rejects.toMatchObject({ code: 'CALENDAR_FORBIDDEN' });
+    await expect(service(ordinary.authority).reconcile(SERIES, RUN)).rejects.toMatchObject({ code: 'CALENDAR_FORBIDDEN' });
+    await expect(service(manager.authority).stop(SERIES, RUN, { ...opts, expectedOwnerId: 'forged', actor: {} } as never))
+      .rejects.toMatchObject({ code: 'CALENDAR_INPUT_INVALID' });
+    expect(calls).toBe(0);
+    const managerService = service(manager.authority);
+    await expect(managerService.stop(SERIES, RUN, opts)).resolves.toEqual(result);
+    await expect(managerService.receipts.get('original-key')).resolves.toEqual(result);
+    await expect(managerService.reconcile(SERIES, RUN)).resolves.toMatchObject({ retry: 'not-approved', jobs: { physicalSettlement: 'unverified' } });
+    revokeAfterWrite = true;
+    await expect(managerService.stop(SERIES, RUN, opts)).rejects.toMatchObject({ code: 'CALENDAR_OUTCOME_UNKNOWN' });
+    await expect(managerService.receipts.get('original-key')).rejects.toMatchObject({ code: 'AUTH_STATE_CHANGED' });
+    expect(calls).toBe(4);
+  } finally { closing.abort(); await f.close(); }
+});
 
 test('current managers see only their canonical application or tenant scope; absence is a quiet read', async () => {
   for (const tenancy of ['single', 'multi'] as const) {

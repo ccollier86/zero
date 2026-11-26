@@ -4,6 +4,8 @@ import { CALENDAR_OBSERVATION_JOB, CALENDAR_OBSERVATION_WORKFLOW, CALENDAR_OBSER
   CALENDAR_OBSERVATION_SEMANTICS, calendarObservationPinInput, type CalendarObservationExecution, type CalendarObservationRule } from '../../calendar/integration-catalog';
 import { calendarRealm } from '../../calendar/realm';
 import type { CalendarRuntimeOptions } from '../../calendar/runtime';
+import type { CalendarSeriesHorizonProfile } from '../../calendar/series-native-profile';
+import { calendarSeriesHorizonStopForAuthority, type CalendarSeriesHorizonStopForAuthority } from '../../calendar/series-horizon-stop-service';
 import type { CalendarSeriesHorizonPlanningPolicy } from '../../calendar/series-horizon-enrollment';
 import { CALENDAR_SERIES_HORIZON_JOB, CALENDAR_SERIES_HORIZON_WORKFLOW, type CalendarSeriesHorizonJobResult } from '../../calendar/series-horizon-jobs';
 import { calendarSeriesHorizonReviewForAuthority, type CalendarSeriesHorizonReviewForAuthority } from '../../calendar/series-horizon-review-service';
@@ -53,6 +55,7 @@ export interface ManagedCalendarIntegrationOwner extends CalendarObservationExec
   executeHorizon?(context: StepContext): Promise<CalendarSeriesHorizonJobResult>;
   /** Private, current-scope manager observation. No browser/request route. */
   horizonReviewForAuthority?(request: CalendarAuthority): CalendarSeriesHorizonReviewForAuthority;
+  horizonControlsForAuthority?(request: CalendarAuthority): CalendarSeriesHorizonStopForAuthority;
   readonly coordinator: CalendarIntegrationCoordinator;
   /** Private native controls only; NOT a request provider or public route. */
   readonly operations: CalendarIntegrationNativeOperations;
@@ -78,7 +81,7 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
   readonly rules: readonly CalendarObservationRule[];
   readonly nativeHorizons?: {
     readonly policy: CalendarSeriesHorizonPlanningPolicy;
-    readonly series: NonNullable<CalendarRuntimeOptions['series']> & { readonly profile: 'horizon-enrollment-v1' };
+    readonly series: NonNullable<CalendarRuntimeOptions['series']> & { readonly profile: CalendarSeriesHorizonProfile };
   };
 }): Promise<ManagedCalendarIntegrationOwner | null> {
   const calendarConfig = input.config.calendar;
@@ -108,6 +111,7 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
       const { createCalendarSeriesHorizonIntegration } = await import('../../calendar/series-horizon-integration');
       signal.throwIfAborted();
       return createCalendarSeriesHorizonIntegration({ policy: horizonSetup.policy, policyGeneration: horizonSetup.series.transport.writerPolicy.policyGeneration,
+        ...(horizonSetup.series.profile === 'horizon-cutoff-v1' ? { cutoffs: true } : {}),
         signal: horizonLifetime.signal, jobs: jobs.service, workflows, runtime: () => {
           if (!provider) throw new CalendarError('CALENDAR_NOT_READY');
           return provider.persistence;
@@ -202,6 +206,11 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
       ...(horizon ? { executeHorizon: (context: StepContext) => selected.executeHorizon(context),
         horizonReviewForAuthority: (request: CalendarAuthority) => calendarSeriesHorizonReviewForAuthority(selected,
           createManagedCalendarOperatorAuthority(runtime, request, prepared.logging), calendarConfig, signal) } : {}),
+      ...(horizonSetup?.series.profile === 'horizon-cutoff-v1' ? { horizonControlsForAuthority(request: CalendarAuthority) {
+        const authority = createManagedCalendarOperatorAuthority(runtime, request, prepared.logging);
+        return calendarSeriesHorizonStopForAuthority(authority, calendarConfig, signal, prepared.persistence, selected.reconcileHorizonStop.bind(selected),
+          (context, operation) => runManagedCalendarOperatorAcceptance(prepared.logging, authority, context, operation));
+      } } : {}),
       async start(scheduler: SchedulerService) {
         const assertPublished = () => {
           if (runtime.get(ZERO_WORKFLOW_SERVICE) !== workflows) throw new CalendarError('CALENDAR_NOT_READY');

@@ -28,11 +28,11 @@ const DEFINITION = Object.freeze({ name: CALENDAR_SERIES_HORIZON_JOB.name, versi
 export type CalendarSeriesHorizonSliceResult =
   | Readonly<{ state: 'pending' }>
   | Readonly<{ state: 'published' | 'aborted' | 'source-complete' }>
-  | Readonly<{ state: 'needs-review'; reason: 'stale' | 'expired' | 'blocked'; cleanupPending?: true }>;
+  | Readonly<{ state: 'needs-review'; reason: 'stale' | 'expired' | 'blocked' | 'operator-stop'; cleanupPending?: true }>;
 type Summary = Readonly<{ runId: string; slice: number }>;
 export type CalendarSeriesHorizonJobResult = Summary & (
   | Readonly<{ state: 'advanced' | 'published' | 'aborted' | 'source-complete' }>
-  | Readonly<{ state: 'needs-review'; reason: 'stale' | 'expired' | 'blocked' | 'slice-limit'; cleanupPending?: true }>
+  | Readonly<{ state: 'needs-review'; reason: 'stale' | 'expired' | 'blocked' | 'slice-limit' | 'operator-stop'; cleanupPending?: true }>
 );
 export interface CalendarSeriesHorizonAttemptAuthority {
   /** Detached physical owner from the validated native Jobs source, not
@@ -50,6 +50,7 @@ export interface CalendarSeriesHorizonJobDependencies {
   assertCurrent(): void;
   /** Code-owned live source gate; the async Jobs read alone is not an actual-COMMIT fence. */
   assertFresh(): void;
+  isStopped?(input: CalendarSeriesHorizonJobInput, signal: AbortSignal): Promise<boolean>;
   now?(): number;
   run(input: CalendarSeriesHorizonJobInput, authority: CalendarSeriesHorizonAttemptAuthority): Promise<CalendarSeriesHorizonSliceResult>;
 }
@@ -222,7 +223,15 @@ export async function executeCalendarSeriesHorizonJob(deps: CalendarSeriesHorizo
     throw error;
   }
   const next = normalizeCalendarSeriesHorizonJobInput({ ...input, slice: input.slice + 1 });
-  const receipt = await scheduleCalendarSeriesHorizon(deps.jobs, confirmed, next, signal);
+  let receipt: JobSourceScheduleReceipt;
+  try { receipt = await scheduleCalendarSeriesHorizon(deps.jobs, confirmed, next, signal); }
+  catch (error) {
+    current();
+    if (error instanceof CalendarError && error.code === 'CALENDAR_POLICY_STALE' && await deps.isStopped?.(input, signal)) {
+      current(); return Object.freeze({ ...base, state: 'needs-review', reason: 'operator-stop' });
+    }
+    throw error;
+  }
   current();
   if (receipt.id !== jobSourceScheduleId(source.identity, calendarSeriesHorizonCreateKey(next))) return forbidden();
   return Object.freeze({ ...base, state: 'advanced' });

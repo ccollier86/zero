@@ -66,7 +66,7 @@ export async function inspectCalendarSeriesHorizon(deps: Dependencies, selection
   }
   return Object.freeze({ ...base, jobs,
     enrollment: Object.freeze({ runId, state: intent.state, revision: intent.revision, dueAtMs: input.dueAtMs,
-      expiresAtMs: input.expiresAtMs, nextAtMs: intent.nextAtMs, reviewCode: intent.reviewCode }),
+      expiresAtMs: input.expiresAtMs, nextAtMs: intent.nextAtMs, reviewCode: intent.reviewCode, ...(intent.cutoff ? { cutoff: intent.cutoff } : {}) }),
     materialization: Object.freeze({ state: observed.state === 'unknown' ? 'not-observed' as const : observed.state,
       revision: observed.revision, cleanupPending: observed.state === 'unknown' ? null : observed.cleanupPending }),
   });

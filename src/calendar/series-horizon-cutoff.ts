@@ -99,6 +99,11 @@ export function acceptCalendarSeriesHorizonStop(context: DatabaseWriteCommandCon
     if (!context.db.createStrict(t.requests, receipt)) throw new CalendarError('CALENDAR_STATE_INVALID');
     const change = context.db.createStrict(t.stops, stop);
     if (!change) throw new CalendarError('CALENDAR_STATE_INVALID');
+    // Silence the existing indexed dispatch queue in the same source
+    // transaction. Scheduled history and its Jobs receipt remain intact.
+    if (dispatch.state === 'pending' && !context.db.updateIfCurrent(e.dispatch, runId, {
+      state: 'review', revision: enrollmentRevision + 1, next_at_ms: null, review_code: 'operator-stop', schedule_id: null,
+    }, dispatch)) throw new CalendarError('CALENDAR_REVISION_CONFLICT');
     appendDatabaseCommandSourceAudit(context, { id: 'calendar-horizon-stop:' + id, family: 'workflow',
       action: 'calendar.series.horizon.stop-requested', outcome: 'succeeded', occurredAt: at, target: { type: 'calendar.series', id: seriesId },
       metadata: { sequence: change.seq, requestRef: id, runRef: runId, enrollmentRevision, ...(runRevision === null ? {} : { runRevision }) } });

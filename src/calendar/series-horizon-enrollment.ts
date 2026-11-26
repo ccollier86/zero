@@ -86,8 +86,20 @@ export async function runCalendarSeriesHorizonEnrollmentTurn(deps: CalendarSerie
   const result = { enrolled: 0, scheduled: 0, retried: 0, reviewed: 0, more: false, nextWakeAt: null as number | null };
   const settle = async (row: CalendarSeriesHorizonEnrollment, outcome: Record<string, unknown>) => {
     assertCurrent();
-    await store.settleDispatch<CalendarSeriesHorizonEnrollment>({ intentId: row.input.window.runId, expectedRevision: row.revision, ...outcome }, opts);
+    try {
+      await store.settleDispatch<CalendarSeriesHorizonEnrollment>({ intentId: row.input.window.runId, expectedRevision: row.revision, ...outcome }, opts);
+    } catch (error) {
+      assertCurrent();
+      if (!(error instanceof CalendarError) || error.code !== 'CALENDAR_REVISION_CONFLICT') throw error;
+      const current = await store.read<CalendarSeriesHorizonEnrollment | null>({ kind: 'intent', runId: row.input.window.runId }, opts);
+      assertCurrent();
+      if (!current?.cutoff) throw error;
+      // The accepted stop owns the dispatch disposition now. Jobs evidence
+      // is still discoverable by the original deterministic key.
+      return false;
+    }
     assertCurrent();
+    return true;
   };
   const dispatch = async (row: CalendarSeriesHorizonEnrollment) => {
     if (row.state !== 'pending' || row.nextAtMs === null) return;
@@ -100,23 +112,28 @@ export async function runCalendarSeriesHorizonEnrollmentTurn(deps: CalendarSerie
       catch (error) {
         assertCurrent();
         if (!(error instanceof CalendarError) || error.code !== 'CALENDAR_INTENT_CONFLICT') throw error;
-        await settle(row, { outcome: 'review', reviewCode: 'jobs-admission' }); result.reviewed++; return;
+        if (await settle(row, { outcome: 'review', reviewCode: 'jobs-admission' })) result.reviewed++; return;
       }
       assertCurrent();
-      if (!receipt) { await settle(row, { outcome: 'review', reviewCode: 'expired' }); result.reviewed++; return; }
+      if (!receipt) { if (await settle(row, { outcome: 'review', reviewCode: 'expired' })) result.reviewed++; return; }
     } else {
       try { receipt = await scheduleCalendarSeriesHorizon(jobs, row.registration, row.input, signal); }
       catch (error) {
         assertCurrent();
+        if (error instanceof CalendarError && error.code === 'CALENDAR_POLICY_STALE') {
+          const current = await store.read<CalendarSeriesHorizonEnrollment | null>({ kind: 'intent', runId: row.input.window.runId }, opts);
+          assertCurrent();
+          if (current?.cutoff) return;
+        }
         if (error instanceof JobsError && (error.outcome === 'unknown' || ['JOBS_CAPACITY', 'JOBS_NOT_READY'].includes(error.code))) {
           const nextAtMs = Math.min(Math.max(now() + policy.retryMs, row.nextAtMs + 1), row.input.expiresAtMs);
           if (nextAtMs <= row.nextAtMs) throw error;
-          await settle(row, { outcome: 'retry', nextAtMs }); result.retried++; return;
+          if (await settle(row, { outcome: 'retry', nextAtMs })) result.retried++; return;
         }
         if (error instanceof JobsError && ['JOBS_AUTHORITY_RETIRED', 'JOBS_DEFINITION_UNAVAILABLE', 'JOBS_FORBIDDEN', 'JOBS_INPUT_INVALID', 'JOBS_INTENT_CONFLICT'].includes(error.code)
           || error instanceof CalendarError && error.code === 'CALENDAR_INTENT_CONFLICT') {
           const reviewCode = error instanceof JobsError && error.code === 'JOBS_AUTHORITY_RETIRED' ? 'stale-policy' : 'jobs-admission';
-          await settle(row, { outcome: 'review', reviewCode }); result.reviewed++; return;
+          if (await settle(row, { outcome: 'review', reviewCode })) result.reviewed++; return;
         }
         throw error;
       }
@@ -124,8 +141,7 @@ export async function runCalendarSeriesHorizonEnrollmentTurn(deps: CalendarSerie
     // A failure here is a Calendar acknowledgment failure, not a failed
     // Jobs create. A later turn reuses the original create key and descriptor.
     assertCurrent();
-    await settle(row, { outcome: 'scheduled', scheduleId: receipt.id });
-    result.scheduled++;
+    if (await settle(row, { outcome: 'scheduled', scheduleId: receipt.id })) result.scheduled++;
   };
   const review = async (candidate: CalendarSeriesHorizonDueItem, reviewCode: CalendarSeriesHorizonReviewCode) => {
     assertCurrent();
