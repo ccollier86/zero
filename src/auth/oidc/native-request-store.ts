@@ -65,14 +65,17 @@ export class NativeRequestStore {
     | 'expiresAt'
     | 'consumedAt'
     | keyof StoredNativeAuthority>
-    & { ttlMs: number; sourceKey?: string | null }) {
+    & { ttlMs: number; sourceKey?: string | null }, assistedPairingId?: string) {
+    if (assistedPairingId !== undefined && !/^[0-9a-f-]{36}$/i.test(assistedPairingId))
+      throw Error('Invalid assisted device pairing identifier.');
     return this.db.transaction(() => {
       this.assertCurrentProfile();
       const createdAt = this.admission.timestamp();
       const sourceHash = input.sourceKey ? hashNativeRequestSource(input.sourceKey) : null;
       this.admission.admit(input.clientId, sourceHash, createdAt);
       const rawRequestId = createOpaqueToken();
-      const requestId = crypto.randomUUID();
+      const requestId = assistedPairingId === undefined ? crypto.randomUUID()
+        : 'assisted-device:' + assistedPairingId + ':' + crypto.randomUUID();
       const expiresAt = createdAt + input.ttlMs;
       this.insert.run(
         requestId, hashToken(rawRequestId), input.clientId, input.redirectUri,

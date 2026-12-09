@@ -62,6 +62,8 @@ export const ZERO_DATABASE_COMMIT_AUTHORITY = createZeroRuntimeServiceKey<Readon
   actorContext: DatabaseActorAuthorityContext | null;
 }>>('Managed database commit authority');
 
+/** App-local trusted backend only. Never projected to declarative tools or public routes. */
+export const ZERO_ASSISTED_DEVICE_ISSUER = createZeroRuntimeServiceKey<import('../auth/oidc/assisted-device-grant').AssistedDeviceIssuer>('Assisted device enrollment issuer');
 export const ZERO_AUTH_STORE = createZeroRuntimeServiceKey<UserStore>('Auth user store');
 export const ZERO_AUTH_TOKEN_SERVICE = createZeroRuntimeServiceKey<TokenService>(
   'Auth token service',

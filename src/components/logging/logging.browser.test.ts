@@ -267,6 +267,9 @@ browserTest('private photo failure does not hide names and a late retired-scope 
   await page.route('**/*', route => route.request().url().startsWith('https://zero-logging.invalid/') ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><div id="root"></div>' }) : route.abort());
   const open = async (query: string) => { await page.goto('https://zero-logging.invalid/' + query); await page.addStyleTag({ content: css }); await page.addScriptTag({ content: bundle }); };
   try {
+    await open('?avatars-disabled=1');
+    await page.getByRole('button', { name: 'Show activity by Avery Example', exact: true }).first().waitFor();
+    expect(await page.evaluate(() => (window as any).__loggingPhotos.directoryCalls)).toBe(0);
     await open('?no-photos=1');
     await page.getByRole('button', { name: 'Show activity by Avery Example', exact: true }).first().waitFor();
     expect(await page.locator('img[src^="blob:"]').count()).toBe(0);

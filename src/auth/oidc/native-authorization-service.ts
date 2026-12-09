@@ -1,5 +1,6 @@
 /** Small facade over focused native authorization and token operations. */
 
+import { installAssistedBinding, issueAssistedDeviceGrant, type AssistedDeviceIssuer } from './assisted-device-grant';
 import type { TokenService } from '../token-service';
 import type { UserStore } from '../user-store';
 import { parseNativeAuthContinuation } from '../native';
@@ -70,6 +71,13 @@ export class NativeAuthorizationService {
     codes.setRuntimeProfileGuard(assertCurrentProfile);
     sessions.setRuntimeProfileGuard(assertCurrentProfile);
   }
+  readonly assistedDeviceIssuer: AssistedDeviceIssuer = {
+    install: (id, bind) => { this.assertCurrentProfile(); return installAssistedBinding(this.context, id, bind); },
+    issue: input => {
+      this.assertCurrentProfile();
+      return issueAssistedDeviceGrant(this.context, input);
+    },
+  };
   start(url: URL, request?: Request, peerAddress?: string | null) {
     this.assertCurrentProfile();
     return startNativeAuthorization(this.context, url, request, peerAddress);

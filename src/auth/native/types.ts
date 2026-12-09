@@ -11,6 +11,8 @@ export interface NativeAuthClientConfig {
   name: string;
   redirectUris: readonly string[];
   scopes?: readonly NativeIdentityScope[];
+  /** Exact registered, same-origin callback for server-assisted device enrollment. Disabled by default. */
+  assistedDeviceRedirectUri?: string;
 }
 
 export interface NativeAuthConfig {
@@ -29,6 +31,7 @@ export interface ResolvedNativeAuthClientConfig {
   name: string;
   redirectUris: string[];
   scopes: NativeIdentityScope[];
+  assistedDeviceRedirectUri?: string;
 }
 
 export interface ResolvedNativeAuthConfig {

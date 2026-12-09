@@ -4,6 +4,7 @@ import { act, createElement, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { UserAvatarAsset, UserAvatarSnapshot } from '../../../auth/auth-user-avatar-types';
 import { normalizeAuthUserAvatar } from '../../../auth/auth-config-user-avatar';
+import { avatarDirectoryConfig } from '../../../frontend/client/test-fixtures/avatar-directory-config';
 import { AuthClientError } from '../../../frontend/client/auth-errors';
 import { ClientProvider } from '../../../frontend/client/client-context';
 import type { Client } from '../../../frontend/client/sdk';
@@ -82,6 +83,14 @@ test('an auth-disabled controlled manager keeps initials without subscribing to 
   expect(f.listenerCount()).toBe(0);
 });
 
+test('a signed-in administrator uses initials without requesting a disabled avatar directory', async () => {
+  const f = await fixture(true, false);
+  await f.select('another-account');
+  expect(f.imageUrl).toBeNull();
+  expect(f.reads).toHaveLength(0);
+  expect(f.listenerCount()).toBe(0);
+});
+
 type Directory = { userId: string; displayName: string; asset: UserAvatarAsset | null };
 function photo(suffix: string): UserAvatarAsset {
   const id = `ava_00000000-0000-0000-0000-00000000000${suffix}`;
@@ -93,9 +102,11 @@ function account(userId: string, updatedAt: number | null = null): UserManagemen
     properties: {}, createdAt: 1, updatedAt };
 }
 function deferred<T>() { let resolve!: (value: T) => void; return { promise: new Promise<T>(yes => { resolve = yes; }), resolve }; }
-async function fixture(authEnabled = true) {
+async function fixture(authEnabled = true, avatarsEnabled = true) {
   const listeners = new Set<() => void>(), photoListeners = new Set<(snapshot: UserAvatarSnapshot) => void>();
-  const auth = { user: { userId: 'operator' }, authorizationScopeKey: 'original-scope', activeTenant: null,
+  const auth = {
+    async getConfig() { return avatarDirectoryConfig(avatarsEnabled); },
+    user: { userId: 'operator' }, authorizationScopeKey: 'original-scope', activeTenant: null,
     isLoading: false, isRestoring: false, isAuthenticated: true, sessionTransition: { phase: 'idle', revision: 0 },
     authorizationState: { status: 'ready' }, subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
     subscribeAuthorization(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; } };

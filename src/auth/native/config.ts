@@ -71,7 +71,7 @@ export function resolveNativeAuthConfig(
 
 function resolveClient(client: NativeAuthClientConfig): ResolvedNativeAuthClientConfig {
   assertRecord(client, 'client');
-  assertOnlyKeys(client, ['clientId', 'name', 'redirectUris', 'scopes'], 'client');
+  assertOnlyKeys(client, ['clientId', 'name', 'redirectUris', 'scopes', 'assistedDeviceRedirectUri'], 'client');
   if (typeof client.clientId !== 'string') fail('clientId must be a string.');
   if (typeof client.name !== 'string') fail('name must be a string.');
   if (!Array.isArray(client.redirectUris)
@@ -100,7 +100,13 @@ function resolveClient(client: NativeAuthClientConfig): ResolvedNativeAuthClient
   if (scopes.includes('messaging:read') && !scopes.includes('profile')) fail('messaging:read requires profile scope.');
   if (scopes.includes('messaging:write') && !scopes.includes('messaging:read')) fail('messaging:write requires messaging:read scope.');
   if (scopes.includes('messaging:support') && !scopes.includes('messaging:write')) fail('messaging:support requires messaging:write scope.');
-  return { clientId: client.clientId, name: client.name, redirectUris, scopes };
+  const assisted = client.assistedDeviceRedirectUri;
+  if (assisted !== undefined && (typeof assisted !== 'string' || !redirectUris.includes(assisted)
+    || scopes.some(scope => !['openid', 'email', 'profile'].includes(scope)))) {
+    fail('Assisted device enrollment requires an exact registered callback and identity-only scopes.');
+  }
+  return { clientId: client.clientId, name: client.name, redirectUris, scopes,
+    ...(assisted === undefined ? {} : { assistedDeviceRedirectUri: assisted }) };
 }
 
 function unique<T extends string>(values: readonly T[], label: string): T[] {
