@@ -76,6 +76,38 @@ test('manager stop injects the current Guardian actor and preserves unknown acce
   } finally { closing.abort(); await f.close(); }
 });
 
+test('028 stop status needs a current in-scope manager and cannot return after authority changes', async () => {
+  const f = memoryCalendarServiceFixture({ tenancy: 'multi' }), closing = new AbortController();
+  const manager = f.session('stop-manager', { manager: true, tenantId: 'first' }), ordinary = f.session('ordinary', { tenantId: 'first' });
+  let reads = 0, replace = false;
+  const result = { seriesId: SERIES, runId: RUN, receiptId: 'original-receipt', state: 'review', revision: 13, nextAtMs: null, attempts: 12,
+    calendar: 'not-started', jobs: 'unobserved', reviewReason: 'attempt-limit', physicalSettlement: 'unverified', retry: 'not-approved' } as const;
+  const native: CalendarSeriesHorizonStopNative = {
+    async horizonStopReceipt() { throw new Error('Status must not access an unrelated receipt.'); },
+    async horizonStopRequest() { throw new Error('Status must not issue a write.'); },
+    async horizonStopProgress(scope, input, guard) {
+      guard(); reads++;
+      expect(serviceDataScopeKey(scope)).toBe('tenant:first');
+      expect(input).toMatchObject({ seriesId: SERIES, runId: RUN, actor: { userId: 'stop-manager', manageAll: true } });
+      if (replace) manager.replaceScope('second');
+      return result;
+    },
+  };
+  const service = (authority: CalendarAuthority, enabled = true) => calendarSeriesHorizonStopForAuthority(
+    authority, f.config, closing.signal, native, async () => { throw new Error('Status must not call Jobs or Torrent.'); },
+    async () => { throw new Error('Status must not enter mutation admission.'); }, enabled);
+  try {
+    expect(service(manager.authority, false).status).toBeUndefined();
+    await expect(service(ordinary.authority).status!(SERIES, RUN)).rejects.toMatchObject({ code: 'CALENDAR_FORBIDDEN' });
+    await expect(service(manager.authority).status!(SERIES, RUN, { tenantId: 'second' } as never)).rejects.toMatchObject({ code: 'CALENDAR_INPUT_INVALID' });
+    expect(reads).toBe(0);
+    expect(await service(manager.authority).status!(SERIES, RUN)).toEqual(result);
+    replace = true;
+    await expect(service(manager.authority).status!(SERIES, RUN)).rejects.toMatchObject({ code: 'AUTH_STATE_CHANGED' });
+    expect(reads).toBe(2);
+  } finally { closing.abort(); await f.close(); }
+});
+
 test('current managers see only their canonical application or tenant scope; absence is a quiet read', async () => {
   for (const tenancy of ['single', 'multi'] as const) {
     const f = memoryCalendarServiceFixture({ tenancy }), closing = new AbortController();

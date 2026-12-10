@@ -14,3 +14,12 @@ test('only a bounded domain number survives; messages, data and invented HTTP st
   }
   expect(safeCoordinatorError(privacySafeActorError(new DatabaseError('DATABASE_OUTCOME_UNKNOWN', 'Unknown', { details: { domainCode: 12 } }))).details).toEqual({});
 });
+
+test('the Calendar read discriminator survives only on a valid nonmutating domain rejection', () => {
+  const sanitize = (outcome: DatabaseError['outcome'], details: DatabaseError['details']) =>
+    safeCoordinatorError(privacySafeActorError(new DatabaseError('DATABASE_CONFLICT', 'PRIVATE', { outcome, details })));
+  expect(sanitize('not-started', { domainCode: 3, calendarRead: true, reason: 'PRIVATE' }).details).toEqual({ domainCode: 3, calendarRead: true });
+  expect(sanitize('not-committed', { domainCode: 3, calendarRead: true }).details).toEqual({ domainCode: 3 });
+  expect(sanitize('not-started', { domainCode: 3, calendarRead: 'true' }).details).toEqual({ domainCode: 3 });
+  expect(sanitize('not-started', { domainCode: 0, calendarRead: true }).details).toEqual({});
+});

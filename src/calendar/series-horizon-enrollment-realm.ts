@@ -21,7 +21,8 @@ import { calendarRecord } from './validation';
 
 const tables = calendarSeriesHorizonEnrollmentTables();
 const previousAdmission = prior.writerAdmission!;
-const enrollmentCommand = (name: string): name is CalendarSeriesHorizonControlCommand =>
+type EnrollmentCommand = typeof CALENDAR_SERIES_HORIZON_ENROLL_COMMAND | typeof CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND;
+const enrollmentCommand = (name: string): name is EnrollmentCommand =>
   name === CALENDAR_SERIES_HORIZON_ENROLL_COMMAND || name === CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND;
 function requireMarker(marker: { readonly version?: unknown } | null | undefined): void {
   if (marker?.version !== 26) throw new CalendarError('CALENDAR_NOT_READY');
@@ -66,7 +67,7 @@ const readEnrollmentFor = (fingerprint: () => string, cutoff: boolean): Database
   if (local?.scope_id !== owner.scope_id || local.owner_id !== owner.owner_id) throw new CalendarError('CALENDAR_FORBIDDEN');
   return readCalendarSeriesHorizonEnrollment(context, owner, r.request, cutoff) as unknown as DatabaseSerializableValue;
 });
-const command = (name: CalendarSeriesHorizonControlCommand, fingerprint: () => string) => (context: DatabaseWriteCommandContext, input: DatabaseSerializableValue) =>
+const command = (name: EnrollmentCommand, fingerprint: () => string) => (context: DatabaseWriteCommandContext, input: DatabaseSerializableValue) =>
   calendarCommand(() => context.db.transaction(() => {
     requireMarker(context.db.get(t.state, 'application'));
     const { owner, payload } = verify(context.writerPolicy, input, name, fingerprint());

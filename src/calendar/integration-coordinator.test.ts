@@ -8,6 +8,7 @@ import { serviceDataScopeKey, trustedSystemServiceDataScope } from '../auth/serv
 import { createDatabaseRef } from '../databases/database-file';
 import { observeDatabaseCoordinatorCommits } from '../databases/database-coordinator-commit-notifications';
 import { JobsError } from '../jobs/error';
+import { jobSourceId } from '../jobs/source-model';
 import type { JobsSourceBroker, SourceJobs } from '../jobs/source-service';
 import type { WorkPool } from '../workers/work-pool';
 import { memorySourceJobsFixture, untilMemoryJobs, type MemoryJobsOperation } from '../jobs/test-support/memory-source-fixture';
@@ -15,11 +16,13 @@ import { currentLoggingAttribution, runWithLoggingAttribution } from '../logging
 import { loggingContext } from '../logging/test-support/logging-fixture';
 import type { StepContext } from '../workflows/types';
 import { CalendarIntegrationCoordinator, type CalendarIntegrationCoordinatorOptions, type CalendarIntegrationWakeScheduler } from './integration-coordinator';
+import { CalendarError } from './error';
 import { CALENDAR_OBSERVATION_JOB, CALENDAR_OBSERVATION_WORKFLOW, calendarObservationPinInput, registerCalendarObservationWorkflow } from './integration-catalog';
 import type { CalendarObservationRule } from './integration-catalog';
 import type { CalendarIntegrationPolicyView } from './integration-model';
 import type { CalendarIntegrationOwner } from './integration-runtime';
 import type { CalendarRuntime, CalendarRuntimeSource } from './runtime';
+import { calendarSeriesHorizonSourceIdentity } from './series-horizon-job-input';
 import { memoryCalendarServiceFixture } from './test-support/memory-service-fixture';
 import { calendarHash } from './validation';
 import { CalendarIntegrationWakeCatalog, installCalendarIntegrationWakeCatalog } from './integration-wake-catalog';
@@ -996,6 +999,53 @@ test('targeted stopped-horizon recovery does not provision an owner and rechecks
     expect(recovered).toBe(1);
     expect(f.coordinator.diagnostics().residentOwners).toBe(0);
     expect(f.calendar.stats().activeLeases).toBe(0);
+  } finally { await f.close(); }
+});
+
+test('the existing owner wake runs unattended stop recovery even when horizon enrollment fails', async () => {
+  const selection = { seriesId: 'series-wake', runId: 'retained-stop' };
+  const turns: string[] = [];
+  let recover = false, next: number | null = null;
+  const f = await fixture({ catalog: true, horizons: {
+    leadMs: 1000,
+    bind(owner) {
+      return { sourceId: jobSourceId(calendarSeriesHorizonSourceIdentity(owner.owner)), jobs: {} as SourceJobs,
+        async run() {
+          if (recover) { turns.push('enrollment'); throw new CalendarError('CALENDAR_NOT_READY'); }
+        },
+        async recoverDue(signal, withEvidence) {
+          if (!recover) return;
+          expect(signal.aborted).toBe(false);
+          await withEvidence(selection.runId, async runSignal => {
+            expect(runSignal.aborted).toBe(false);
+            turns.push(selection.runId); recover = false; next = null;
+          });
+        },
+        async hydrate() { return false; },
+        async execute() { throw new Error('The stop wake must not start Torrent.'); },
+      };
+    },
+    async inspect() { throw new Error('The stop wake must not impersonate a manager.'); },
+  }, async refreshWake(record, failure, leadMs): Promise<number | null> {
+    expect(leadMs).toBe(1000);
+    const catalog = f.wakeCatalog!, checkpoint = catalog.sample(record);
+    const wakeAt = failure?.nextWakeAt ?? next;
+    await catalog.publish(record, checkpoint, { classification: failure?.classification ?? 'ready', nextWakeAt: wakeAt }, {
+      assertCurrent() {}, signal: new AbortController().signal,
+    });
+    return wakeAt;
+  } });
+  try {
+    const wake = scheduler();
+    await f.configure(); await f.coordinator.start(wake);
+    const now = f.jobs.now();
+    recover = true; next = now;
+    await f.wakeCatalog!.markDirty(f.record, now, { assertCurrent() {}, signal: new AbortController().signal });
+    f.coordinator.source.wake(createDatabaseRef(f.record.id));
+    await wake.flush(now);
+    expect(turns).toEqual(['enrollment', selection.runId]);
+    expect(wake.maxLive()).toBe(1);
+    expect(f.coordinator.diagnostics().wakeFailure).toBeNull();
   } finally { await f.close(); }
 });
 

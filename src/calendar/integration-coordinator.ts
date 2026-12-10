@@ -48,6 +48,8 @@ export interface CalendarSeriesHorizonOwnerLane {
   readonly sourceId: string;
   readonly jobs: SourceJobs;
   run(signal: AbortSignal): Promise<unknown>;
+  /** Runs under the owned intake gate; joins just the selected run's evidence. */
+  recoverDue?(signal: AbortSignal, withEvidence: (runId: string, run: (signal: AbortSignal) => Promise<void>) => Promise<void>): Promise<void>;
   /** Existing-only receipt/registration attach, never enrollment or activation. */
   hydrate(admission: JobAdmission, signal: AbortSignal): Promise<boolean>;
   /** Existing exact handle, with independent evidence and fresh guards. */
@@ -820,7 +822,7 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
     }
     this.assertCell(cell);
     const bound = Object.freeze({ sourceId: lane.sourceId, jobs: lane.jobs, run: lane.run.bind(lane), hydrate: lane.hydrate.bind(lane),
-      execute: lane.execute.bind(lane) });
+      execute: lane.execute.bind(lane), ...(lane.recoverDue ? { recoverDue: lane.recoverDue.bind(lane) } : {}) });
     cell.horizon = bound; return bound;
   }
   /** No await/callback after the native batch succeeds and before exact removal. */
@@ -941,6 +943,18 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
       } catch (error) {
         // Horizon enrollment owns independent durable work. Its failure must
         // leave this wake dirty without starving observation reconciliation.
+        if (this.intakeStop.signal.aborted) throw error;
+        localFailure = true; cell.lastFailure = code(error); this.report(cell.lastFailure);
+      }
+      if (this.horizons) try {
+        const lane = this.horizonLane(cell);
+        if (lane.recoverDue) await lane.recoverDue(this.intakeStop.signal, (runId, run) =>
+          this.pinned(this.evidence, cell.owner.owner.id, undefined, run, {
+            key: this.horizonEvidenceKey(cell.owner.owner.id, calendarKey(runId)),
+            signal: AbortSignal.any([this.intakeStop.signal, this.evidenceStop.signal]),
+          }));
+        this.assertCell(cell);
+      } catch (error) {
         if (this.intakeStop.signal.aborted) throw error;
         localFailure = true; cell.lastFailure = code(error); this.report(cell.lastFailure);
       }

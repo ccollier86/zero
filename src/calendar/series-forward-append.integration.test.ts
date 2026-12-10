@@ -48,7 +48,8 @@ const jan1 = '2030-01-01', jan2 = '2030-01-02', jan3 = '2030-01-03', jan4 = '203
 
 function fixture(options: { resources?: number; count?: number; realm?: DatabaseRealm; start?: string; until?: string } = {}) {
   const stop = new AbortController(), sqlite = createPlatformSQLiteService({ mode: 'ephemeral', emitTelemetry: false });
-  const realm = options.realm ?? forwardRealm, cutoff = realm.version === '27', enrollment = cutoff || realm.version === '26';
+  const realm = options.realm ?? forwardRealm, recovery = realm.version === '28', cutoff = recovery || realm.version === '27',
+    enrollment = cutoff || realm.version === '26';
   let base: ReturnType<typeof seriesMaterializationWriterFixture> | undefined, nativeOwner: ReturnType<typeof createCalendarSeriesNativeOwner> | undefined;
   let runtime: DatabaseRuntime | undefined, engine: DatabaseWriterOperationEngine | undefined;
   const close = () => {
@@ -66,7 +67,8 @@ function fixture(options: { resources?: number; count?: number; realm?: Database
         const migrator = new Migrator({ dbPath: ':memory:', database: db, createBackups: false, log() {}, migrations: realm.migrations,
           migrationTableStages: realm.migrationTableStages });
         try {
-          expect(migrator.run(cutoff ? '027' : enrollment ? '026' : '025')).toEqual(['022', '023', '024', '025', ...(enrollment ? ['026'] : []), ...(cutoff ? ['027'] : [])]);
+          expect(migrator.run(recovery ? '028' : cutoff ? '027' : enrollment ? '026' : '025')).toEqual(
+            ['022', '023', '024', '025', ...(enrollment ? ['026'] : []), ...(cutoff ? ['027'] : []), ...(recovery ? ['028'] : [])]);
         } finally { migrator.dispose(); }
       } });
     expect(realm.migrationChecksums.slice(0, 24)).toEqual([...calendarSeriesAdoptedEditRealm.migrationChecksums]);
@@ -114,7 +116,8 @@ function fixture(options: { resources?: number; count?: number; realm?: Database
     const ownerCurrent = (current: typeof f.ownerRecord) => { expect(current).toEqual(f.ownerRecord); };
     const policyCurrent = (generation: string) => { expect(generation).toBe(f.snapshot.policyGeneration); };
     const makeOwner = (attempt?: CalendarSeriesNativeAttemptAuthority) => createCalendarSeriesNativeOwner({
-      profile: cutoff ? 'horizon-cutoff-v1' : enrollment ? 'horizon-enrollment-v1' : 'forward-child-append-v1', owner: f.ownerRecord,
+      profile: recovery ? 'horizon-recovery-v1' : cutoff ? 'horizon-cutoff-v1' : enrollment ? 'horizon-enrollment-v1' : 'forward-child-append-v1',
+      owner: f.ownerRecord,
       transport: f.transport, signal: stop.signal, assertOwnerCurrent: ownerCurrent,
       assertSeriesPolicyCurrent: (_scope, value) => policyCurrent(value),
       ...(attempt ? { attempt } : {}),
@@ -569,14 +572,17 @@ for (const scenario of ['unstarted', 'staged', 'published'] as const) {
   }, 90_000);
 }
 
-for (const mode of ['026-restart', '027-stop-running', '027-stop-during-create'] as const) test(mode + ' reconciles the original signed Jobs and Torrent horizon', async () => {
+for (const mode of ['026-restart', '027-stop-running', '027-stop-during-create', '028-unattended-stop'] as const) test(mode + ' reconciles the original signed Jobs and Torrent horizon', async () => {
   const [{ memorySourceJobsFixture, untilMemoryJobs }, { calendarSeriesHorizonEnrollmentRealm }, { createCalendarSeriesHorizonIntegration },
     { CALENDAR_SERIES_HORIZON_ENROLLMENT_TABLES: tables }, control, horizon] = await Promise.all([
     import('../jobs/test-support/memory-source-fixture'), import('./series-horizon-enrollment-realm'), import('./series-horizon-integration'),
     import('./realm-series-horizon-enrollment-migration'), import('./series-native-transport'), import('./series-horizon-jobs'),
   ]);
-  const useCutoff = mode !== '026-restart', { calendarSeriesHorizonCutoffRealm } = await import('./series-horizon-cutoff-realm');
-  const realm = useCutoff ? calendarSeriesHorizonCutoffRealm : calendarSeriesHorizonEnrollmentRealm;
+  const useCutoff = mode !== '026-restart', unattended = mode === '028-unattended-stop',
+    duringCreate = unattended || mode === '027-stop-during-create',
+    { calendarSeriesHorizonCutoffRealm } = await import('./series-horizon-cutoff-realm'),
+    { calendarSeriesHorizonRecoveryRealm } = await import('./series-horizon-recovery-realm');
+  const realm = unattended ? calendarSeriesHorizonRecoveryRealm : useCutoff ? calendarSeriesHorizonCutoffRealm : calendarSeriesHorizonEnrollmentRealm;
   const today = Date.now(), days = (n: number) => new Date(today + n * 86_400_000).toISOString().slice(0, 10);
   const subject = fixture({ realm, start: days(1) + 'T10:00:00.000', until: days(3), resources: 8, count: 30 });
   const execution = Promise.withResolvers<void>(), insideCreate = Promise.withResolvers<void>(), continueCreate = Promise.withResolvers<void>();
@@ -585,7 +591,8 @@ for (const mode of ['026-restart', '027-stop-running', '027-stop-during-create']
   try {
     const record = subject.owner.owner, scope = subject.owner.scope, signal = subject.owner.signal;
     const { CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY: read, CALENDAR_SERIES_HORIZON_ENROLL_COMMAND: enroll,
-      CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND: settle } = control;
+      CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND: settle, CALENDAR_SERIES_HORIZON_STOP_RECOVERY_COMMAND: settleRecovery,
+      CALENDAR_SERIES_HORIZON_STOP_RECOVERY_QUERY: readRecovery } = control;
     const before = subject.identity(days(1));
     await subject.move('026-retained-exception', before, 1, days(1), 14);
     expect(subject.rows(tables.due)).toEqual([expect.objectContaining({ state: 'open', id: subject.f.snapshot.seriesId })]);
@@ -596,7 +603,7 @@ for (const mode of ['026-restart', '027-stop-running', '027-stop-during-create']
       async command() { throw new Error('No observation mutation expected in the horizon fixture.'); },
     };
     let refuseMapping = false;
-    const mutate = async <T>(name: typeof enroll | typeof settle, input: unknown, opts: CalendarSeriesHorizonEnrollmentOptions) => {
+    const mutate = async <T>(name: typeof enroll | typeof settle | typeof settleRecovery, input: unknown, opts: CalendarSeriesHorizonEnrollmentOptions) => {
       opts.assertCurrent();
       if (name === settle && refuseMapping) { refuseMapping = false; throw new CalendarError('CALENDAR_OUTCOME_UNKNOWN'); }
       const packet = subject.f.transport.sealHorizonControl(record, name, cloneDatabaseSerializableValue(input));
@@ -610,19 +617,27 @@ for (const mode of ['026-restart', '027-stop-running', '027-stop-during-create']
       },
       enroll: (input, opts) => mutate(enroll, input, opts),
       settleDispatch: (input, opts) => mutate(settle, input, opts),
+      ...(unattended ? { stopRecovery: {
+        async read<T>(request: unknown, opts: CalendarSeriesHorizonEnrollmentOptions) {
+          opts.assertCurrent(); return subject.query(readRecovery, cloneDatabaseSerializableValue({ owner: record, request })) as T;
+        },
+        settle: <T>(input: unknown, opts: CalendarSeriesHorizonEnrollmentOptions) => mutate<T>(settleRecovery, input, opts),
+      } } : {}),
     };
     let execute: Parameters<typeof horizon.registerCalendarSeriesHorizonWorkflow>[1] | undefined;
     const memory = scheduling = await memorySourceJobsFixture({ tenancy: 'multi', nativeWriter: true, definition: horizon.CALENDAR_SERIES_HORIZON_JOB,
       registerWorkflow(registry) { horizon.registerCalendarSeriesHorizonWorkflow(registry, context => execute!(context)); },
       async beforeWrite(operation) {
         if (operation.name === 'jobs.source.schedule.create') expect(subject.rows(tables.intents)).toHaveLength(1);
-        if (operation.name === 'jobs.source.schedule.create' && mode === '027-stop-during-create') { insideCreate.resolve(); await continueCreate.promise; }
+        if (operation.name === 'jobs.source.schedule.create' && duringCreate) { insideCreate.resolve(); await continueCreate.promise; }
       },
     });
     memory.advance(Date.now() - memory.now());
+    let coordinatorTime: number | undefined;
     const integration = createCalendarSeriesHorizonIntegration({ signal, jobs: { forSource: cap => memory.service.forSource(cap) }, workflows: memory.workflows,
       policyGeneration: subject.f.snapshot.policyGeneration, policy: { leadMs: 7 * 86_400_000, windowDays: 14, ttlMs: 600_000, retryMs: 1000 },
       ...(useCutoff ? { cutoffs: true as const } : {}),
+      ...(unattended ? { unattendedStops: true as const, now: () => coordinatorTime ?? Date.now() } : {}),
       runtime: () => ({ forSeriesHorizonEnrollment: () => store,
         forSeriesOwner: (_owner, attempt) => subject.makeOwner(attempt),
         async readSeriesForwardSource(_owner, window, opts) {
@@ -657,7 +672,7 @@ for (const mode of ['026-restart', '027-stop-running', '027-stop-during-create']
     expect(memory.rows(scope, 'job_schedules')).toEqual([]);
     subject.beforeCommit();
 
-    if (mode === '027-stop-during-create') {
+    if (duringCreate) {
       intake = lane.run(signal); void intake.catch(() => {});
       await Promise.race([insideCreate.promise, intake.then(() => { throw new Error('Original Jobs create did not enter the test barrier.'); })]);
       const work = JSON.parse(String(subject.rows(tables.intents)[0]!.input_json)) as CalendarSeriesHorizonJobInput;
@@ -666,7 +681,25 @@ for (const mode of ['026-restart', '027-stop-running', '027-stop-during-create']
       continueCreate.resolve();
       expect(await intake).toMatchObject({ scheduled: 0 });
       expect(memory.rows(scope, 'job_schedules')).toHaveLength(1);
-      expect(await reconcile(work)).toMatchObject({ calendar: 'not-started', retry: 'not-approved', jobs: { observed: 1, cancelled: 1, started: 0 } });
+      if (unattended) {
+        const state = () => subject.query(readRecovery, cloneDatabaseSerializableValue({ owner: record, request: { kind: 'item', runId: work.window.runId } }));
+        expect(state()).toMatchObject({ state: 'pending', attempts: 0, calendar: 'unobserved', jobs: 'unobserved' });
+        await memory.restartService(); lane = mint();
+        const recovered: string[] = [];
+        const turn = () => lane.recoverDue!(signal, async (runId, task) => { recovered.push(runId); await task(signal); });
+        await turn();
+        expect(recovered).toEqual([work.window.runId]);
+        expect(memory.rows(scope, 'job_schedules')[0]).toMatchObject({ control: 'cancelled' });
+        expect(state()).toMatchObject({ state: 'pending', attempts: 1, calendar: 'not-started', jobs: 'observed', physicalSettlement: 'unverified' });
+        await turn();
+        expect(recovered).toHaveLength(1);
+        coordinatorTime = work.expiresAtMs + 60_000;
+        await turn();
+        expect(recovered).toEqual([work.window.runId, work.window.runId]);
+        expect(state()).toMatchObject({ state: 'review', attempts: 2, nextAtMs: null, physicalSettlement: 'unverified', retry: 'not-approved' });
+      } else expect(await reconcile(work)).toMatchObject({
+        calendar: 'not-started', retry: 'not-approved', jobs: { observed: 1, cancelled: 1, started: 0 },
+      });
       await lane.run(signal);
       expect(memory.commands.filter(op => op.name === 'jobs.source.schedule.create')).toHaveLength(1);
       expect(subject.state(work.window.runId)).toBeNull();

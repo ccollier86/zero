@@ -8,6 +8,7 @@ import type { SourceJobs } from '../jobs/source-service';
 import { createTrustedJobSource } from '../jobs/source-authority';
 import { jobSourceId, jobSourcePrincipal, type JobSourceRegistration } from '../jobs/source-model';
 import { workflowDeferredStarts } from '../workflows/workflow-deferred-start-bridge';
+import { WorkflowError } from '../workflows/workflow-error';
 import type { WorkflowService } from '../workflows/workflow-service';
 import type { StepContext } from '../workflows/types';
 import { CalendarError } from './error';
@@ -21,7 +22,9 @@ import { CALENDAR_SERIES_HORIZON_JOB, CALENDAR_SERIES_HORIZON_WORKFLOW, calendar
 import { normalizeCalendarSeriesHorizonPlanningPolicy, runCalendarSeriesHorizonEnrollmentTurn,
   type CalendarSeriesHorizonPlanningPolicy } from './series-horizon-enrollment';
 import type { CalendarSeriesHorizonEnrollment, CalendarSeriesHorizonEnrollmentOptions } from './series-horizon-enrollment-store';
-import { calendarHash, calendarJson } from './validation';
+import { CALENDAR_SERIES_HORIZON_STOP_RECOVERY_ATTEMPT_LIMIT, type CalendarSeriesHorizonStopQueueItem } from './series-horizon-stop-queue';
+import type { CalendarSeriesHorizonStopRecovery } from './series-horizon-stop-service';
+import { calendarHash, calendarInteger, calendarJson } from './validation';
 
 interface Dependencies {
   runtime(): Pick<CalendarRuntime, 'forSeriesHorizonEnrollment' | 'forSeriesOwner' | 'readSeriesForwardSource' | 'runSeriesHorizonSlice'>;
@@ -32,6 +35,8 @@ interface Dependencies {
   readonly signal: AbortSignal;
   /** A closed managed 027 profile, not an authored Jobs option. */
   readonly cutoffs?: true;
+  /** Private 028 includes durable recovery; older owners retain manual repair. */
+  readonly unattendedStops?: true;
   now?(): number;
 }
 const pinInput = normalizeCalendarSeriesHorizonJobInput({
@@ -43,10 +48,13 @@ const pinInput = normalizeCalendarSeriesHorizonJobInput({
 });
 function equal(left: unknown, right: unknown) { return calendarJson(left) === calendarJson(right); }
 function notReady(): never { throw new JobsError('JOBS_NOT_READY'); }
+const STOP_TURN_LIMIT = 2, STOP_WORKFLOW_GRACE_MS = 60_000, MAX_INSTANT = 8_640_000_000_000_000;
 
 export function createCalendarSeriesHorizonIntegration(deps: Dependencies) {
   const policy = normalizeCalendarSeriesHorizonPlanningPolicy(deps.policy), clock = deps.now ?? calendarNow;
-  if (!/^[a-f0-9]{64}$/.test(deps.policyGeneration) || !(deps.signal instanceof AbortSignal)) throw new CalendarError('CALENDAR_CONFIG_INVALID');
+  if (!/^[a-f0-9]{64}$/.test(deps.policyGeneration) || !(deps.signal instanceof AbortSignal) || deps.unattendedStops && !deps.cutoffs) {
+    throw new CalendarError('CALENDAR_CONFIG_INVALID');
+  }
   const bridge = workflowDeferredStarts(deps.workflows);
   const policyVersion = calendarHash(['calendar-native-horizon-policy-v1', deps.policyGeneration, policy]);
   const contract = (owner: CalendarIntegrationOwner) => {
@@ -80,7 +88,12 @@ export function createCalendarSeriesHorizonIntegration(deps: Dependencies) {
         inspectInstance: (id, scope) => deps.workflows.getInstance(id, scope) }, retained, { signal, assertCurrent: current });
     } }, selection, { signal, assertCurrent: current, confirmCurrent: confirm });
   };
-  const recover: NonNullable<CalendarSeriesHorizonCoordinatorLane['recover']> = async (owner, selection, admitted) => {
+  const recoverOriginal = async (
+    owner: CalendarIntegrationOwner, selection: { readonly seriesId: string; readonly runId: string },
+    admitted: Parameters<NonNullable<CalendarSeriesHorizonCoordinatorLane['recover']>>[2],
+    expectedReceiptId?: string,
+    onCalendarObserved?: (state: CalendarSeriesHorizonStopRecovery['calendar']) => void,
+  ): Promise<Readonly<{ result: CalendarSeriesHorizonStopRecovery; expiresAtMs: number }>> => {
     if (!deps.cutoffs) throw new CalendarError('CALENDAR_NOT_READY');
     const runtime = deps.runtime(), store = runtime.forSeriesHorizonEnrollment(owner.owner), { signal } = admitted;
     const confirm = async () => { admitted.assertCurrent(); await admitted.confirmCurrent(); admitted.assertCurrent(); };
@@ -89,6 +102,7 @@ export function createCalendarSeriesHorizonIntegration(deps: Dependencies) {
     await confirm();
     if (!retained || retained.input.seriesId !== selection.seriesId) throw new CalendarError('CALENDAR_NOT_FOUND');
     if (!retained.cutoff || retained.input.window.runId !== selection.runId) throw new CalendarError('CALENDAR_REVISION_CONFLICT');
+    if (expectedReceiptId !== undefined && retained.cutoff.receiptId !== expectedReceiptId) throw new CalendarError('CALENDAR_INTENT_CONFLICT');
     const { settleStoppedCalendarSeriesHorizon } = await import('./series-horizon-task');
     const source = contract(owner), { inspectCalendarSeriesHorizonJobs } = await import('./series-horizon-review-jobs');
     await confirm();
@@ -100,15 +114,19 @@ export function createCalendarSeriesHorizonIntegration(deps: Dependencies) {
     try { calendar = await settleStoppedCalendarSeriesHorizon(native, retained.input); }
     finally { native.close(); }
     await confirm();
+    onCalendarObserved?.(calendar);
     const jobs = deps.jobs.forSource(createTrustedJobSource({ ...source, definition: CALENDAR_SERIES_HORIZON_JOB, scope: owner.scope, signal,
       assertOwnerCurrent: admitted.assertCurrent,
       async confirmOwnerCurrent() { await owner.verify({ signal, assertCurrent: admitted.assertCurrent }); await confirm(); },
       assertEligible: noFresh, confirmEligible: noFresh }));
     const observe = () => inspectCalendarSeriesHorizonJobs({ jobs, source, scope: owner.scope,
-      inspectInstance: (id, scope) => deps.workflows.getInstance(id, scope) }, retained, admitted);
+      inspectInstance: (id, scope) => deps.workflows.getInstance(id, scope) }, retained, admitted,
+    deps.unattendedStops ? { walk: 'all-original-keys' } : undefined);
     const before = await observe(); await confirm();
+    let changed = false;
     for (const slice of before) {
       if (!slice.createAccepted || slice.scheduleControl !== 'active') continue;
+      changed = true;
       try {
         const receipt = await jobs.schedules.cancel(slice.scheduleId, { expectedRevision: 1, signal,
           idempotencyKey: calendarHash(['calendar-operator-stop-jobs-v1', retained.cutoff.receiptId, selection.runId, slice.slice]) });
@@ -126,14 +144,17 @@ export function createCalendarSeriesHorizonIntegration(deps: Dependencies) {
       }
       await confirm();
     }
-    const after = await observe(); await confirm();
+    const after = changed ? await observe() : before; await confirm();
     const schedules = after.filter(slice => slice.createAccepted), started = schedules.filter(slice => slice.instanceId);
-    return Object.freeze({ ...selection, calendar, jobs: Object.freeze({ observed: schedules.length,
+    const result = Object.freeze({ ...selection, calendar, jobs: Object.freeze({ observed: schedules.length,
       cancelled: schedules.filter(slice => slice.scheduleControl === 'cancelled').length, started: started.length,
       logicalUnsettled: started.filter(slice => slice.workflowStatus !== 'completed' && slice.workflowStatus !== 'cancelled' && slice.workflowStatus !== 'failed').length,
       physicalSettlement: 'unverified' as const }),
-      retry: 'not-approved' });
+      retry: 'not-approved' as const });
+    return Object.freeze({ result, expiresAtMs: retained.input.expiresAtMs });
   };
+  const recover: NonNullable<CalendarSeriesHorizonCoordinatorLane['recover']> = async (owner, selection, admitted) =>
+    (await recoverOriginal(owner, selection, admitted)).result;
   const bind = (owner: CalendarIntegrationOwner, state: {
     readonly signal: AbortSignal; assertCurrent(): void; assertFresh(): void;
   }) => {
@@ -208,8 +229,53 @@ export function createCalendarSeriesHorizonIntegration(deps: Dependencies) {
         return { state: 'needs-review' as const, reason: 'operator-stop' as const, ...(result === 'cleanup-pending' ? { cleanupPending: true as const } : {}) };
       } finally { native.close(); }
     };
+    const recoverDue: NonNullable<ReturnType<CalendarSeriesHorizonCoordinatorLane['bind']>['recoverDue']> = async (signal, withEvidence) => {
+      const queue = store.stopRecovery;
+      if (!queue) throw new CalendarError('CALENDAR_NOT_READY');
+      const admitted = options(signal), now = () => calendarInteger(clock(), 0, MAX_INSTANT);
+      const due = await queue.read<{ readonly items: readonly CalendarSeriesHorizonStopQueueItem[] }>({
+        kind: 'due', throughMs: now(), limit: STOP_TURN_LIMIT,
+      }, admitted);
+      admitted.assertCurrent();
+      for (const item of due.items) {
+        const { runId, receiptId, seriesId, revision: expectedRevision } = item;
+        await withEvidence(runId, async evidenceSignal => {
+          const evidence = options(evidenceSignal, admitted.assertCurrent);
+          const confirmCurrent = async () => { evidence.assertCurrent(); };
+          let progress: { calendar: CalendarSeriesHorizonStopQueueItem['calendar']; jobs: CalendarSeriesHorizonStopQueueItem['jobs'];
+            nextAtMs: number | null; reviewReason?: 'attempt-limit' };
+          const delay = Math.min(60_000, Math.max(1000, policy.retryMs) * 2 ** Math.min(6, item.attempts));
+          const retryAt = () => Math.min(MAX_INSTANT, Math.max(item.nextAtMs ?? 0, now()) + delay);
+          const atLimit = item.attempts + 1 >= CALENDAR_SERIES_HORIZON_STOP_RECOVERY_ATTEMPT_LIMIT;
+          const deferred = () => atLimit ? { nextAtMs: null, reviewReason: 'attempt-limit' as const } : { nextAtMs: retryAt() };
+          let calendar: CalendarSeriesHorizonStopQueueItem['calendar'] = 'unobserved';
+          try {
+            await confirmCurrent();
+            const { result, expiresAtMs } = await recoverOriginal(owner, { runId, seriesId }, { ...evidence, confirmCurrent }, receiptId,
+              state => { calendar = state; });
+            const at = now(), lastSweepAt = Math.min(MAX_INSTANT, expiresAtMs + STOP_WORKFLOW_GRACE_MS);
+            const clean = result.calendar !== 'cleanup-pending' && result.jobs.cancelled === result.jobs.observed && !result.jobs.logicalUnsettled;
+            // Even a clean sweep cannot prove a cross-file absence or a
+            // physically drained Torrent body. Sweep again after expiry;
+            // that final observation still creates review, never a retry.
+            progress = { calendar: result.calendar, jobs: 'observed', ...(clean
+              ? { nextAtMs: at >= lastSweepAt ? null : lastSweepAt } : deferred()) };
+          } catch (error) {
+            evidence.assertCurrent();
+            if (!(error instanceof JobsError || error instanceof CalendarError || error instanceof WorkflowError)) throw error;
+            // The failed turn adds no positive evidence. Keep the last
+            // verified observations, and defer this record independently.
+            progress = { calendar, jobs: 'unobserved', ...deferred() };
+          }
+          evidence.assertCurrent();
+          await queue.settle({ runId, receiptId, expectedRevision, ...progress }, evidence);
+          evidence.assertCurrent();
+        });
+      }
+    };
     return Object.freeze({
       sourceId, jobs: handle,
+      ...(deps.unattendedStops ? { recoverDue } : {}),
       async run(signal: AbortSignal) {
         const admitted = options(signal, fresh);
         admitted.assertCurrent();

@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveAuthBehaviorConfig } from '../auth/auth-config';
 import { installAuthAuthorityRevision, readAuthAuthorityRevision } from '../auth/auth-authority-revision';
+import { withAuthCommitAdmission } from '../auth/auth-commit-admission';
 import { createRequestAuthorizationAccess } from '../auth/authorization-access';
 import { createAuthorizationKernel } from '../auth/authorization-kernel';
 import { defineAuthTables } from '../auth/auth-schema';
@@ -30,6 +31,7 @@ import { DatabaseActorAuthorityContext } from '../databases/database-actor-autho
 import { registerDatabaseAuthorityCommitGuard } from '../databases/database-authority-commit-guard';
 import { DatabaseAuthorityCommitFileFence } from '../databases/database-authority-commit-file-fence';
 import { canonicalDatabaseRootIdentity, resolveDatabaseFile } from '../databases/database-file';
+import { DATABASE_ACTOR_OPERATIONS } from '../databases/database-actor-protocol';
 import type { SubprocessDatabaseExecutor } from '../databases/subprocess-database-executor';
 import { databaseActorFactoryLaunch, type DatabaseActorExecutorFactoryContext, type SubprocessDatabaseExecutorFactory } from '../databases/subprocess-database-executor-factory';
 import { createReactiveDB } from '../sync/reactive-db';
@@ -44,7 +46,9 @@ import { calendarRealm } from './realm';
 import { calendarDatabaseId, CalendarRuntime, type CalendarRuntimeOptions } from './runtime';
 import { calendarHash } from './validation';
 import { CalendarService } from './service';
-import { ManagedCalendarParticipantDirectory, type CalendarParticipantDirectory } from './participants-directory';
+import { ManagedCalendarParticipantDirectory } from './participants-directory';
+import { createCalendarSeriesNativeTransport } from './series-native-transport';
+import { resolveCalendarSeriesPersistenceConfig } from './series-persistence-config';
 
 const fixtureParent = process.platform === 'darwin'
   ? '/Volumes/code-bank/tmp/scratch/zero-platform/calendar-file-runtime'
@@ -70,7 +74,8 @@ const block = (scope: ServiceDataScope, id: string, resourceIds = ['person', 'ro
 type OwnedActor = { readonly context: DatabaseActorExecutorFactoryContext; readonly executor: SubprocessDatabaseExecutor };
 type PersistenceProbe = (defaults: ResolvedCalendarPersistenceConfig, root: string, config: ResolvedCalendarConfig) => ResolvedCalendarPersistenceConfig;
 
-async function fixture(probe?: PersistenceProbe, participantMode?: 'single' | 'multi') {
+async function fixture(probe?: PersistenceProbe, participantMode?: 'single' | 'multi', profile?: 'horizon-recovery-v1',
+  beforeWriterDispatch?: (request: Parameters<SubprocessDatabaseExecutor['execute']>[0]) => void) {
   // This is a new allocator label. Immediate finally cleanup is mandatory;
   // scheduled maintenance's existing family allowlist is NOT claimed to cover it.
   const owned = await allocateSyntheticFixture(fixtureParent, 'calendar-runtime');
@@ -91,6 +96,8 @@ async function fixture(probe?: PersistenceProbe, participantMode?: 'single' | 'm
   const actors: OwnedActor[] = [];
   let system: ReturnType<typeof createReactiveDB> | null = null;
   let coordinator: AuthorityCommitCoordinator | null = null;
+  let removeFileAdmission: (() => void) | undefined;
+  let fileFence: DatabaseAuthorityCommitFileFence | undefined;
   let runtime: CalendarRuntime | null = null;
   let options: CalendarRuntimeOptions | null = null;
 
@@ -112,6 +119,8 @@ async function fixture(probe?: PersistenceProbe, participantMode?: 'single' | 'm
         if (!entry.executor.diagnostics().settled) throw new Error('Owned actor remains unsettled.');
       } catch (error) { failures.push(error); }
     }
+    try { removeFileAdmission?.(); removeFileAdmission = undefined; } catch (error) { failures.push(error); }
+    try { fileFence?.close(); fileFence = undefined; } catch (error) { failures.push(error); }
     try { await coordinator?.close(); coordinator = null; } catch (error) { failures.push(error); }
     try { system?.dispose(); system = null; } catch (error) { failures.push(error); }
     if (failures.length) throw new AggregateError(failures, 'Synthetic calendar shutdown failed; preserving ' + owned.root);
@@ -121,20 +130,40 @@ async function fixture(probe?: PersistenceProbe, participantMode?: 'single' | 'm
     installAuthAuthorityRevision(system);
     coordinator = new AuthorityCommitCoordinator();
     const actorContext = new DatabaseActorAuthorityContext(system, systemPath);
-    const defaults = resolveCalendarPersistenceConfig(config, owned.root);
+    let series: CalendarRuntimeOptions['series'];
+    if (profile) {
+      const { calendarSeriesHorizonRecoveryRealm } = await import('./series-horizon-recovery-realm');
+      const policyGeneration = calendarHash('synthetic-private028-policy');
+      const transport = createCalendarSeriesNativeTransport({ rootHash: calendarHash(canonicalDatabaseRootIdentity(config.rootDirectory)),
+        realmFingerprint: calendarSeriesHorizonRecoveryRealm.fingerprint, policyGeneration });
+      series = { profile, transport, assertSeriesPolicyCurrent(_scope, selected) {
+        if (selected !== policyGeneration) throw new CalendarError('CALENDAR_POLICY_STALE');
+      } };
+      fileFence = new DatabaseAuthorityCommitFileFence(systemPath);
+      removeFileAdmission = registerDatabaseAuthorityCommitGuard(system, coordinator, fileFence);
+    }
+    const defaults = profile ? resolveCalendarSeriesPersistenceConfig(owned.root, undefined, profile) : resolveCalendarPersistenceConfig(config, owned.root);
     const launch = databaseActorFactoryLaunch(defaults.createExecutor)!;
     expect(launch.env).toEqual({});
     expect(launch.prefix).toEqual([process.execPath, '--no-env-file', defaults.defaultActorEntrypoint!]);
-    expect(defaults.defaultActorEntrypoint).toEndWith('/calendar/actor-entry.ts');
+    expect(defaults.defaultActorEntrypoint).toEndWith(profile ? '/calendar/series-horizon-recovery-actor-entry.ts' : '/calendar/actor-entry.ts');
     const selected = probe ? probe(defaults, owned.root, config) : defaults;
     // Forward-only observation: every executor remains the production concrete
     // subprocess implementation. No fake coordinator, database, IPC or result.
     const createExecutor: SubprocessDatabaseExecutorFactory = context => {
       const executor = selected.createExecutor(context);
+      if (beforeWriterDispatch && context.role === 'writer') {
+        const send = executor.execute.bind(executor);
+        executor.execute = async (request, controls) => {
+          if (request.operation === DATABASE_ACTOR_OPERATIONS.execute && request.kind === 'write') beforeWriterDispatch(request);
+          return send(request, controls);
+        };
+      }
       actors.push({ context, executor });
       return executor;
     };
-    options = { config, persistence: { ...selected, createExecutor }, system, installAllowed, authority: { coordinator, actorContext } };
+    options = { config, persistence: { ...selected, createExecutor }, system, installAllowed, authority: { coordinator, actorContext },
+      ...(series ? { series, integrationWake: true as const } : {}) };
     runtime = await CalendarRuntime.open(options);
   };
   const close = async () => {
@@ -175,11 +204,20 @@ function participantAuth(mode: 'single' | 'multi') {
 }
 
 async function participantFixture(mode: 'single' | 'multi' = 'single') {
-  const f = await fixture(undefined, mode), systemPath = join(f.root, 'system.sqlite');
-  const auth = participantAuth(mode), config = f.config;
-  const kernel = createAuthorizationKernel(auth);
   let afterFinalTargetCheck: (() => void) | undefined;
   let observedFinalEdges = 0;
+  let rejectedInterleave: unknown;
+  const f = await fixture(undefined, mode, undefined, request => {
+    if (!afterFinalTargetCheck) return;
+    // The parent's live guard already passed. Forward the captured revision
+    // unchanged so the actual SQLite actor must detect the interleaved change.
+    expect((request.payload as { authorityRevision?: unknown }).authorityRevision).toBe(readAuthAuthorityRevision(f.system));
+    const interleave = afterFinalTargetCheck; afterFinalTargetCheck = undefined;
+    try { interleave(); observedFinalEdges++; }
+    catch (error) { rejectedInterleave = error; throw error; }
+  }), systemPath = join(f.root, 'system.sqlite');
+  const auth = participantAuth(mode), config = f.config;
+  const kernel = createAuthorizationKernel(auth);
   let retirementUnproven = false;
 
   const openGuardian = async () => {
@@ -198,21 +236,7 @@ async function participantFixture(mode: 'single' | 'multi' = 'single') {
       directory = new ManagedCalendarParticipantDirectory({ db: f.system, users, tenancy, kernel, roles: null, config,
         assertCurrent: () => tokens.assertCurrentProfile() });
       const native = directory;
-      const observed: CalendarParticipantDirectory = {
-        list: (scope, query) => native.list(scope, query), resolve: (scope, refs) => native.resolve(scope, refs),
-        subscribe: (scope, listener) => native.subscribe(scope, listener),
-        assertBindable(scope, refs) {
-          native.assertBindable(scope, refs);
-          // Forward-only interleaving at the actual FIFO final callback. The
-          // coordinator has already captured SYSTEM revision on this stack.
-          // Ordinary service/preflight guard calls have no shared writer lease.
-          if (afterFinalTargetCheck && f.options.authority.coordinator.diagnostics().activeShared > 0) {
-            const interleave = afterFinalTargetCheck; afterFinalTargetCheck = undefined;
-            observedFinalEdges++; interleave();
-          }
-        },
-      };
-      service = new CalendarService(f.runtime, config, lifetime.signal, observed);
+      service = new CalendarService(f.runtime, config, lifetime.signal, native);
       const currentService = service;
       const forToken = async (token: string) => {
         const original = await tokens.resolveAuthContext(token);
@@ -259,6 +283,9 @@ async function participantFixture(mode: 'single' | 'multi' = 'single') {
   let foreignFence: DatabaseAuthorityCommitFileFence | undefined, removeForeign: (() => void) | undefined;
   const openForeign = () => {
     foreign = createReactiveDB({ mode: 'file', path: systemPath });
+    // The second ReactiveDB handle needs its own tracked table registrations;
+    // opening the same file does not copy the first handle's table registry.
+    defineAuthTables(foreign);
     foreignUsers = new UserStore(foreign, { tenancyMode: mode }); foreignTenancy = new TenancyService(new TenantStore(foreign));
     foreignCoordinator = new AuthorityCommitCoordinator(); foreignFence = new DatabaseAuthorityCommitFileFence(systemPath);
     removeForeign = registerDatabaseAuthorityCommitGuard(foreign, foreignCoordinator, foreignFence);
@@ -289,8 +316,12 @@ async function participantFixture(mode: 'single' | 'multi' = 'single') {
       get foreignTenancy() { if (!foreignTenancy) throw new Error('Synthetic foreign Guardian stopped.'); return foreignTenancy; },
       session(userId: string, binding?: WebSessionBinding) { if (!guardian) throw new Error('Synthetic Guardian stopped.'); return guardian.session(userId, binding); },
       forToken(token: string) { if (!guardian) throw new Error('Synthetic Guardian stopped.'); return guardian.forToken(token); },
-      armFinalEdge(interleave: () => void) { if (afterFinalTargetCheck) throw new Error('Synthetic participant final edge already armed.'); afterFinalTargetCheck = interleave; },
+      armFinalEdge(interleave: () => void) {
+        if (afterFinalTargetCheck) throw new Error('Synthetic participant final edge already armed.');
+        rejectedInterleave = undefined; afterFinalTargetCheck = interleave;
+      },
       get finalEdges() { return observedFinalEdges; },
+      checkInterleave() { if (rejectedInterleave) throw rejectedInterleave; },
       addRegistrationMarker(userId: string, markerId: string) {
         if (!foreign) throw new Error('Synthetic foreign SYSTEM stopped.');
         const source = foreign;
@@ -349,6 +380,27 @@ test('file runtime empty reads and denied first writes allocate no domain or act
     expect(f.runtime.diagnostics().fabric).toMatchObject({ databaseFiles: 0, openDatabases: 0 });
     const closed = f.runtime; await f.stop();
     await expect(closed.read(scope, 'calendar.resources', { actor: user }, guard)).rejects.toMatchObject({ code: 'CALENDAR_NOT_READY' });
+  } finally { await f.close(); }
+}, 120_000);
+
+test('private 028 matches the real dedicated actor and reopens the exact SQLite owner without migration', async () => {
+  const f = await fixture(undefined, undefined, 'horizon-recovery-v1'), scope = applicationServiceDataScope();
+  const signal = new AbortController().signal;
+  try {
+    const clock = Date.now(), stamp = calendarHash('synthetic-private028-wake');
+    await f.runtime.prepareIntegrationWakes(stamp, clock, guard);
+    const input = resource(scope), accepted = await f.runtime.write<CalendarCommandReceipt>(scope, 'calendar.resource.create', input, input.requestId, guard);
+    const owner = f.runtime.integrationOwnerForScope(scope)!;
+    const read = () => f.runtime.forSeriesHorizonEnrollment(owner).stopRecovery!.read<number | null>({ kind: 'next' }, { assertCurrent: guard, signal });
+    expect(owner.established).toBe(1);
+    expect(owner.realm_fingerprint).toBe(f.options.series!.transport.writerPolicy.realmFingerprint);
+    expect(await read()).toBeNull();
+    expect(f.actors.some(value => value.context.role === 'writer')).toBe(true);
+    expect(await f.runtime.refreshIntegrationWake(owner, undefined, 1000)).toBeNull();
+    await f.restart();
+    expect(f.runtime.integrationOwnerForScope(scope)).toEqual(owner);
+    expect(await read()).toBeNull();
+    expect(await f.runtime.read<CalendarCommandReceipt | null>(scope, 'calendar.receipt', { actor: input.actor, requestId: input.requestId }, guard)).toEqual(accepted);
   } finally { await f.close(); }
 }, 120_000);
 
@@ -865,9 +917,16 @@ test('native participant final-edge account/property/marker races reject the act
       // A proven actor authority denial maps to public FORBIDDEN. Preflight
       // NOT_FOUND, an unknown outcome or an unfired final interleave does not
       // satisfy this physical actor-commit gate.
-      await expect(session.api.appointments.create({ resourceIds: [resource.id], title: 'PRIVATE_SYNTHETIC_REJECTED_PARTICIPANT_APPOINTMENT',
+      const denied = await session.api.appointments.create({ resourceIds: [resource.id], title: 'PRIVATE_SYNTHETIC_REJECTED_PARTICIPANT_APPOINTMENT',
         startAt: '2030-01-01T10:00:00.000Z', endAt: '2030-01-01T11:00:00.000Z', timeZone: 'UTC', participants: [reference] },
-      { idempotencyKey: mutation.key })).rejects.toMatchObject({ code: 'CALENDAR_FORBIDDEN', outcome: 'not-committed' });
+      { idempotencyKey: mutation.key }).then(() => null, (error: unknown) => {
+        f.checkInterleave();
+        if (!(error instanceof CalendarError)) throw error;
+        return { code: error.code, outcome: error.outcome };
+      });
+      expect({ key: mutation.key, denied, intercepted: f.finalEdges - edges }).toEqual({
+        key: mutation.key, denied: { code: 'CALENDAR_FORBIDDEN', outcome: 'not-committed' }, intercepted: 1,
+      });
       expect(f.finalEdges).toBe(edges + 1);
       expect(await session.api.receipts.get(mutation.key)).toBeNull();
       expect((await session.api.appointments.query({ resourceIds: [resource.id], startAt: '2030-01-01T00:00:00.000Z', endAt: '2030-01-02T00:00:00.000Z' })).items).toEqual([]);
@@ -890,6 +949,20 @@ test('native participant final-edge account/property/marker races reject the act
 test('native participant tenant membership fence, fixed hold transfer, token revocation and current tombstones survive full SYSTEM/actor restart', async () => {
   const f = await participantFixture('multi');
   try {
+    // Give the installation a separate bootstrap administrator and protected
+    // organization. The scheduler tested below stays a regular platform user.
+    const { provisioning } = await f.users.createRegistrationUser({ username: 'participant-bootstrap', email: 'bootstrap@example.test',
+      password: 'Synthetic-password1!' }, isBootstrap => {
+      if (!isBootstrap) throw new Error('The synthetic installation already has a bootstrap owner.');
+      return { role: 'admin' as const, requireEmailVerification: false, mfaRequired: false };
+    }, user => {
+      const { tenant } = f.tenancy.createTenant({ slug: 'participant-administration', name: 'Synthetic administration organization',
+        kind: 'administration', ownerUserId: user.userId, createdBy: user.userId });
+      return { tenantId: tenant.tenantId };
+    }, { provisional: true });
+    if (!provisioning?.tenantId) throw new Error('Synthetic bootstrap did not provision its organization.');
+    await withAuthCommitAdmission(f.users, () => f.users.finalizeRegistrationProvisioning(provisioning));
+
     const makeUser = (name: string) => f.users.createUser({ username: name, email: name + '@example.test', password: 'Synthetic-password1!', firstName: 'PRIVATE_SYNTHETIC_' + name, role: 'user' });
     const manager = await makeUser('participant-manager'), first = await makeUser('participant-first'), second = await makeUser('participant-second'), foreign = await makeUser('participant-foreign');
     f.users.setProperty(manager.userId, 'scheduler', 'yes');
@@ -934,7 +1007,7 @@ test('native participant tenant membership fence, fixed hold transfer, token rev
       : { ref, availability: 'available' as const, name: 'PRIVATE_SYNTHETIC_participant-second' });
     expect((await restored.api.participants.forAppointment(accepted.id)).participants).toEqual(expected);
     expect((await restored.api.participants.forHold(held.id)).participants).toEqual(expected);
-    const busy = await restored.api.busy.query({ resourceIds: [resource.id], ...time });
+    const busy = await restored.api.busy.query({ resourceIds: [resource.id], startAt: time.startAt, endAt: time.endAt });
     expect(JSON.stringify(busy)).not.toContain(first.userId); expect(JSON.stringify(busy)).not.toContain(second.userId); expect(JSON.stringify(busy)).not.toContain('PRIVATE_SYNTHETIC');
     expect(await restored.api.appointments.get(accepted.id)).not.toHaveProperty('participants');
     f.users.revokeAllUserTokens(manager.userId);

@@ -18,6 +18,47 @@ This is feature-branch evidence, not a release certificate. No calendar backend
 archive has been selected by normal `zero-update`, and no application deployment
 or data migration is authorized by these checks.
 
+## Unattended stop recovery: private 028
+
+The same Calendar transaction that accepts an audited stop creates one indexed
+recovery row. The existing owner wake visits at most two due stops per owner turn;
+it does not create another timer or look through retained history. Work joins the
+original run's evidence gate and checks the original Jobs keys, including keys
+after a missing create or start. It cancels only verified original schedules.
+Calendar cleanup, Jobs observations and physical Torrent settlement are distinct.
+
+The private manager facade adds `horizonControlsForAuthority(request).status`,
+which reads the retained progress under current scope even while Jobs/Torrent
+is unavailable. After bounded attempts incomplete work goes to review. An
+apparently quiet run gets a final sweep after its original deadline and grace
+period, which still reports physical settlement as unverified. Neither
+path permits a replacement. Populated private 027 owners are not adopted.
+
+The signed SQLite MEMORY test covers a Jobs create landing across cutoff, Jobs
+restart, recovery without a manager request, and cancellation of only the
+original schedule. The real 028 actor smoke on macOS separately created a
+synthetic scope, closed and reopened SYSTEM and the actor without migration,
+read the original receipt, and checked the empty stop queue. It does not prove
+physical Jobs/Torrent drain or restart with populated recurring recovery work.
+
+During file-mode qualification, cold actor launch exposed an import cycle in
+Presence schema inspection. After fixing the cycle, a clean close also removed
+the WAL/SHM companions needed for exact read-only admission on this runner
+(`SQLITE_CANTOPEN`). The guarded file actor now retains SQLite's managed
+companions across clean close while keeping normal checkpointing. No
+unchecked read-write or immutable SQLite fallback was added. A pre-fix
+private file already missing its companions still requires a separately
+qualified offline adoption path.
+
+Focused evidence on Bun 1.4.4: 86 Calendar/Jobs/Torrent, manager-authority,
+owner-wake and build-transform checks passed with MEMORY/source fixtures.
+The macOS file/actor, Presence SQL and database rejection-boundary sweep
+passed 20 tests, including the 028 restart, both tenancy modes, a killed
+writer, current receipt visibility and participant changes at actual actor
+dispatch. No-emit Calendar and qualification type checks passed. These
+used source and shared local dependencies; they are not installed archive,
+Linux, real-browser or end-to-end release qualification.
+
 ## Managed stop, inspection, and explicit reconciliation: private 027
 
 The private managed Calendar factory selects the exact 027 actor/profile

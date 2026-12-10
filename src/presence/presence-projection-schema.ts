@@ -2,9 +2,7 @@
 import type { ReactiveDB } from '../sync/reactive-db';
 import { Migrator } from '../migrations/migrator';
 import { guardianPresenceRealmMigration } from './presence-realm-migration';
-import { PRESENCE_CURRENT_VIEW_SQL } from './presence-realm';
-import { PRESENCE_PROJECTION_BINDING_SQL } from './presence-projection-store';
-import { normalizePresenceSchemaSql, PRESENCE_SYSTEM_SCHEMA_OBJECTS } from './presence-schema-sql';
+import { normalizePresenceSchemaSql, PRESENCE_CURRENT_VIEW_SQL, PRESENCE_PROJECTION_BINDING_SQL, PRESENCE_SYSTEM_SCHEMA_OBJECTS } from './presence-schema-sql';
 import { registerPresenceProjectionTables } from './presence-schema';
 
 const objects = Object.freeze([

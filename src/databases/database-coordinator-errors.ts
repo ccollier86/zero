@@ -106,6 +106,11 @@ export function safeCoordinatorError(value: unknown): DatabaseError {
       details.domainCode = Number(detail);
       continue;
     }
+    if (source.code === 'DATABASE_CONFLICT' && source.outcome === 'not-started' && key === 'calendarRead' && detail === true
+      && Number.isSafeInteger(source.details.domainCode) && Number(source.details.domainCode) >= 1 && Number(source.details.domainCode) <= 4095) {
+      details.calendarRead = true;
+      continue;
+    }
     if (key === 'conflictType'
       && typeof detail === 'string'
       && SAFE_COORDINATOR_CONFLICT_TYPES.has(detail)) {

@@ -65,7 +65,7 @@ export const calendarRealm = defineDatabaseRealm({ migrations: [
   expect(Object.getOwnPropertyDescriptor(realm.migrations[1]!.up, 'toString')).toMatchObject({ configurable: false, writable: false });
 });
 
-test('fixed private 021 through 027 transforms preserve inherited pins and source migration checksums', () => {
+test('fixed private 021 through 028 transforms preserve inherited pins and source migration checksums', () => {
   const sourceMigrations = [
     { version: '019', description: 'ordinary', up() { throw new Error('source-only up 019'); }, down() { throw new Error('source-only down 019'); } },
     { version: '020', description: 'series', up() { throw new Error('source-only up 020'); } },
@@ -76,6 +76,7 @@ test('fixed private 021 through 027 transforms preserve inherited pins and sourc
     { version: '025', description: 'forward append', up() { throw new Error('source-only up 025'); } },
     { version: '026', description: 'horizon enrollment', up() { throw new Error('source-only up 026'); } },
     { version: '027', description: 'horizon cutoff', up() { throw new Error('source-only up 027'); } },
+    { version: '028', description: 'horizon recovery', up() { throw new Error('source-only up 028'); } },
   ] satisfies Migration[];
   const sources = (count: number) => Object.fromEntries(sourceMigrations.slice(0, count).map(migration => [migration.version, {
     up: migration.up.toString(), down: migration.down?.toString() ?? null,
@@ -105,9 +106,12 @@ test('fixed private 021 through 027 transforms preserve inherited pins and sourc
   const cutoff = transformedProfile('series-horizon-cutoff-realm.ts', 'calendarSeriesHorizonCutoffRealm', `[
     ...prior.migrations, { version: '027', description: 'horizon cutoff', up() { return 'bundled cutoff ran' } }
   ]`, sources(9), horizon);
+  const recovery = transformedProfile('series-horizon-recovery-realm.ts', 'calendarSeriesHorizonRecoveryRealm', `[
+    ...prior.migrations, { version: '028', description: 'horizon recovery', up() { return 'bundled recovery ran' } }
+  ]`, sources(10), cutoff);
   expectChecksums(ordinary, 1); expectChecksums(native, 3); expectChecksums(selected, 4); expectChecksums(edit, 5);
   expectChecksums(adopted, 6); expectChecksums(forward, 7);
-  expectChecksums(horizon, 8); expectChecksums(cutoff, 9);
+  expectChecksums(horizon, 8); expectChecksums(cutoff, 9); expectChecksums(recovery, 10);
   expect(edit.migrations[0]!.up).toBe(ordinary.migrations[0]!.up);
   expect(edit.migrations[0]!.down).toBe(ordinary.migrations[0]!.down);
   expect(edit.migrations[2]!.up).toBe(native.migrations[2]!.up);
@@ -119,6 +123,8 @@ test('fixed private 021 through 027 transforms preserve inherited pins and sourc
   expect(Reflect.apply(forward.migrations[6]!.up, undefined, [])).toBe('bundled append ran');
   expect(cutoff.migrations[7]!.up).toBe(horizon.migrations[7]!.up);
   expect(Reflect.apply(cutoff.migrations[8]!.up, undefined, [])).toBe('bundled cutoff ran');
+  expect(recovery.migrations[8]!.up).toBe(cutoff.migrations[8]!.up);
+  expect(Reflect.apply(recovery.migrations[9]!.up, undefined, [])).toBe('bundled recovery ran');
 });
 
 test('private transforms refuse a conflicting inherited pin or an unrecognized source target', () => {

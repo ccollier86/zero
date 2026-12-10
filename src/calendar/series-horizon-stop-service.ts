@@ -6,6 +6,7 @@ import type { CalendarActor } from './contracts';
 import { CalendarError } from './error';
 import type { CalendarIntegrationOperatorReadOptions } from './integration-operator';
 import type { CalendarSeriesHorizonStopReceipt } from './series-horizon-cutoff';
+import type { CalendarSeriesHorizonStopQueueItem } from './series-horizon-stop-queue';
 import { calendarInteger, calendarKey, calendarRecord } from './validation';
 
 interface Selection { readonly seriesId: string; readonly runId: string }
@@ -17,6 +18,8 @@ interface ReceiptKey { readonly actor: CalendarActor; readonly requestId: string
 export interface CalendarSeriesHorizonStopNative {
   horizonStopReceipt(scope: ServiceDataScope, input: ReceiptKey, guard: () => void, signal: AbortSignal): Promise<CalendarSeriesHorizonStopReceipt | null>;
   horizonStopRequest(scope: ServiceDataScope, input: ReceiptKey & Selection & Revision, guard: () => void, signal: AbortSignal): Promise<CalendarSeriesHorizonStopReceipt>;
+  horizonStopProgress?(scope: ServiceDataScope, input: Selection & { readonly actor: CalendarActor },
+    guard: () => void, signal: AbortSignal): Promise<CalendarSeriesHorizonStopQueueItem | null>;
 }
 export interface CalendarSeriesHorizonStopRecovery {
   readonly seriesId: string;
@@ -31,6 +34,8 @@ export interface CalendarSeriesHorizonStopForAuthority {
   readonly receipts: { get(key: string, options?: { readonly signal?: AbortSignal }): Promise<CalendarSeriesHorizonStopReceipt | null> };
   stop(seriesId: string, runId: string, input: Revision & { readonly idempotencyKey: string; readonly signal?: AbortSignal }): Promise<CalendarSeriesHorizonStopReceipt>;
   reconcile(seriesId: string, runId: string, options?: { readonly signal?: AbortSignal }): Promise<CalendarSeriesHorizonStopRecovery>;
+  /** 028 only. Reads retained Calendar progress even when Jobs/Torrent is unavailable. */
+  status?(seriesId: string, runId: string, options?: { readonly signal?: AbortSignal }): Promise<CalendarSeriesHorizonStopQueueItem | null>;
 }
 function signalOf(input: unknown): AbortSignal | undefined {
   if (input !== undefined && !(input instanceof AbortSignal)) throw new CalendarError('CALENDAR_INPUT_INVALID');
@@ -41,12 +46,15 @@ export function calendarSeriesHorizonStopForAuthority(request: CalendarAuthority
   closing: AbortSignal, native: CalendarSeriesHorizonStopNative, recover: (scope: ServiceDataScope, selection: Selection,
     options: CalendarIntegrationOperatorReadOptions) => Promise<CalendarSeriesHorizonStopRecovery>,
   accept: (authority: CalendarRequestAuthority, operation: () => Promise<CalendarSeriesHorizonStopReceipt>) => Promise<CalendarSeriesHorizonStopReceipt>,
+  supportsProgress = false,
 ): CalendarSeriesHorizonStopForAuthority {
   const admission = async (signal?: AbortSignal) => {
     const authority = await admitCalendarRequest(request, config, closing, signal);
     if (!authority.actor.manageAll) throw new CalendarError('CALENDAR_FORBIDDEN');
     authority.guard(); return authority;
   };
+  const progress = supportsProgress && native.horizonStopProgress?.bind(native);
+  if (supportsProgress && !progress) throw new CalendarError('CALENDAR_NOT_READY');
   return Object.freeze({
     receipts: Object.freeze({ async get(key, options) {
       const requestId = calendarKey(key), control = calendarRecord(options === undefined ? {} : options, ['signal']);
@@ -54,6 +62,13 @@ export function calendarSeriesHorizonStopForAuthority(request: CalendarAuthority
       const receipt = await native.horizonStopReceipt(authority.scope, { actor: authority.actor, requestId }, authority.guard, authority.signal);
       await authority.confirm(); authority.guard(); return receipt;
     } } satisfies CalendarSeriesHorizonStopForAuthority['receipts']),
+    ...(progress ? { async status(seriesId: string, runId: string, options?: { readonly signal?: AbortSignal }) {
+      const selection = { seriesId: calendarKey(seriesId), runId: calendarKey(runId) },
+        control = calendarRecord(options === undefined ? {} : options, ['signal']);
+      const authority = await admission(signalOf(control.signal));
+      const result = await progress(authority.scope, { ...selection, actor: authority.actor }, authority.guard, authority.signal);
+      await authority.confirm(); authority.guard(); return result;
+    } } : {}),
     async stop(seriesId, runId, input) {
       const selection = { seriesId: calendarKey(seriesId), runId: calendarKey(runId) },
         controls = calendarRecord(input, ['idempotencyKey', 'expectedEnrollmentRevision', 'expectedRunRevision', 'signal']);

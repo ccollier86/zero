@@ -24,7 +24,10 @@ export type CalendarSeriesNativeOperation = typeof OPERATIONS[number];
 export const CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY = 'calendar.series.horizon.enrollment';
 export const CALENDAR_SERIES_HORIZON_ENROLL_COMMAND = 'calendar.series.horizon.enroll';
 export const CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND = 'calendar.series.horizon.dispatch';
-export type CalendarSeriesHorizonControlCommand = typeof CALENDAR_SERIES_HORIZON_ENROLL_COMMAND | typeof CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND;
+export const CALENDAR_SERIES_HORIZON_STOP_RECOVERY_QUERY = 'calendar.series.horizon.stop.recovery';
+export const CALENDAR_SERIES_HORIZON_STOP_RECOVERY_COMMAND = 'calendar.series.horizon.stop.recovery.settle';
+export type CalendarSeriesHorizonControlCommand = typeof CALENDAR_SERIES_HORIZON_ENROLL_COMMAND | typeof CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND
+  | typeof CALENDAR_SERIES_HORIZON_STOP_RECOVERY_COMMAND;
 const HORIZON_CONTROL_DOMAIN = 'zero.calendar.horizon-control-v1';
 export interface CalendarSeriesNativeTransportBinding {
   readonly rootHash: string;
@@ -121,7 +124,8 @@ function proofHash(value: { readonly payload: DatabaseSerializableValue }): Buff
   return createHash('sha256').update(DOMAIN + '\0envelope\0').update(stableStringify(facts)).digest();
 }
 function horizonCommand(value: unknown): value is CalendarSeriesHorizonControlCommand {
-  return value === CALENDAR_SERIES_HORIZON_ENROLL_COMMAND || value === CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND;
+  return value === CALENDAR_SERIES_HORIZON_ENROLL_COMMAND || value === CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND
+    || value === CALENDAR_SERIES_HORIZON_STOP_RECOVERY_COMMAND;
 }
 /** Detached full owner tuple; fingerprint is supplied only by fixed package code. */
 export function calendarSeriesHorizonControlOwner(value: unknown, expectedRealm: string, expectedRoot?: string) {

@@ -6,6 +6,7 @@
  * in database-actor-runtime.ts.
  */
 
+import { constants } from 'bun:sqlite';
 import { createPlatformSQLiteService } from '../persistence';
 import { createExistingPlatformSQLiteService } from '../persistence/platform-sqlite';
 import { DatabaseError } from './database-error';
@@ -185,6 +186,13 @@ export function openWriterBinding(
       );
     }
     if (payload.openAdmission) assertBoundOpenAdmission(sqlite.raw, payload, realm);
+    if (payload.placement.mode === 'file' && payload.openAdmission !== undefined) {
+      // The next cold generation must read the committed file *before* a
+      // writer may recover/open it. Some SQLite VFSs refuse a readonly WAL
+      // open without the companions; preserve them after clean shutdown.
+      // SQLite still checkpoints normally. Never open immutable or ignore WAL.
+      sqlite.raw.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 1);
+    }
     if (realm.guardianAnchorRequirements.length > 0) {
       // Framework FK anchors must exist before realm tables are prepared and
       // before any reader generation can observe this database schema.

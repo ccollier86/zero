@@ -10,7 +10,7 @@ import { createCalendarSeriesMaterializationController, settleCalendarSeriesMate
 import type { CalendarSeriesForwardPublishedSourceSnapshot, CalendarSeriesPublishedWindow } from './series-native-source';
 import type { CalendarSeriesNativeTransport } from './series-native-transport';
 import type { CalendarSeriesNativeOwner } from './series-runtime-owner';
-import { isCalendarSeriesHorizonProfile } from './series-native-profile';
+import { isCalendarSeriesHorizonCutoffProfile, isCalendarSeriesHorizonProfile } from './series-native-profile';
 import { calendarHash, calendarInteger, calendarJson } from './validation';
 
 interface BoundedDependencies {
@@ -108,7 +108,7 @@ export async function runCalendarSeriesHorizonSlice(deps: BoundedDependencies, w
  * Neither this helper nor its result says anything about downstream drain. */
 export async function settleStoppedCalendarSeriesHorizon(owner: CalendarSeriesNativeOwner, work: CalendarSeriesHorizonJobInput):
   Promise<'not-started' | 'aborted' | 'cleanup-pending'> {
-  if (owner.profile !== 'horizon-cutoff-v1') throw new CalendarError('CALENDAR_NOT_READY');
+  if (!isCalendarSeriesHorizonCutoffProfile(owner.profile)) throw new CalendarError('CALENDAR_NOT_READY');
   const { seriesId, window, frontier, expiresAtMs } = normalizeCalendarSeriesHorizonJobInput(work), runId = window.runId;
   const settle = (maxCommands: number) => settleCalendarSeriesMaterialization(owner, { seriesId, runId, window, maxCommands,
     horizon: { expiresAtMs, initialProgressDigest: frontier.progressDigest, exceptionRevision: frontier.exceptionRevision } });

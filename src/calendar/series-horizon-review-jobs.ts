@@ -34,6 +34,7 @@ export interface CalendarSeriesHorizonReviewJobsDependencies {
 
 type Retained = Readonly<{ input: CalendarSeriesHorizonJobInput; registration: JobSourceRegistration }>;
 type Authority = Readonly<{ signal: AbortSignal; assertCurrent(): void }>;
+type InspectionOptions = Readonly<{ walk?: 'all-original-keys' }>;
 const STATUSES: readonly WorkflowStatus[] = ['pending', 'running', 'completed', 'failed', 'cancelled', 'paused'];
 const TERMINAL: readonly WorkflowStatus[] = ['completed', 'failed', 'cancelled'];
 
@@ -59,13 +60,15 @@ function workerOutcome(output: unknown, input: CalendarSeriesHorizonJobInput): C
   } catch { return invalid(); }
 }
 
-/** Bounded sequential reads of the original slice keys. The first missing
- * create/start stops the walk, without proving anything about a future retry
- * or an unobserved suffix. Even a failed/running instance may already have
- * created its successor before losing acknowledgement. */
+/** Bounded sequential reads of the original slice keys. Manager inspection
+ * stops at the first missing create/start. Stop recovery can check every
+ * original key, because a successor may have landed before the predecessor
+ * acknowledged it. Neither walk fences future admission or proves physical
+ * settlement. */
 export async function inspectCalendarSeriesHorizonJobs(deps: CalendarSeriesHorizonReviewJobsDependencies,
-  retained: Retained, authority: Authority): Promise<readonly CalendarSeriesHorizonJobSliceEvidence[]> {
+  retained: Retained, authority: Authority, options?: InspectionOptions): Promise<readonly CalendarSeriesHorizonJobSliceEvidence[]> {
   const { signal } = authority;
+  const walkAll = options?.walk === 'all-original-keys';
   if (!(signal instanceof AbortSignal)) throw new CalendarError('CALENDAR_FORBIDDEN');
   const current = () => {
     signal.throwIfAborted();
@@ -89,7 +92,8 @@ export async function inspectCalendarSeriesHorizonJobs(deps: CalendarSeriesHoriz
     current();
     if (!scheduled) {
       slices.push(Object.freeze({ slice, createAccepted: false }));
-      break;
+      if (!walkAll) break;
+      continue;
     }
     const scheduleId = scheduled.receipt.id;
     const base = { slice, createAccepted: true as const, scheduleId, scheduleControl: scheduled.scheduleControl };
@@ -97,7 +101,8 @@ export async function inspectCalendarSeriesHorizonJobs(deps: CalendarSeriesHoriz
     current();
     if (!exact) {
       slices.push(Object.freeze(base));
-      break;
+      if (!walkAll) break;
+      continue;
     }
     const occurrenceId = jobOccurrenceId(scheduleId, 1, input.dueAtMs), instanceId = calendarKey(exact.instanceId);
     if (exact.scheduleId !== scheduleId || exact.occurrenceId !== occurrenceId || exact.generation !== 1 || exact.scheduledAt !== input.dueAtMs

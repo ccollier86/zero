@@ -3,13 +3,9 @@ import type { ReactiveDB } from '../sync/reactive-db';
 import { presenceError } from './presence-error';
 import { capturePresencePublication, presencePublicationFingerprint, type PresenceProjectionReceipt } from './presence-publication';
 import { PRESENCE_OWNER_TABLE, PRESENCE_TABLE } from './presence-schema';
+export { PRESENCE_PROJECTION_BINDING_SQL } from './presence-schema-sql';
 
 export const PRESENCE_PROJECTION_BINDING_TABLE = '_guardian_presence_projection_binding';
-export const PRESENCE_PROJECTION_BINDING_SQL = `CREATE TABLE IF NOT EXISTS _guardian_presence_projection_binding (
-  target_key TEXT PRIMARY KEY, installation_id TEXT NOT NULL, target_id TEXT NOT NULL,
-  scope_kind TEXT NOT NULL, scope_id TEXT NOT NULL, owner_epoch INTEGER NOT NULL,
-  publication_revision INTEGER NOT NULL, fingerprint TEXT NOT NULL, ready INTEGER NOT NULL
-)`;
 export interface PresenceProjectionState {
   readonly installationId: string; readonly targetId: string; readonly ownerEpoch: number;
   readonly revision: number; readonly ready: boolean;

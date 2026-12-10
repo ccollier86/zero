@@ -52,6 +52,10 @@ export interface CalendarSeriesHorizonEnrollment {
 export interface CalendarSeriesHorizonPage<T> { readonly items: readonly T[]; readonly more: boolean }
 export interface CalendarSeriesHorizonEnrollmentOptions { readonly signal: AbortSignal; assertCurrent(): void }
 export interface CalendarSeriesHorizonEnrollmentStore {
+  readonly stopRecovery?: {
+    read<T>(input: unknown, options: CalendarSeriesHorizonEnrollmentOptions): Promise<T>;
+    settle<T>(input: unknown, options: CalendarSeriesHorizonEnrollmentOptions): Promise<T>;
+  };
   readonly owner: CalendarOwnerRecord;
   readonly signal: AbortSignal;
   assertCurrent(): void;

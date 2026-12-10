@@ -4,21 +4,9 @@ import type { DatabaseReadQueryContext, DatabaseRealm } from '../databases/datab
 import type { DatabaseSerializableValue } from '../databases/database-operations';
 import { DatabaseError } from '../databases/database-error';
 import { guardianPresenceRealmMigration } from './presence-realm-migration';
+export { PRESENCE_CURRENT_VIEW_SQL } from './presence-schema-sql';
 
 export const PRESENCE_REALM_QUERY = 'guardian.presence.current';
-/** SQL clients join this view, not an unfenced persisted status string. */
-export const PRESENCE_CURRENT_VIEW_SQL = `CREATE VIEW IF NOT EXISTS guardian_presence_current AS
-  SELECT p.id,p.scope_kind,p.scope_id,p.user_id,
-    CASE WHEN b.ready=1 AND o.retired=0 AND p.owner_epoch=o.owner_epoch AND o.fresh_until>unixepoch('subsec')*1000
-      THEN p.status_key ELSE 'offline' END AS status_key,
-    CASE WHEN b.ready=1 AND o.retired=0 AND p.owner_epoch=o.owner_epoch AND o.fresh_until>unixepoch('subsec')*1000
-      THEN p.connected ELSE 0 END AS connected,
-    p.revision,p.owner_epoch,p.updated_at,coalesce(o.fresh_until,0) AS fresh_until,
-    CASE WHEN b.ready=1 AND o.retired=0 AND p.owner_epoch=o.owner_epoch AND o.fresh_until>unixepoch('subsec')*1000
-      THEN 0 ELSE 1 END AS stale
-  FROM guardian_presence p LEFT JOIN _guardian_presence_projection_binding b
-    ON b.scope_kind=p.scope_kind AND b.scope_id=p.scope_id
-    LEFT JOIN guardian_presence_owner o ON o.owner_key=b.target_key`;
 
 /** Include identically in gateway and actor realm; retain the contribution when the runtime feature is disabled. */
 export function guardianPresenceRealmContribution() {

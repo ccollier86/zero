@@ -23,6 +23,7 @@ import type { ResolvedCalendarPersistenceConfig } from './persistence-config';
 import { calendarRealm } from './realm';
 import type { DatabaseRealm } from '../databases/database-realm';
 import { CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY, CALENDAR_SERIES_HORIZON_ENROLL_COMMAND, CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND,
+  CALENDAR_SERIES_HORIZON_STOP_RECOVERY_COMMAND, CALENDAR_SERIES_HORIZON_STOP_RECOVERY_QUERY,
   type CalendarSeriesHorizonControlCommand, type CalendarSeriesNativeTransport } from './series-native-transport';
 import { createCalendarSeriesNativeOwner, type CalendarSeriesNativeAttemptAuthority, type CalendarSeriesNativeOwner,
   type CalendarSeriesNativeOwnerDependencies } from './series-runtime-owner';
@@ -42,7 +43,7 @@ import type { DatabaseOpenAdmission } from '../databases/database-open-admission
 import { CalendarIntegrationWakeCatalog, installCalendarIntegrationWakeCatalog, type CalendarIntegrationWakeCoverage } from './integration-wake-catalog';
 import { normalizeCalendarResourceLocationPolicy } from './location-policy-model';
 import { normalizeCalendarAppointmentOverride, normalizeCalendarOverrideGrant } from './override-model';
-import { calendarSeriesNativeProfile, isCalendarSeriesHorizonProfile, type CalendarSeriesNativeProfile } from './series-native-profile';
+import { calendarSeriesNativeProfile, isCalendarSeriesHorizonCutoffProfile, isCalendarSeriesHorizonProfile, type CalendarSeriesNativeProfile } from './series-native-profile';
 import type { CalendarSeriesChildEditBroker } from './series-child-edit-broker';
 import type { CalendarSeriesOwnerAttachmentTransition } from './series-owner-attachment';
 import type { CalendarSeriesForwardPublishedSourceSnapshot, CalendarSeriesPublishedWindow } from './series-native-source';
@@ -51,6 +52,7 @@ import type { CalendarSeriesHorizonJobInput } from './series-horizon-job-input';
 import type { CalendarSeriesHorizonEnrollmentOptions, CalendarSeriesHorizonEnrollmentStore } from './series-horizon-enrollment-store';
 import type { CalendarSeriesHorizonStopNative } from './series-horizon-stop-service';
 import type { CalendarSeriesHorizonStopReceipt } from './series-horizon-cutoff';
+import type { CalendarSeriesHorizonStopQueueItem } from './series-horizon-stop-queue';
 
 type AdoptedOwnerReader = (owner: CalendarOwnerRecord, expected?: CalendarSeriesOwnerAttachmentTransition) => CalendarSeriesOwnerAttachmentTransition | null;
 
@@ -122,7 +124,8 @@ export class CalendarRuntime implements CalendarServiceBroker {
     // The fixed native profile must use its matching source actor and actual
     // durable SYSTEM revision fence; a callback-only fallback is not supported.
     const profile = options.series ? calendarSeriesNativeProfile(options.series.profile) : null;
-    const realm = profile?.id === 'horizon-cutoff-v1' ? (await import('./series-horizon-cutoff-realm')).calendarSeriesHorizonCutoffRealm
+    const realm = profile?.id === 'horizon-recovery-v1' ? (await import('./series-horizon-recovery-realm')).calendarSeriesHorizonRecoveryRealm
+      : profile?.id === 'horizon-cutoff-v1' ? (await import('./series-horizon-cutoff-realm')).calendarSeriesHorizonCutoffRealm
       : profile?.id === 'horizon-enrollment-v1' ? (await import('./series-horizon-enrollment-realm')).calendarSeriesHorizonEnrollmentRealm
       : profile?.id === 'forward-child-append-v1' ? (await import('./series-forward-append-realm')).calendarSeriesForwardAppendRealm
       : profile?.id === 'adopted-child-edits-v1' ? (await import('./series-adopted-edit-realm')).calendarSeriesAdoptedEditRealm
@@ -336,6 +339,12 @@ export class CalendarRuntime implements CalendarServiceBroker {
         { signal: this.stop.signal, assertCurrent: () => horizon.assertCurrent() });
       owner.assertCurrent();
       if (due !== null) nextWakeAt = Math.min(nextWakeAt ?? Infinity, calendarInteger(due, 0, 8_640_000_000_000_000));
+      if (horizon.stopRecovery) {
+        const recovery = await horizon.stopRecovery.read<number | null>({ kind: 'next' },
+          { signal: this.stop.signal, assertCurrent: () => horizon.assertCurrent() });
+        owner.assertCurrent();
+        if (recovery !== null) nextWakeAt = Math.min(nextWakeAt ?? Infinity, calendarInteger(recovery, 0, 8_640_000_000_000_000));
+      }
     }
     // The SYSTEM generation above was sampled before both private reads. No
     // earlier horizon hint can acknowledge a newer dirty publication.
@@ -418,10 +427,27 @@ export class CalendarRuntime implements CalendarServiceBroker {
     return value;
   }
 
+  horizonStopProgress(...[scope, input, assertCurrent, supplied]: Parameters<NonNullable<CalendarSeriesHorizonStopNative['horizonStopProgress']>>) {
+    return this.track(async () => {
+      if (this.options.series?.profile !== 'horizon-recovery-v1') throw new CalendarError('CALENDAR_NOT_READY');
+      const signal = AbortSignal.any([this.stop.signal, supplied]), guard = this.guard(assertCurrent, signal);
+      guard();
+      const actor = calendarActor(input.actor), seriesId = calendarKey(input.seriesId), runId = calendarKey(input.runId);
+      if (!actor.manageAll || actor.scopeId !== serviceDataScopeKey(scope)) throw new CalendarError('CALENDAR_FORBIDDEN');
+      const owner = this.integrationOwnerForScope(scope);
+      if (!owner) return null;
+      const recovery = this.forSeriesHorizonEnrollment(owner).stopRecovery;
+      if (!recovery) throw new CalendarError('CALENDAR_NOT_READY');
+      const item = await recovery.read<CalendarSeriesHorizonStopQueueItem | null>({ kind: 'item', runId }, { signal, assertCurrent: guard });
+      guard();
+      return item?.seriesId === seriesId ? item : null;
+    });
+  }
+
   private horizonStopAccess(write: boolean, scope: ServiceDataScope, input: unknown, assertCurrent: () => void, supplied: AbortSignal) {
     return this.track(async () => {
       const actorContext = this.options.authority.actorContext;
-      if (this.options.series?.profile !== 'horizon-cutoff-v1' || !this.wakeCatalog || !actorContext) throw new CalendarError('CALENDAR_NOT_READY');
+      if (!isCalendarSeriesHorizonCutoffProfile(this.options.series?.profile) || !this.wakeCatalog || !actorContext) throw new CalendarError('CALENDAR_NOT_READY');
       const signal = AbortSignal.any([this.stop.signal, supplied]), guard = this.guard(assertCurrent, signal);
       guard();
       const r = calendarRecord(calendarValue(input), ['actor', 'requestId', ...(write ? ['seriesId', 'runId', 'expectedEnrollmentRevision', 'expectedRunRevision'] : [])]),
@@ -578,7 +604,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
     assertCurrent();
     const scope = trustedSystemServiceDataScope(selected.scope_id === 'application' ? { scopeKind: 'application' }
       : { scopeKind: 'tenant', tenantId: selected.scope_id.slice(7) });
-    const run = <T>(name: typeof CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY | CalendarSeriesHorizonControlCommand,
+    const run = <T>(name: typeof CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY | typeof CALENDAR_SERIES_HORIZON_STOP_RECOVERY_QUERY | CalendarSeriesHorizonControlCommand,
       input: unknown, options: CalendarSeriesHorizonEnrollmentOptions): Promise<T> => this.track(async () => {
       if (!(options?.signal instanceof AbortSignal) || typeof options.assertCurrent !== 'function') throw new CalendarError('CALENDAR_CONFIG_INVALID');
       const signal = AbortSignal.any([this.stop.signal, options.signal]), check = options.assertCurrent.bind(options);
@@ -592,7 +618,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
         if (name === CALENDAR_SERIES_HORIZON_ENROLL_COMMAND) return setup.assertSeriesPolicyCurrent(scope, setup.transport.writerPolicy.policyGeneration);
       }, signal);
       guard();
-      if (name === CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY) {
+      if (name === CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY || name === CALENDAR_SERIES_HORIZON_STOP_RECOVERY_QUERY) {
         const result = await this.executePrivate<T>(selected, 'query', name, { owner: selected, request: payload }, guard, undefined, false, signal);
         guard(); return result;
       }
@@ -605,6 +631,10 @@ export class CalendarRuntime implements CalendarServiceBroker {
       read: <T>(input: unknown, options: CalendarSeriesHorizonEnrollmentOptions) => run<T>(CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY, input, options),
       enroll: <T>(input: unknown, options: CalendarSeriesHorizonEnrollmentOptions) => run<T>(CALENDAR_SERIES_HORIZON_ENROLL_COMMAND, input, options),
       settleDispatch: <T>(input: unknown, options: CalendarSeriesHorizonEnrollmentOptions) => run<T>(CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND, input, options),
+      ...(setup.profile === 'horizon-recovery-v1' ? { stopRecovery: Object.freeze({
+        read: <T>(input: unknown, options: CalendarSeriesHorizonEnrollmentOptions) => run<T>(CALENDAR_SERIES_HORIZON_STOP_RECOVERY_QUERY, input, options),
+        settle: <T>(input: unknown, options: CalendarSeriesHorizonEnrollmentOptions) => run<T>(CALENDAR_SERIES_HORIZON_STOP_RECOVERY_COMMAND, input, options),
+      }) } : {}),
     });
   }
 
