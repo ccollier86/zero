@@ -14,7 +14,8 @@ import { normalizeScheduleTiming } from './schedule-time';
 import { assertJobSourceEligible, assertJobSourceOwner, confirmJobSource, requireJobSource, type TrustedJobSource } from './source-authority';
 import { jobSourceId, jobSourcePrincipal, jobSourceScheduleId, normalizeJobSourceContract, normalizeJobSourceInitiator,
   type JobSourceCapacity, type JobSourceContract, type JobSourceExecutionEvidence, type JobSourceRegistration, type JobSourceScheduleReceipt } from './source-model';
-import type { JobSourceExecutionContext } from './realm-source-queries';
+import type { JobSourceExecutionContext, JobSourceStoppedCreateContext } from './realm-source-queries';
+import type { WorkflowDeferredStartInspection, WorkflowDeferredStartPhysicalSettlement } from '../workflows/workflow-deferred-start-contract';
 import { jobDigest, jobHash, jobInput, jobInteger, jobKey, jobRecord, jobText, jobTime } from './validation';
 import { isKnownJobMutationRejection, sourceGateMutation } from './source-gate';
 
@@ -25,9 +26,23 @@ interface SourceScheduleOptions extends SourceOptions {
   /** Optional immutable source-epoch mapping. Historical command replay still precedes this fence. */
   readonly expectedRegistration?: JobSourceRegistration;
 }
+interface SourceScheduleCreateOptions extends SourceScheduleOptions {
+  /** Fixed native cross-file cutoff read. Runs inside this exact schedule gate, on fresh create only. */
+  readonly confirmFreshAdmission?: (signal: AbortSignal) => Promise<void>;
+}
 interface SourceRevisionOptions extends SourceOptions { readonly expectedRevision: number }
 interface SourceScheduleRevisionOptions extends SourceScheduleOptions { readonly expectedRevision: number }
 export interface SourceJobInput { readonly input: unknown; readonly at: string; readonly maxLatenessMs?: number; readonly initiatedBy?: string }
+interface SourceStoppedCreateOptions extends SourceEvidenceOptions {
+  readonly expectedRegistration: JobSourceRegistration;
+  readonly expectedInput: SourceJobInput;
+  readonly expectedCancelKey: string;
+}
+export type SourceJobStoppedCreateEvidence =
+  | Readonly<{ state: 'create-missing' }>
+  | Readonly<{ state: 'admission-open'; receipt: JobSourceScheduleReceipt }>
+  | Readonly<{ state: 'admission-closed'; receipt: JobSourceScheduleReceipt;
+    execution: (JobSourceExecutionEvidence & { readonly physicalSettlement: WorkflowDeferredStartPhysicalSettlement }) | null }>;
 export interface SourceHydrationOptions {
   readonly originalActivateKey: string; readonly expectedRegistration: JobSourceRegistration; readonly pinInput: unknown; readonly signal?: AbortSignal;
 }
@@ -70,7 +85,10 @@ export interface SourceJobs {
   readonly schedules: {
     /** Original CREATE key only. Null proves past keyed callbacks settled at this barrier, not that a future writer is forbidden. */
     reconcileCreate(key: string, options?: SourceEvidenceOptions): Promise<JobSourceScheduleReceipt | null>;
-    create(input: SourceJobInput, options: SourceScheduleOptions): Promise<JobSourceScheduleReceipt>;
+    /** Exact old key, retained source/intent and, after durable cancellation, sealed Torrent facts under the schedule gate.
+     * A missing create is only a point-in-time fact until the native issuer independently closes every fresh create path. */
+    inspectStoppedCreate?(key: string, options: SourceStoppedCreateOptions): Promise<SourceJobStoppedCreateEvidence>;
+    create(input: SourceJobInput, options: SourceScheduleCreateOptions): Promise<JobSourceScheduleReceipt>;
     replace(id: string, input: SourceJobInput, options: SourceScheduleRevisionOptions): Promise<JobSourceScheduleReceipt>;
     cancel(id: string, options: SourceRevisionOptions): Promise<JobSourceScheduleReceipt>;
     get(id: string): Promise<{ schedule: JobScheduleRow; admission: JobAdmission; receipt: JobSourceScheduleReceipt }>;
@@ -200,6 +218,14 @@ export class JobsSourceBroker {
     });
     const receipt = <T>(key: string, intent?: unknown) => read<T | null>('jobs.source.receipt', { identity: source.identity, requestId: jobKey(key),
       ...(intent === undefined ? {} : { intentDigest: jobHash(intent) }) });
+    const scheduleInput = (input: unknown) => {
+      const r = jobRecord(input, ['input', 'at', 'maxLatenessMs', 'initiatedBy']);
+      const timing = sourceScheduleTiming({ kind: 'once', at: r.at, maxLatenessMs: r.maxLatenessMs ?? 60_000 });
+      const value = jobInput(r.input), initiatedBy = normalizeJobSourceInitiator(r.initiatedBy);
+      const intentHash = jobHash(['once', id, source.policyVersion, source.semanticsVersion,
+        { name: source.definition.name, version: source.definition.version, fingerprint: source.definition.fingerprint }, value, timing, initiatedBy ?? null]);
+      return { timing, value, initiatedBy, intentHash };
+    };
     const reconcile = async (kind: 'registration' | 'create', suppliedKey: string, input?: SourceEvidenceOptions) => {
       const key = jobKey(suppliedKey), opts = jobRecord(input === undefined ? {} : input, ['signal']);
       if (opts.signal !== undefined && !(opts.signal instanceof AbortSignal)) throw new JobsError('JOBS_INPUT_INVALID');
@@ -238,6 +264,46 @@ export class JobsSourceBroker {
       this.options.wake(); return value;
     };
     const current = () => this.requireLive(capability, id);
+    const inspectStoppedCreate = async (suppliedKey: string, input: SourceStoppedCreateOptions): Promise<SourceJobStoppedCreateEvidence> => {
+      const key = jobKey(suppliedKey), r = jobRecord(input, ['signal', 'expectedRegistration', 'expectedInput', 'expectedCancelKey']);
+      if (r.signal !== undefined && !(r.signal instanceof AbortSignal)) throw new JobsError('JOBS_INPUT_INVALID');
+      const operationSignal = signal(r.signal as AbortSignal | undefined); operationSignal.throwIfAborted();
+      const expected = expectedSourceRegistration(r.expectedRegistration), { timing, value, initiatedBy, intentHash } = scheduleInput(r.expectedInput);
+      if (expected.id !== id || expected.state !== 'active' || timing.kind !== 'once') throw new JobsError('JOBS_INPUT_INVALID');
+      const scheduleId = jobSourceScheduleId(source.identity, key), cancelRequestId = jobKey(r.expectedCancelKey);
+      if (cancelRequestId === key) throw new JobsError('JOBS_INPUT_INVALID');
+      return this.pinnedRun<SourceJobStoppedCreateEvidence>(id, async executionSignal => {
+        const check = () => { executionSignal.throwIfAborted(); guard(); };
+        check(); await confirm(); check();
+        const result = await this.options.runtime.readExisting<JobSourceStoppedCreateContext>(source.scope, 'jobs.source.execution', {
+          identity: source.identity, stoppedCreate: { requestId: key, intentDigest: jobHash(['create', intentHash]), cancelRequestId,
+            policyGeneration: expected.generation, policyHash: expected.policyHash, scheduledAt: Date.parse(timing.at) },
+        }, check, executionSignal);
+        check(); await confirm(); check();
+        // Missing/unestablished Jobs storage is not a negative receipt lookup.
+        if (!result) throw new JobsError('JOBS_NOT_READY');
+        if (result.state === 'create-missing') return Object.freeze({ state: result.state });
+        const { receipt, context } = result, { admission } = context;
+        if (receipt.id !== scheduleId || receipt.sourceId !== id || receipt.policyGeneration !== expected.generation || receipt.generation !== 1
+          || context.scheduleId !== scheduleId || context.generation !== 1 || admission.id !== scheduleId || admission.source?.id !== id
+          || admission.source.generation !== expected.generation || admission.source.policyHash !== expected.policyHash
+          || jobHash(admission.timing) !== jobHash(timing) || jobHash(admission.input) !== jobHash(value) || admission.initiatedBy !== initiatedBy
+          || admission.overlap !== 'skip') throw new JobsError('JOBS_INTENT_CONFLICT');
+        if (receipt.control !== 'cancelled') return Object.freeze({ state: 'admission-open', receipt: Object.freeze(receipt) });
+        const binding = jobBinding(admission, context.generation), authority = this.options.bridge.open(context.seal, binding);
+        assertJobExecutionIdentity(admission, authority);
+        // Same physical gate as the runner's enqueue. The immutable schedule
+        // cancellation prevents a later callback from starting fresh dispatch.
+        const accepted = this.options.bridge.inspectPhysicalSettlement(authority, admission.workflow, admission.input,
+          jobDispatchKey(context.occurrenceId), binding);
+        if ((accepted && !result.hasOccurrence) || (!accepted && (context.recordedInstanceId !== null || context.recordedReceipt !== null))) {
+          throw new JobsError('JOBS_STATE_INVALID');
+        }
+        const execution = accepted ? Object.freeze({ ...sourceExecutionEvidence(context, accepted), physicalSettlement: accepted.physicalSettlement }) : null;
+        check();
+        return Object.freeze({ state: 'admission-closed', receipt: Object.freeze(receipt), execution });
+      }, { key: jobGateKey(source.scope, scheduleId), signal: operationSignal });
+    };
     const compile = (pinInput: unknown): JobSourceContract => {
       const definition = this.options.config.catalog.resolve(source.definition);
       if (definition.origin === 'request') throw new JobsError('JOBS_FORBIDDEN');
@@ -248,22 +314,23 @@ export class JobsSourceBroker {
         definition: { name: definition.name, version: definition.version, fingerprint: definition.fingerprint },
         workflow: this.options.bridge.pin(authority, definition.workflow.name, parsed, definition.workflow.version) });
     };
-    const normalizeOptions = (input: unknown, revision: boolean, pin = false, mapping = false) => {
+    const normalizeOptions = (input: unknown, revision: boolean, pin = false, mapping = false, freshAdmission = false) => {
       this.intake.signal.throwIfAborted();
-      const r = jobRecord(input, ['idempotencyKey', 'signal', ...(revision ? ['expectedRevision'] : []), ...(pin ? ['pinInput'] : []), ...(mapping ? ['expectedRegistration'] : [])]);
+      const r = jobRecord(input, ['idempotencyKey', 'signal', ...(revision ? ['expectedRevision'] : []), ...(pin ? ['pinInput'] : []),
+        ...(mapping ? ['expectedRegistration'] : []), ...(freshAdmission ? ['confirmFreshAdmission'] : [])]);
       if (r.signal !== undefined && !(r.signal instanceof AbortSignal)) throw new JobsError('JOBS_INPUT_INVALID');
+      if (r.confirmFreshAdmission !== undefined && (typeof r.confirmFreshAdmission !== 'function' || utilTypes.isProxy(r.confirmFreshAdmission))) {
+        throw new JobsError('JOBS_INPUT_INVALID');
+      }
       return { key: jobKey(r.idempotencyKey), signal: signal(r.signal as AbortSignal | undefined, true),
         expectedRevision: revision ? jobInteger(r.expectedRevision, 0) : 0, pinInput: r.pinInput,
+        confirmFreshAdmission: r.confirmFreshAdmission as SourceScheduleCreateOptions['confirmFreshAdmission'],
         expectedRegistration: r.expectedRegistration === undefined ? undefined : expectedSourceRegistration(r.expectedRegistration) };
     };
     const change = async (action: 'create' | 'readmit', suppliedId: string | undefined, input: unknown, options: unknown) => {
-      const opts = normalizeOptions(options, action !== 'create', false, true), r = jobRecord(input, ['input', 'at', 'maxLatenessMs', 'initiatedBy']);
+      const opts = normalizeOptions(options, action !== 'create', false, true, action === 'create'), { timing, value, initiatedBy, intentHash } = scheduleInput(input);
       if (action !== 'create') jobInteger(opts.expectedRevision, 1);
-      const timing = sourceScheduleTiming({ kind: 'once', at: r.at, maxLatenessMs: r.maxLatenessMs ?? 60_000 });
-      const value = jobInput(r.input), initiatedBy = normalizeJobSourceInitiator(r.initiatedBy);
       const scheduleId = action === 'create' ? jobSourceScheduleId(source.identity, opts.key) : jobText(suppliedId, 96);
-      const intentHash = jobHash(['once', id, source.policyVersion, source.semanticsVersion,
-        { name: source.definition.name, version: source.definition.version, fingerprint: source.definition.fingerprint }, value, timing, initiatedBy ?? null]);
       const intent = action === 'create' ? ['create', intentHash] : ['change', scheduleId, opts.expectedRevision, 'readmit', intentHash];
       return this.pinnedMutation(id, async operation => {
         await confirm(); const prior = await receipt<JobSourceScheduleReceipt>(opts.key, intent); operation.signal.throwIfAborted(); if (prior) return prior;
@@ -295,6 +362,12 @@ export class JobsSourceBroker {
           definitionHash: definition.fingerprint, workflow: pin, input: parsed, timing, overlap: 'skip', runAs: 'service' });
         const seal = this.options.bridge.seal(authority, jobBinding(admission, generation));
         const check = () => { if (this.requireLive(capability, id) !== live) throw new JobsError('JOBS_AUTHORITY_RETIRED'); assertMapped(); };
+        const confirmFreshAdmission = opts.confirmFreshAdmission;
+        if (confirmFreshAdmission) {
+          operation.signal.throwIfAborted();
+          const result: unknown = await confirmFreshAdmission(operation.signal);
+          if (result !== undefined) throw new JobsError('JOBS_INPUT_INVALID');
+        }
         check();
         // Use the live token as the final Jobs writer fence too. No source SQL
         // lease is held while waiting for this separate-file commit.
@@ -467,18 +540,12 @@ export class JobsSourceBroker {
           if (context.recordedInstanceId !== null || context.recordedReceipt !== null) throw new JobsError('JOBS_STATE_INVALID');
           return null;
         }
-        if (context.recordedInstanceId !== null && (context.recordedInstanceId !== accepted.receipt.instanceId
-          || jobHash(context.recordedReceipt) !== jobHash(accepted.receipt))) throw new JobsError('JOBS_STATE_INVALID');
         await confirm();
-        const origin = context.admission.source;
-        if (!origin) throw new JobsError('JOBS_STATE_INVALID');
-        return Object.freeze({ scheduleId: context.scheduleId, generation: context.generation, scheduledAt: context.scheduledAt,
-          occurrenceId: context.occurrenceId, sourceId: origin.id, policyGeneration: origin.generation, policyHash: origin.policyHash,
-          workflow: Object.freeze({ ...context.admission.workflow }), inputHash: jobHash(context.admission.input),
-          instanceId: accepted.receipt.instanceId, status: accepted.status });
+        return sourceExecutionEvidence(context, accepted);
       }) }),
-      schedules: Object.freeze({ create: (input: SourceJobInput, opts: SourceOptions) => change('create', undefined, input, opts),
+      schedules: Object.freeze({ create: (input: SourceJobInput, opts: SourceScheduleCreateOptions) => change('create', undefined, input, opts),
         reconcileCreate: (key: string, options?: SourceEvidenceOptions) => reconcile('create', key, options) as Promise<JobSourceScheduleReceipt | null>,
+        inspectStoppedCreate,
         replace: (scheduleId: string, input: SourceJobInput, opts: SourceRevisionOptions) => change('readmit', scheduleId, input, opts),
         get: async (scheduleId: string) => {
           const result = await read<{ schedule: JobScheduleRow; admission: JobAdmission; receipt: JobSourceScheduleReceipt } | null>('jobs.source.schedule', { identity: source.identity, id: jobText(scheduleId, 96) });
@@ -660,4 +727,13 @@ function expectedSourceRegistration(input: unknown): JobSourceRegistration {
 function sameSourceRegistration(a: JobSourceRegistration, b: JobSourceRegistration): boolean {
   return a.id === b.id && a.generation === b.generation && a.revision === b.revision && a.state === 'active'
     && b.state === 'active' && a.policyHash === b.policyHash;
+}
+function sourceExecutionEvidence(context: JobSourceExecutionContext, accepted: WorkflowDeferredStartInspection): JobSourceExecutionEvidence {
+  const origin = context.admission.source;
+  if (!origin || context.recordedInstanceId !== null && (context.recordedInstanceId !== accepted.receipt.instanceId
+    || jobHash(context.recordedReceipt) !== jobHash(accepted.receipt))) throw new JobsError('JOBS_STATE_INVALID');
+  return Object.freeze({ scheduleId: context.scheduleId, generation: context.generation, scheduledAt: context.scheduledAt,
+    occurrenceId: context.occurrenceId, sourceId: origin.id, policyGeneration: origin.generation, policyHash: origin.policyHash,
+    workflow: Object.freeze({ ...context.admission.workflow }), inputHash: jobHash(context.admission.input),
+    instanceId: accepted.receipt.instanceId, status: accepted.status });
 }

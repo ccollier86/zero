@@ -13,6 +13,9 @@ import { CALENDAR_SERIES_MATERIALIZATION_TABLES as n } from './realm-series-mate
 import { calendarSeriesHorizonCreateKey, calendarSeriesHorizonSourceIdentity, normalizeCalendarSeriesHorizonJobInput,
   type CalendarSeriesHorizonFrontier, type CalendarSeriesHorizonJobInput } from './series-horizon-job-input';
 import { calendarHash, calendarInteger, calendarJson, calendarKey, calendarRecord } from './validation';
+import { CALENDAR_SERIES_HORIZON_REDRIVE_RECEIPT_TABLE as redriveReceipt, CALENDAR_SERIES_HORIZON_REDRIVE_STATE_TABLE as redriveState,
+  calendarSeriesHorizonAttemptOrdinal } from './series-horizon-attempt-lineage';
+import type { CalendarSeriesHorizonStopSettlement, CalendarSeriesHorizonStopSettlementEvidence } from './series-horizon-stop-settlement-store';
 
 export const CALENDAR_SERIES_HORIZON_ENROLLMENT_LIMIT = 16;
 const MAX_TIME = 8_640_000_000_000_000;
@@ -48,6 +51,7 @@ export interface CalendarSeriesHorizonEnrollment {
   readonly scheduleId: string | null;
   readonly reviewCode: CalendarSeriesHorizonReviewCode | null;
   readonly cutoff?: Readonly<{ receiptId: string; acceptedAtMs: number }>;
+  readonly attemptOrdinal?: number;
 }
 export interface CalendarSeriesHorizonPage<T> { readonly items: readonly T[]; readonly more: boolean }
 export interface CalendarSeriesHorizonEnrollmentOptions { readonly signal: AbortSignal; assertCurrent(): void }
@@ -55,6 +59,10 @@ export interface CalendarSeriesHorizonEnrollmentStore {
   readonly stopRecovery?: {
     read<T>(input: unknown, options: CalendarSeriesHorizonEnrollmentOptions): Promise<T>;
     settle<T>(input: unknown, options: CalendarSeriesHorizonEnrollmentOptions): Promise<T>;
+  };
+  readonly stopSettlement?: {
+    read(selection: { readonly seriesId: string; readonly runId: string }, options: CalendarSeriesHorizonEnrollmentOptions): Promise<CalendarSeriesHorizonStopSettlement | null>;
+    certify(evidence: CalendarSeriesHorizonStopSettlementEvidence, options: CalendarSeriesHorizonEnrollmentOptions): Promise<CalendarSeriesHorizonStopSettlement>;
   };
   readonly owner: CalendarOwnerRecord;
   readonly signal: AbortSignal;
@@ -108,14 +116,15 @@ export function normalizeCalendarSeriesHorizonRegistration(value: unknown, owner
   return Object.freeze({ id: r.id as string, generation: calendarInteger(r.generation, 1), revision: calendarInteger(r.revision, 1),
     state: r.state, policyHash: digest(r.policyHash) });
 }
-function candidate(get: PointReader, owner: CalendarOwnerRecord, projected: Row, policyGeneration?: string): CalendarSeriesHorizonDueCandidate {
+export function currentCalendarSeriesHorizonCandidate(get: PointReader, owner: CalendarOwnerRecord, projected: Row,
+  policyGeneration?: string, expectedState: 'open' | 'enrolled' = 'open'): CalendarSeriesHorizonDueCandidate {
   scoped(projected, owner);
   const seriesId = calendarKey(projected.id), headId = calendarKey(projected.head_id);
   const series = scoped(get('calendar_series', seriesId), owner), head = scoped(get(n.continuationHeads, headId), owner);
   const pointer = scoped(get(c.current, seriesId), owner), view = scoped(get(c.views, calendarKey(pointer.current_view_id)), owner);
   const run = scoped(get(n.runs, calendarKey(head.run_id)), owner), progress = scoped(get(n.progress, calendarKey(head.progress_id)), owner);
   const state = scoped(get(n.runState, calendarKey(run.id)), owner);
-  if (projected.state !== 'open' || series.owner_id !== owner.owner_id || series.lifecycle !== 'active' || series.active_preparation_id !== null
+  if (projected.state !== expectedState || series.owner_id !== owner.owner_id || series.lifecycle !== 'active' || series.active_preparation_id !== null
     || series.published_publication_id !== head.source_publication_id || series.published_generation_id !== head.generation_id
     || series.current_grant_id !== head.grant_id || series.grant_epoch !== head.grant_epoch || head.series_id !== seriesId
     || head.revision !== projected.head_revision || progress.after_digest !== projected.progress_digest || progress.run_id !== run.id
@@ -139,6 +148,7 @@ function candidate(get: PointReader, owner: CalendarOwnerRecord, projected: Row,
     pointerRevision: calendarInteger(pointer.pointer_revision, 1), contentRevision: calendarInteger(pointer.content_revision, 1),
     exceptionRevision: calendarInteger(pointer.exception_revision) });
 }
+const candidate = currentCalendarSeriesHorizonCandidate;
 function duePosition(row: Row): DuePosition {
   return { seriesId: calendarKey(row.id), headId: calendarKey(row.head_id), headRevision: calendarInteger(row.head_revision, 1),
     progressDigest: digest(row.progress_digest), windowUntilMs: position(row.window_until_ms) };
@@ -165,6 +175,14 @@ function safeNominalThrough(value: unknown): string | null {
   const ordinal = Date.parse(value + 'T00:00:00.000Z');
   return Number.isFinite(ordinal) && new Date(ordinal).toISOString().slice(0, 10) === value ? value : null;
 }
+function attemptOrdinal(context: DatabaseReadQueryContext, owner: CalendarOwnerRecord,
+  frontier: Pick<CalendarSeriesHorizonDueCandidate, 'seriesId' | 'headId' | 'headRevision'>, runId: string): number {
+  return calendarSeriesHorizonAttemptOrdinal(owner, frontier, runId, calendarSeriesHorizonEnrollmentRunId(owner, frontier), () => {
+    if (!context.database.query("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=?").get(redriveReceipt)) return null;
+    return context.database.query<Row>(`SELECT scope_id,owner_id,series_id,head_id,head_revision,previous_run_id,replacement_run_id,ordinal
+      FROM main.${redriveReceipt} WHERE replacement_run_id=? AND scope_id=? AND owner_id=?`).get(runId, owner.scope_id, owner.owner_id);
+  });
+}
 
 function frontierReview(context: DatabaseReadQueryContext, owner: CalendarOwnerRecord, seriesId: string): CalendarSeriesHorizonFrontierReview | null {
   // Point lookup even when the selected source is no longer eligible for
@@ -187,8 +205,9 @@ function frontierReview(context: DatabaseReadQueryContext, owner: CalendarOwnerR
   if (row.id !== seriesId || state !== 'open' && state !== 'enrolled' && state !== 'exhausted' && state !== 'review'
     || row.completion !== (state === 'exhausted' ? 'nominal-source-complete' : 'nominal-range-complete')) return fail();
   const headId = calendarKey(row.head_id), headRevision = calendarInteger(row.head_revision, 1);
-  const runId = state === 'enrolled' ? calendarSeriesHorizonEnrollmentRunId(owner, { seriesId, headId, headRevision }) : null;
+  const runId = state === 'enrolled' ? calendarKey(row.intent_id) : null;
   if (row.intent_id !== runId || row.matched_intent_id !== runId) return fail();
+  if (runId !== null) attemptOrdinal(context, owner, { seriesId, headId, headRevision }, runId);
   const review = REVIEW.find(code => code === row.review_code);
   if (state === 'review' ? !review : row.review_code !== null) return fail();
   return Object.freeze({ seriesId, headId, headRevision, nominalThrough: safeNominalThrough(row.nominal_until),
@@ -205,10 +224,15 @@ export function readCalendarSeriesHorizonEnrollment(context: DatabaseReadQueryCo
     const r = calendarRecord(input, ['kind', 'seriesId']);
     return frontierReview(context, owner, calendarKey(r.seriesId));
   }
-  if (kind === 'intent') {
+  if (kind === 'intent' || kind === 'redrive-intent') {
     const r = calendarRecord(input, ['kind', 'runId']), id = calendarKey(r.runId), retained = get(t.intents, id);
     if (!retained) return null;
-    const selected = enrollment(owner, retained, get(t.dispatch, id));
+    let selected = enrollment(owner, retained, get(t.dispatch, id));
+    if (kind === 'redrive-intent') {
+      if (!context.database.query("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=?").get(redriveState)
+        || get(redriveState, 'application')?.version !== 30) return fail('CALENDAR_NOT_READY');
+      selected = Object.freeze({ ...selected, attemptOrdinal: attemptOrdinal(context, owner, { seriesId: selected.input.seriesId, ...selected.input.frontier }, id) });
+    }
     if (!cutoff) return selected;
     const stop = get(cutoffTables.stops, id);
     if (!stop) {

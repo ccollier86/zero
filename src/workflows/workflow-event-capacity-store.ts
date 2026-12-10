@@ -101,6 +101,15 @@ export class WorkflowEventCapacityStore {
     return String(this.require(instanceId).revision);
   }
 
+  /** Pending and claimed (not consumed or discarded) deliveries are both queued. */
+  hasQueued(instanceId: string): boolean {
+    const { queued_count: count, queued_bytes: bytes } = this.require(instanceId);
+    if (!Number.isSafeInteger(count) || count < 0 || count > MAX_WORKFLOW_EVENT_QUEUE_SIZE
+      || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_WORKFLOW_EVENT_QUEUE_BYTES
+      || (count === 0 && bytes !== 0)) throw invalidEventUsage();
+    return count !== 0;
+  }
+
   /** Recovery-only full scan that detects deleted or corrupted counter rows. */
   validate(instanceId: string): void {
     const accounted = this.require(instanceId);

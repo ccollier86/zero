@@ -7,6 +7,7 @@ import { CalendarError } from './error';
 import type { CalendarIntegrationOperatorReadOptions } from './integration-operator';
 import type { CalendarSeriesHorizonStopReceipt } from './series-horizon-cutoff';
 import type { CalendarSeriesHorizonStopQueueItem } from './series-horizon-stop-queue';
+import type { CalendarSeriesHorizonStopSettlement } from './series-horizon-stop-settlement-store';
 import { calendarInteger, calendarKey, calendarRecord } from './validation';
 
 interface Selection { readonly seriesId: string; readonly runId: string }
@@ -15,11 +16,16 @@ interface Revision {
   readonly expectedRunRevision: number | null;
 }
 interface ReceiptKey { readonly actor: CalendarActor; readonly requestId: string }
+export type CalendarSeriesHorizonStopStatus = CalendarSeriesHorizonStopQueueItem
+  | (Omit<CalendarSeriesHorizonStopQueueItem, 'calendar' | 'jobs' | 'state' | 'nextAtMs' | 'reviewReason' | 'physicalSettlement'> & Readonly<{
+    calendar: CalendarSeriesHorizonStopSettlement['calendar']; jobs: 'observed'; state: 'review'; nextAtMs: null;
+    reviewReason: 'physical-settlement-recorded'; physicalSettlement: 'settled'; settlement: CalendarSeriesHorizonStopSettlement;
+  }>);
 export interface CalendarSeriesHorizonStopNative {
   horizonStopReceipt(scope: ServiceDataScope, input: ReceiptKey, guard: () => void, signal: AbortSignal): Promise<CalendarSeriesHorizonStopReceipt | null>;
   horizonStopRequest(scope: ServiceDataScope, input: ReceiptKey & Selection & Revision, guard: () => void, signal: AbortSignal): Promise<CalendarSeriesHorizonStopReceipt>;
   horizonStopProgress?(scope: ServiceDataScope, input: Selection & { readonly actor: CalendarActor },
-    guard: () => void, signal: AbortSignal): Promise<CalendarSeriesHorizonStopQueueItem | null>;
+    guard: () => void, signal: AbortSignal): Promise<CalendarSeriesHorizonStopStatus | null>;
 }
 export interface CalendarSeriesHorizonStopRecovery {
   readonly seriesId: string;
@@ -27,15 +33,15 @@ export interface CalendarSeriesHorizonStopRecovery {
   /** No-run is source-local truth after the durable begin fence. */
   readonly calendar: 'not-started' | 'aborted' | 'cleanup-pending';
   /** Schedule cancellation is admission control, not physical workflow drain. */
-  readonly jobs: Readonly<{ observed: number; cancelled: number; started: number; logicalUnsettled: number; physicalSettlement: 'unverified' }>;
+  readonly jobs: Readonly<{ observed: number; cancelled: number; started: number; logicalUnsettled: number; physicalSettlement: 'unverified' | 'settled' }>;
   readonly retry: 'not-approved';
 }
 export interface CalendarSeriesHorizonStopForAuthority {
   readonly receipts: { get(key: string, options?: { readonly signal?: AbortSignal }): Promise<CalendarSeriesHorizonStopReceipt | null> };
   stop(seriesId: string, runId: string, input: Revision & { readonly idempotencyKey: string; readonly signal?: AbortSignal }): Promise<CalendarSeriesHorizonStopReceipt>;
   reconcile(seriesId: string, runId: string, options?: { readonly signal?: AbortSignal }): Promise<CalendarSeriesHorizonStopRecovery>;
-  /** 028 only. Reads retained Calendar progress even when Jobs/Torrent is unavailable. */
-  status?(seriesId: string, runId: string, options?: { readonly signal?: AbortSignal }): Promise<CalendarSeriesHorizonStopQueueItem | null>;
+  /** Recovery profiles only. Reads retained progress even when Jobs/Torrent is unavailable. */
+  status?(seriesId: string, runId: string, options?: { readonly signal?: AbortSignal }): Promise<CalendarSeriesHorizonStopStatus | null>;
 }
 function signalOf(input: unknown): AbortSignal | undefined {
   if (input !== undefined && !(input instanceof AbortSignal)) throw new CalendarError('CALENDAR_INPUT_INVALID');

@@ -174,6 +174,11 @@ export class WorkflowRuntimeStore {
     this.events.discardInstanceQueue(instanceId, terminalAt);
   }
 
+  /** @internal Scoped durable queue/attempt check; an empty result is not a physical join. */
+  hasUnsettledInstanceWork(instanceId: string): boolean {
+    return this.events.hasQueued(instanceId) || this.attempts.hasInstanceAttempt(instanceId);
+  }
+
   validateEventUsage(instanceId: string): void {
     this.events.validateUsage(instanceId);
   }

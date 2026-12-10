@@ -16,28 +16,56 @@ export type NotificationOnceParams = Omit<CreateNotificationParams, 'metadata'> 
 };
 export interface NotificationEffectReceipt { readonly notificationId: string | null; readonly duplicate: boolean; readonly retained: boolean }
 const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
-/** Content-free, bounded destination effect. Empty audiences are remembered without broadcasting an empty notice. */
-export function publishNotificationOnce(db: ReactiveDB, effectId: string, userIds: readonly string[], params: NotificationOnceParams,
-  senderId: string | undefined, scope: ServiceDataScope, check: (() => void) | undefined,
-  publish: (users: string[], captured: NotificationOnceParams, fence: () => void) => NotificationRecord | null): NotificationEffectReceipt {
+function effectIdentity(effectId: string, userIds: readonly string[], params: NotificationOnceParams, senderId: string | undefined, scope: ServiceDataScope) {
   if (typeof effectId !== 'string' || !identifier.test(effectId) || senderId !== undefined && (typeof senderId !== 'string' || !identifier.test(senderId))) throw invalid();
   const users = captureUsers(userIds), captured = capture(params), scopeId = serviceDataScopeKey(scope);
-  const fence = () => { if (check) invokeSynchronousAuthCallback(check, { component: 'notifications', invariant: 'effect-commit-authority', message: 'Notification effect authority must be synchronous.', createError: invalid }); };
   const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
   const id = digest([scopeId, effectId]), fingerprint = digest([scopeId, users, captured, senderId ?? null]);
   // Old receipts have no presentation field. A matching old payload may be
   // replayed, never rewritten/enriched/resurrected. New receipts bind the cue.
   const { presentation, ...legacy } = captured;
   const legacyFingerprint = presentation ? digest([scopeId, users, legacy, senderId ?? null]) : fingerprint;
+  return { users, captured, scopeId, id, fingerprint, legacyFingerprint, tenantId: scope.tenantId };
+}
+function existingEffect(db: ReactiveDB, identity: ReturnType<typeof effectIdentity>): NotificationEffectReceipt | null {
+  const { id, scopeId, tenantId, fingerprint, legacyFingerprint } = identity;
+  const row = db.prepare(`SELECT r.request_hash,r.notification_id,EXISTS(
+    SELECT 1 FROM notifications n WHERE n.notification_id=r.notification_id AND n.tenant_id IS ?) AS retained
+    FROM _notification_effect_receipts r WHERE r.id=? AND r.scope_id=?`).get(tenantId, id, scopeId) as
+    { request_hash: string; notification_id: string | null; retained: 0 | 1 } | null;
+  if (!row) return null;
+  if (row.request_hash !== fingerprint && row.request_hash !== legacyFingerprint) {
+    throw new AuthError('The notification effect identity was reused with different input.', 'NOTIFICATION_EFFECT_CONFLICT', 409);
+  }
+  return { notificationId: row.notification_id, duplicate: true, retained: row.retained === 1 };
+}
+function authorityFence(check: (() => void) | undefined) {
+  return () => { if (check) invokeSynchronousAuthCallback(check, { component: 'notifications', invariant: 'effect-commit-authority',
+    message: 'Notification effect authority must be synchronous.', createError: invalid }); };
+}
+/** @internal Receipt-only reconciliation for an exact trusted source
+ * effect. A missing receipt is unknown to the source, never a send grant. */
+export function inspectNotificationOnce(db: ReactiveDB, effectId: string, userIds: readonly string[], params: NotificationOnceParams,
+  senderId: string | undefined, scope: ServiceDataScope, check: () => void): NotificationEffectReceipt | null {
+  if (typeof check !== 'function' || types.isProxy(check)) throw invalid();
+  const identity = effectIdentity(effectId, userIds, params, senderId, scope), fence = authorityFence(check);
+  fence();
+  assertNotificationEffectSchema(db);
+  const found = existingEffect(db, identity);
+  fence();
+  return found;
+}
+/** Content-free, bounded destination effect. Empty audiences are remembered without broadcasting an empty notice. */
+export function publishNotificationOnce(db: ReactiveDB, effectId: string, userIds: readonly string[], params: NotificationOnceParams,
+  senderId: string | undefined, scope: ServiceDataScope, check: (() => void) | undefined,
+  publish: (users: string[], captured: NotificationOnceParams, fence: () => void) => NotificationRecord | null): NotificationEffectReceipt {
+  const identity = effectIdentity(effectId, userIds, params, senderId, scope), fence = authorityFence(check);
+  const { id, scopeId, fingerprint, users, captured } = identity;
   return db.transaction(() => {
     fence();
     assertNotificationEffectSchema(db);
-    const existing = db.prepare('SELECT request_hash,notification_id FROM _notification_effect_receipts WHERE id=? AND scope_id=?').get(id, scopeId) as { request_hash: string; notification_id: string | null } | null;
-    if (existing) {
-      if (existing.request_hash !== fingerprint && existing.request_hash !== legacyFingerprint) throw new AuthError('The notification effect identity was reused with different input.', 'NOTIFICATION_EFFECT_CONFLICT', 409);
-      const retained = existing.notification_id !== null && !!db.prepare('SELECT 1 FROM notifications WHERE notification_id=? AND tenant_id IS ?').get(existing.notification_id, scope.tenantId);
-      fence(); return { notificationId: existing.notification_id, duplicate: true, retained };
-    }
+    const existing = existingEffect(db, identity);
+    if (existing) { fence(); return existing; }
     const notificationId = users.length ? publish(users, captured, fence)?.notification_id ?? null : null;
     fence(); db.prepare('INSERT INTO _notification_effect_receipts(id,scope_id,request_hash,notification_id,created_at) VALUES(?,?,?,?,?)').run(id, scopeId, fingerprint, notificationId, Date.now()); fence();
     return { notificationId, duplicate: false, retained: notificationId !== null };

@@ -9,9 +9,10 @@ import type { WorkflowRepository } from './workflow-repository';
 import type { WorkflowScopeBoundary } from './workflow-scope-boundary';
 import { WorkflowError } from './workflow-error';
 import type { WorkflowActorAuthorityFence } from './workflow-service';
-import type { WorkflowPinnedStart, WorkflowDeferredStartInspection } from './workflow-deferred-start-contract';
+import type { WorkflowPinnedStart, WorkflowDeferredStartInspection, WorkflowDeferredStartPhysicalInspection } from './workflow-deferred-start-contract';
 
 const DOMAIN = 'zero.jobs.admission.v1';
+const MAX_LOCAL_BIRTH_WITNESSES = 4096;
 const bridges = new WeakMap<object, WorkflowDeferredStartBridge>();
 interface Dependencies {
   graph: WorkflowGraphRuntime; authority: WorkflowExecutionAuthorityGate; starts: WorkflowIdempotentStartCoordinator;
@@ -25,6 +26,12 @@ export function workflowDeferredStarts(service: object): WorkflowDeferredStartBr
   const bridge = bridges.get(service); if (!bridge) throw unavailable(); return bridge;
 }
 export class WorkflowDeferredStartBridge {
+  // An expired/released persistence lease is not proof that a prior process's
+  // authored callback has died. Keep bounded, same-owner creation witnesses;
+  // older, evicted or replayed receipts deliberately cannot establish settlement.
+  // Across ownership loss, only already retained positive evidence or a
+  // separate proof of prior physical quiescence can fill that gap.
+  private readonly localBirths = new Set<string>();
   constructor(private readonly dependencies: Dependencies) {}
   assertRuntimeCurrent(): void { this.dependencies.assertRuntimeCurrent(); }
   actor(context: AuthContext): WorkflowPersistedExecutionAuthority {
@@ -61,6 +68,23 @@ export class WorkflowDeferredStartBridge {
     if (!result) throw invalidSeal(); this.dependencies.scopes.assertCompatible(scopeFromIdentity(result.identity)); return result;
   }
   inspect(authority: WorkflowPersistedExecutionAuthority, pin: WorkflowPinnedStart, input: unknown, key: string, binding: string): WorkflowDeferredStartInspection | null {
+    const exact = this.inspectExact(authority, pin, input, key, binding);
+    return exact ? Object.freeze({ receipt: exact.receipt, status: exact.instance.status }) : null;
+  }
+  /** Read the exact sealed start only. Null says the receipt is absent, not
+   * that adjacent source admission is closed or can't still create it.
+   */
+  inspectPhysicalSettlement(authority: WorkflowPersistedExecutionAuthority, pin: WorkflowPinnedStart, input: unknown, key: string,
+    binding: string): WorkflowDeferredStartPhysicalInspection | null {
+    const exact = this.inspectExact(authority, pin, input, key, binding);
+    if (!exact) return null;
+    const { receipt, instance } = exact;
+    const physicalSettlement = this.localBirths.has(receipt.instanceId)
+      ? this.dependencies.graph.observeSealedActivitySettlement(instance) : 'unverified';
+    this.assertRuntimeCurrent();
+    return Object.freeze({ receipt, status: instance.status, physicalSettlement });
+  }
+  private inspectExact(authority: WorkflowPersistedExecutionAuthority, pin: WorkflowPinnedStart, input: unknown, key: string, binding: string) {
     this.assertRuntimeCurrent();
     const receipt = this.dependencies.starts.reconcileSealed(pin.name, input, authority, key, { version: pin.version }, JSON.stringify(bound(binding)),
       { assertCurrentAuthority: () => this.assertRuntimeCurrent() });
@@ -69,7 +93,7 @@ export class WorkflowDeferredStartBridge {
     if (!instance || instance.definition_id !== pin.definitionId || instance.definition_version_id !== pin.versionId
       || instance.definition_version !== pin.version || instance.graph_fingerprint !== pin.fingerprint || instance.name !== pin.name
       || instance.tenant_id !== authority.identity.tenantId) throw new WorkflowError('Deferred start receipt does not match its admitted graph', 'WORKFLOW_STATE_INVALID', 500);
-    this.assertRuntimeCurrent(); return Object.freeze({ receipt, status: instance.status });
+    this.assertRuntimeCurrent(); return { receipt, instance };
   }
   enqueue(authority: WorkflowPersistedExecutionAuthority, pin: WorkflowPinnedStart, input: unknown, key: string, binding: string,
     assertSourceCurrent: () => void): Promise<import('./workflow-system-start-contract').WorkflowSystemStartResult> {
@@ -78,7 +102,11 @@ export class WorkflowDeferredStartBridge {
       const current = this.pin(authority, pin.name, input, pin.version);
       if (current.definitionId !== pin.definitionId || current.versionId !== pin.versionId || current.fingerprint !== pin.fingerprint) throw new WorkflowError('Deferred start definition changed', 'WORKFLOW_VERSION_CONFLICT', 409);
     };
-    fence(); return this.dependencies.starts.enqueueSealed(pin.name, input, authority, key, { version: pin.version }, JSON.stringify(bound(binding)), { assertCurrentAuthority: fence });
+    fence(); return this.dependencies.starts.enqueueSealed(pin.name, input, authority, key, { version: pin.version }, JSON.stringify(bound(binding)),
+      { assertCurrentAuthority: fence }, ({ instanceId }) => {
+        if (this.localBirths.size >= MAX_LOCAL_BIRTH_WITNESSES) this.localBirths.delete(this.localBirths.values().next().value!);
+        this.localBirths.add(instanceId);
+      });
   }
 }
 function bound(value: string): string {

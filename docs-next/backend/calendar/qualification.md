@@ -18,6 +18,73 @@ This is feature-branch evidence, not a release certificate. No calendar backend
 archive has been selected by normal `zero-update`, and no application deployment
 or data migration is authorized by these checks.
 
+## Original-attempt settlement and manager replacement: private 029–030
+
+029 records a positive, write-once stop certificate only after the exact
+Calendar cutoff, all 32 original Jobs addresses and the matching sealed Torrent
+starts agree. A missing create is valid only after joining its exact Jobs gate
+and closing future admission. A successful native cancellation does not prove
+its handler has returned. Torrent checks the original instance's running work
+and pending callbacks before certifying it; losing the same-runtime witness
+after an owner change can leave the disposition unverified. The stored evidence
+binds the cutoff, selected source and proof digest with aggregate counts; it is
+not a per-slice forensic replay. The Calendar writer also verifies that the
+original run did not start, or was aborted with no hidden claims. Publication
+winning the race never receives this certificate.
+
+030 keeps each stopped attempt and adds a separate Guardian manager action.
+It requires the matching certificate and retained enrollment revision. The
+same writer validates the still-selected source and future window, then
+commits the manager receipt, source audit, deterministic next ordinal, and
+pending dispatch together. Only the existing owner wake hands the replacement
+to Jobs/Torrent. The receipt is **accepted for dispatch**, not a publication
+receipt. An expired boundary, changed exception/source, missing proof, or
+competing key cannot silently skip or reopen original work. A repeated
+request resolves its original receipt. Populated 029 owners are not adopted.
+
+The synthetic native MEMORY path exercised a late original create, scoped
+physical settlement, late Guardian commit rejection and rollback, exact
+manager replay, and one published replacement through Jobs and Torrent. SQL
+tests also exercise missing prerequisite, fork rejection, absent pointer
+swap and a certified next ordinal. A combined regression pass covered 38
+Calendar, managed HTTP (including compliance), Guardian and build-pinning
+checks. The source fixture recorded manager acceptance once with the manager's
+identity and recorded native publication separately with system attribution.
+
+Two macOS file smokes used the real empty-environment native actor for 029
+and 030, established the synthetic owner, then closed and reopened SYSTEM
+and the actor with migration disabled. They checked retained resource
+receipts, empty stop evidence and manager admission; the positive replacement
+was tested with the native MEMORY writers, not an installed file package.
+The broader suite initially caught a pre-030 receipt lookup into an absent
+table, fixed by the exact realm's read family. An intentionally one-slot
+test outbox also correctly blocked the later publication until the manager
+event was acknowledged; the fixture now acknowledges it before that stage.
+These checks do not establish a populated legacy issuer adoption, installed
+Linux or browser behavior, or release qualification.
+
+## Separate in-progress booking, reminder and coverage boundaries
+
+- The unregistered 031 invitation writer retains scoped hashes, not bearer
+  tokens. Its test-only realm runs one-time proof consumption in the same
+  transaction as the existing appointment/reservation writer. Conflict,
+  expiry and late failure leave the invitation unconsumed. No public route,
+  external invitation delivery or guest booking authority has been enabled.
+- The in-app reminder destination uses native SYSTEM notification receipts and
+  revalidates the audience synchronously at commit. An accepted notice or
+  accepted empty audience is explicit; neither claims that a person received
+  or viewed it. A separate receipt-only lookup can recover an accepted notice
+  after a lost response without publishing on a miss or recalculating the
+  audience. The unregistered 032 source effect admits one exact original
+  Jobs/Torrent execution. Admission with no proven destination receipt stays
+  unknown and does not authorize replay. These boundaries are not yet wired
+  to an enabled reminder scheduler or any external channel.
+- Sparse UTC planning bounds the nominal starts that could overlap an exact
+  UTC slab, independent of the forward waterline. The geometry tests use
+  real Temporal offsets, gap/fold dates and appointment buffers. Only
+  independently matched epoch and effective exception/occupancy evidence
+  can eventually certify an available slab; the planner cannot.
+
 ## Unattended stop recovery: private 028
 
 The same Calendar transaction that accepts an audited stop creates one indexed

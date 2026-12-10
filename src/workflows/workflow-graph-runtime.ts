@@ -9,7 +9,7 @@ import type { ReactiveDB } from '../sync/reactive-db';
 import type { CompiledWorkflowDefinition } from './workflow-compiler';
 import type { WorkflowAccessPrincipal } from './workflow-access';
 import { workflowAccessPrincipalFromExecutionIdentity } from './workflow-access';
-import type { WorkflowPinnedStart, WorkflowRegisteredCatalogStamp } from './workflow-deferred-start-contract';
+import type { WorkflowDeferredStartPhysicalSettlement, WorkflowPinnedStart, WorkflowRegisteredCatalogStamp } from './workflow-deferred-start-contract';
 import { isApplicationWorkflowDefinition } from './workflow-definition-scope';
 import { WorkflowError } from './workflow-error';
 import type { WorkflowPersistedExecutionAuthority } from './workflow-execution-authority';
@@ -377,6 +377,35 @@ export class WorkflowGraphRuntime {
   /** @internal Actual admitted callbacks remain joinable after dispose grace. */
   async drainPhysical(): Promise<void> {
     await Promise.all([this.activityExecutor.drainPhysical(), this.interactionValidator.drainPhysical(), this.interactions.drainPhysical()]);
+  }
+
+  /** @internal Only the sealed-start bridge supplies the receipt-verified
+   * instance and its same-owner birth proof. This is deliberately limited to
+   * a private, immutable single activity, with no arbitrary delivery hook.
+   */
+  observeSealedActivitySettlement(instance: WorkflowInstanceRecord): WorkflowDeferredStartPhysicalSettlement {
+    this.assertAvailable();
+    const compiled = this.registry.getCompiledWorkflow(instance.name);
+    const node = compiled?.graph.nodes[0];
+    if (!compiled || compiled.authoringSource !== 'code' || compiled.format !== 'flow'
+      || compiled.version !== instance.definition_version || compiled.fingerprint !== instance.graph_fingerprint
+      || compiled.graphJson !== instance.graph_json || compiled.graph.nodes.length !== 1 || compiled.graph.edges.length !== 0
+      || node?.kind !== 'activity' || !node.activity.version || node.legacyWaitFor !== undefined || node.legacyCondition !== undefined
+      || this.registry.activities.get(node.activity.name, node.activity.version)?.databaseCallable !== false) return 'unverified';
+    // Resume requires paused, admission/retry/event/timeout/recovery all
+    // require live state, and exact start replay never dispatches a terminal
+    // instance. A stale kick after this observation cannot reopen the run.
+    if (instance.status !== 'completed' && instance.status !== 'failed' && instance.status !== 'cancelled') return 'unsettled';
+    if (!instance.completed_at) return 'unverified';
+    const id = instance.instance_id;
+    if (this.driver.isAdvancing(id) || this.activityExecutor.hasPhysicalInvocation(id)
+      || this.interactionValidator.hasPhysicalInvocation(id) || this.interactions.hasPhysicalInvocation(id)) return 'unsettled';
+    const steps = this.store.listSteps(id);
+    const step = steps[0];
+    if (steps.length !== 1 || !step || step.node_id !== node.id || step.node_kind !== 'activity' || step.parent_step_id != null) return 'unverified';
+    if (!['completed', 'failed', 'skipped'].includes(step.status) || step.retry_at !== null || step.timeout_at !== null
+      || this.wakes.hasStepWake(step.step_id) || this.runtime.hasUnsettledInstanceWork(id)) return 'unsettled';
+    return 'settled';
   }
 
   private dispatch(instanceId: string, phase: string): void {

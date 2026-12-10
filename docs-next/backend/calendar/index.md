@@ -56,7 +56,8 @@ connected management/clinical completion as well as release qualification.
   controls, bounded native coordinator, fair source wakes, exact Torrent execution
   proof and observation-only cutoff; not yet activated or a public reminders API.
 - [Qualification and remaining gates](./qualification.md): current source review,
-  completed memory checks and explicitly unexecuted physical/deployment scenarios.
+  private recurring stop/replacement evidence, completed checks and explicitly
+  unexecuted physical/deployment scenarios.
 - [Frontend composition](../../frontend/calendar/index.md): connected core versus
   the preserved, richer local editor and self-booking previews.
 

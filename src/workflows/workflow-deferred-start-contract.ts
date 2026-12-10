@@ -14,3 +14,9 @@ export interface WorkflowDeferredStartInspection {
   readonly receipt: WorkflowSystemStartResult;
   readonly status: WorkflowInstanceRecord['status'];
 }
+
+/** A scoped observation of actual runtime work, not a statement about a source's effects. */
+export type WorkflowDeferredStartPhysicalSettlement = 'settled' | 'unsettled' | 'unverified';
+export interface WorkflowDeferredStartPhysicalInspection extends WorkflowDeferredStartInspection {
+  readonly physicalSettlement: WorkflowDeferredStartPhysicalSettlement;
+}

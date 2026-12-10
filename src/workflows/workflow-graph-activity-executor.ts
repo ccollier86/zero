@@ -219,6 +219,8 @@ export class WorkflowGraphActivityExecutor {
   /** @internal Raw authored activity settlement, not its abort race. */
   drainPhysical(): Promise<void> { return this.tracker.drainPhysical(); }
 
+  hasPhysicalInvocation(instanceId: string): boolean { return this.tracker.hasPhysicalInvocation(instanceId); }
+
   private prepare(
     instanceId: string,
     stepId: string,

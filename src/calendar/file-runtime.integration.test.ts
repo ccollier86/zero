@@ -74,7 +74,7 @@ const block = (scope: ServiceDataScope, id: string, resourceIds = ['person', 'ro
 type OwnedActor = { readonly context: DatabaseActorExecutorFactoryContext; readonly executor: SubprocessDatabaseExecutor };
 type PersistenceProbe = (defaults: ResolvedCalendarPersistenceConfig, root: string, config: ResolvedCalendarConfig) => ResolvedCalendarPersistenceConfig;
 
-async function fixture(probe?: PersistenceProbe, participantMode?: 'single' | 'multi', profile?: 'horizon-recovery-v1',
+async function fixture(probe?: PersistenceProbe, participantMode?: 'single' | 'multi', profile?: 'horizon-recovery-v1' | 'horizon-settlement-v1' | 'horizon-redrive-v1',
   beforeWriterDispatch?: (request: Parameters<SubprocessDatabaseExecutor['execute']>[0]) => void) {
   // This is a new allocator label. Immediate finally cleanup is mandatory;
   // scheduled maintenance's existing family allowlist is NOT claimed to cover it.
@@ -132,10 +132,12 @@ async function fixture(probe?: PersistenceProbe, participantMode?: 'single' | 'm
     const actorContext = new DatabaseActorAuthorityContext(system, systemPath);
     let series: CalendarRuntimeOptions['series'];
     if (profile) {
-      const { calendarSeriesHorizonRecoveryRealm } = await import('./series-horizon-recovery-realm');
-      const policyGeneration = calendarHash('synthetic-private028-policy');
+      const realm = profile === 'horizon-redrive-v1' ? (await import('./series-horizon-redrive-realm')).calendarSeriesHorizonRedriveRealm
+        : profile === 'horizon-settlement-v1' ? (await import('./series-horizon-settlement-realm')).calendarSeriesHorizonSettlementRealm
+        : (await import('./series-horizon-recovery-realm')).calendarSeriesHorizonRecoveryRealm;
+      const policyGeneration = calendarHash(['synthetic-private-horizon-policy', profile]);
       const transport = createCalendarSeriesNativeTransport({ rootHash: calendarHash(canonicalDatabaseRootIdentity(config.rootDirectory)),
-        realmFingerprint: calendarSeriesHorizonRecoveryRealm.fingerprint, policyGeneration });
+        realmFingerprint: realm.fingerprint, policyGeneration });
       series = { profile, transport, assertSeriesPolicyCurrent(_scope, selected) {
         if (selected !== policyGeneration) throw new CalendarError('CALENDAR_POLICY_STALE');
       } };
@@ -146,7 +148,9 @@ async function fixture(probe?: PersistenceProbe, participantMode?: 'single' | 'm
     const launch = databaseActorFactoryLaunch(defaults.createExecutor)!;
     expect(launch.env).toEqual({});
     expect(launch.prefix).toEqual([process.execPath, '--no-env-file', defaults.defaultActorEntrypoint!]);
-    expect(defaults.defaultActorEntrypoint).toEndWith(profile ? '/calendar/series-horizon-recovery-actor-entry.ts' : '/calendar/actor-entry.ts');
+    expect(defaults.defaultActorEntrypoint).toEndWith(profile === 'horizon-redrive-v1' ? '/calendar/series-horizon-redrive-actor-entry.ts'
+      : profile === 'horizon-settlement-v1' ? '/calendar/series-horizon-settlement-actor-entry.ts'
+      : profile ? '/calendar/series-horizon-recovery-actor-entry.ts' : '/calendar/actor-entry.ts');
     const selected = probe ? probe(defaults, owned.root, config) : defaults;
     // Forward-only observation: every executor remains the production concrete
     // subprocess implementation. No fake coordinator, database, IPC or result.
@@ -383,8 +387,8 @@ test('file runtime empty reads and denied first writes allocate no domain or act
   } finally { await f.close(); }
 }, 120_000);
 
-test('private 028 matches the real dedicated actor and reopens the exact SQLite owner without migration', async () => {
-  const f = await fixture(undefined, undefined, 'horizon-recovery-v1'), scope = applicationServiceDataScope();
+for (const profile of ['horizon-recovery-v1', 'horizon-settlement-v1', 'horizon-redrive-v1'] as const) test(profile + ' matches the real actor and reopens the exact SQLite owner without migration', async () => {
+  const f = await fixture(undefined, undefined, profile), scope = applicationServiceDataScope();
   const signal = new AbortController().signal;
   try {
     const clock = Date.now(), stamp = calendarHash('synthetic-private028-wake');
@@ -395,6 +399,18 @@ test('private 028 matches the real dedicated actor and reopens the exact SQLite 
     expect(owner.established).toBe(1);
     expect(owner.realm_fingerprint).toBe(f.options.series!.transport.writerPolicy.realmFingerprint);
     expect(await read()).toBeNull();
+    if (profile !== 'horizon-recovery-v1') {
+      const settlement = f.runtime.forSeriesHorizonEnrollment(owner).stopSettlement!;
+      expect(await settlement.read({ seriesId: 'synthetic-no-series', runId: 'f'.repeat(64) }, { signal, assertCurrent: guard })).toBeNull();
+    }
+    if (profile === 'horizon-redrive-v1') {
+      expect(await f.runtime.horizonRedriveReceipt(scope, { actor: input.actor, requestId: 'synthetic-no-redrive' }, guard, signal)).toBeNull();
+      let called = false;
+      await expect(f.runtime.horizonRedriveRequest(scope, { actor: { ...input.actor, manageAll: false }, requestId: 'synthetic-no-redrive',
+        intent: { seriesId: 'synthetic-no-series', previousRunId: 'f'.repeat(64), expectedEnrollmentRevision: 1, certificateDigest: 'a'.repeat(64) } },
+      guard, signal, async () => { called = true; throw new Error('Forbidden requests must not plan.'); })).rejects.toMatchObject({ code: 'CALENDAR_FORBIDDEN' });
+      expect(called).toBe(false);
+    }
     expect(f.actors.some(value => value.context.role === 'writer')).toBe(true);
     expect(await f.runtime.refreshIntegrationWake(owner, undefined, 1000)).toBeNull();
     await f.restart();

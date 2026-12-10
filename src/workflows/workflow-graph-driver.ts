@@ -70,6 +70,8 @@ export class WorkflowGraphDriver {
     return this.pump.drain();
   }
 
+  isAdvancing(instanceId: string): boolean { return this.pump.isAdvancing(instanceId); }
+
   private async drive(instanceId: string): Promise<void> {
     const {
       store,

@@ -163,6 +163,8 @@ export class WorkflowGraphInteractionValidator {
 
   /** @internal Raw validator activity settlement, not its abort race. */
   drainPhysical(): Promise<void> { return this.tracker.drainPhysical(); }
+
+  hasPhysicalInvocation(instanceId: string): boolean { return this.tracker.hasPhysicalInvocation(instanceId); }
 }
 
 function unavailable(): WorkflowError {

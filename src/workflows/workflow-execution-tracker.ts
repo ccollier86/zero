@@ -19,7 +19,7 @@ export class WorkflowExecutionTracker {
   private readonly activeByStep = new Map<string, ActiveExecution>();
   // Logical attempt replacement and dispose grace do not settle an authored
   // callback. Retain only its physical lifetime, independently of those maps.
-  private readonly physical = new Set<ActiveExecution>();
+  private readonly physical = new Map<string, Set<ActiveExecution>>();
   private disposed = false;
   private disposalPromise: Promise<void> | null = null;
 
@@ -43,17 +43,20 @@ export class WorkflowExecutionTracker {
       physicalDone: false,
       physicalSettled: Promise.resolve(),
     } as ActiveExecution;
+    const invocations = this.physical.get(instanceId) ?? new Set<ActiveExecution>();
+    invocations.add(active);
+    this.physical.set(instanceId, invocations);
     active.physicalSettled = invocation.then(
       () => undefined,
       () => undefined,
     ).then(() => {
       active.physicalDone = true;
-      this.physical.delete(active);
+      invocations.delete(active);
+      if (!invocations.size) this.physical.delete(instanceId);
       if (this.activeByStep.get(stepId) === active) {
         this.activeByStep.delete(stepId);
       }
     });
-    this.physical.add(active);
     // A callback may already have begun before reentrant disposal. Observe it
     // even then; abort also prevents a deferred invocation body starting late.
     if (this.disposed) { this.abort(active, 'Workflow executor stopped'); return; }
@@ -64,8 +67,13 @@ export class WorkflowExecutionTracker {
    * persistence, authority checks or claim that cancellation stopped a body.
    */
   async drainPhysical(): Promise<void> {
-    while (this.physical.size) await Promise.all([...this.physical].map(active => active.physicalSettled));
+    while (this.physical.size) await Promise.all(
+      [...this.physical.values()].flatMap(invocations => [...invocations].map(active => active.physicalSettled)),
+    );
   }
+
+  /** Unlike logical activity, an ignored abort and an overwritten attempt remain here. */
+  hasPhysicalInvocation(instanceId: string): boolean { return this.physical.has(instanceId); }
 
   isStepActive(stepId: string): boolean {
     return this.activeByStep.has(stepId);

@@ -36,6 +36,8 @@ export class WorkflowGraphPump {
     this.stopped = true;
   }
 
+  isAdvancing(instanceId: string): boolean { return this.pumps.has(instanceId); }
+
   async drain(): Promise<void> {
     await Promise.allSettled(this.pumps.values());
     this.pumps.clear();

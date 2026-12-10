@@ -47,6 +47,10 @@ export class WorkflowGraphWakeScheduler {
     this.clear(`timeout:${stepId}`);
   }
 
+  hasStepWake(stepId: string): boolean {
+    return this.wakes.has(`retry:${stepId}`) || this.wakes.has(`timeout:${stepId}`);
+  }
+
   disarmInstance(instanceId: string): void {
     for (const [key, wake] of this.wakes) {
       if (wake.instanceId === instanceId) this.clear(key);

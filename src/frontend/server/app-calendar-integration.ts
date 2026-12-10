@@ -4,7 +4,9 @@ import { CALENDAR_OBSERVATION_JOB, CALENDAR_OBSERVATION_WORKFLOW, CALENDAR_OBSER
   CALENDAR_OBSERVATION_SEMANTICS, calendarObservationPinInput, type CalendarObservationExecution, type CalendarObservationRule } from '../../calendar/integration-catalog';
 import { calendarRealm } from '../../calendar/realm';
 import type { CalendarRuntimeOptions } from '../../calendar/runtime';
-import { isCalendarSeriesHorizonCutoffProfile, type CalendarSeriesHorizonProfile } from '../../calendar/series-native-profile';
+import { isCalendarSeriesHorizonCutoffProfile, isCalendarSeriesHorizonRecoveryProfile, isCalendarSeriesHorizonSettlementProfile,
+  type CalendarSeriesHorizonProfile } from '../../calendar/series-native-profile';
+import type { CalendarSeriesHorizonRedriveForAuthority } from '../../calendar/series-horizon-redrive-service';
 import { calendarSeriesHorizonStopForAuthority, type CalendarSeriesHorizonStopForAuthority } from '../../calendar/series-horizon-stop-service';
 import type { CalendarSeriesHorizonPlanningPolicy } from '../../calendar/series-horizon-enrollment';
 import { CALENDAR_SERIES_HORIZON_JOB, CALENDAR_SERIES_HORIZON_WORKFLOW, type CalendarSeriesHorizonJobResult } from '../../calendar/series-horizon-jobs';
@@ -56,6 +58,7 @@ export interface ManagedCalendarIntegrationOwner extends CalendarObservationExec
   /** Private, current-scope manager observation. No browser/request route. */
   horizonReviewForAuthority?(request: CalendarAuthority): CalendarSeriesHorizonReviewForAuthority;
   horizonControlsForAuthority?(request: CalendarAuthority): CalendarSeriesHorizonStopForAuthority;
+  horizonRedriveForAuthority?(request: CalendarAuthority): CalendarSeriesHorizonRedriveForAuthority;
   readonly coordinator: CalendarIntegrationCoordinator;
   /** Private native controls only; NOT a request provider or public route. */
   readonly operations: CalendarIntegrationNativeOperations;
@@ -112,7 +115,9 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
       signal.throwIfAborted();
       return createCalendarSeriesHorizonIntegration({ policy: horizonSetup.policy, policyGeneration: horizonSetup.series.transport.writerPolicy.policyGeneration,
         ...(isCalendarSeriesHorizonCutoffProfile(horizonSetup.series.profile) ? { cutoffs: true } : {}),
-        ...(horizonSetup.series.profile === 'horizon-recovery-v1' ? { unattendedStops: true } : {}),
+        ...(isCalendarSeriesHorizonRecoveryProfile(horizonSetup.series.profile) ? { unattendedStops: true } : {}),
+        ...(isCalendarSeriesHorizonSettlementProfile(horizonSetup.series.profile) ? { attestPhysicalStops: true } : {}),
+        ...(horizonSetup.series.profile === 'horizon-redrive-v1' ? { redrive: true } : {}),
         signal: horizonLifetime.signal, jobs: jobs.service, workflows, runtime: () => {
           if (!provider) throw new CalendarError('CALENDAR_NOT_READY');
           return provider.persistence;
@@ -191,6 +196,9 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
       reactivate: (scope, options) => selected.reactivate(scope, options),
     });
     const prepared = core;
+    const redriveFacade = horizon?.prepareRedrive
+      ? (await import('../../calendar/series-horizon-redrive-service')).calendarSeriesHorizonRedriveForAuthority : undefined;
+    signal.throwIfAborted();
     const nativeRequests = Object.freeze({ inspect: operations.inspect,
       reactivationPolicy: (scope: Parameters<CalendarIntegrationCoordinator['reactivationPolicy']>[0], ruleId: string) => selected.reactivationPolicy(scope, ruleId) });
     return Object.freeze({ coordinator: selected,
@@ -211,7 +219,12 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
         const authority = createManagedCalendarOperatorAuthority(runtime, request, prepared.logging);
         return calendarSeriesHorizonStopForAuthority(authority, calendarConfig, signal, prepared.persistence, selected.reconcileHorizonStop.bind(selected),
           (context, operation) => runManagedCalendarOperatorAcceptance(prepared.logging, authority, context, operation),
-          horizonSetup?.series.profile === 'horizon-recovery-v1');
+          isCalendarSeriesHorizonRecoveryProfile(horizonSetup?.series.profile));
+      } } : {}),
+      ...(redriveFacade && horizon?.prepareRedrive ? { horizonRedriveForAuthority(request: CalendarAuthority) {
+        const authority = createManagedCalendarOperatorAuthority(runtime, request, prepared.logging);
+        return redriveFacade(authority, calendarConfig, signal, prepared.persistence, horizon.prepareRedrive!,
+          (context, operation) => runManagedCalendarOperatorAcceptance(prepared.logging, authority, context, operation));
       } } : {}),
       async start(scheduler: SchedulerService) {
         const assertPublished = () => {

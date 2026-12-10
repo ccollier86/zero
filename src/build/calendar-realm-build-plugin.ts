@@ -14,6 +14,8 @@ const REALM_EXPORTS = Object.freeze({
   'series-horizon-enrollment-realm.ts': 'calendarSeriesHorizonEnrollmentRealm',
   'series-horizon-cutoff-realm.ts': 'calendarSeriesHorizonCutoffRealm',
   'series-horizon-recovery-realm.ts': 'calendarSeriesHorizonRecoveryRealm',
+  'series-horizon-settlement-realm.ts': 'calendarSeriesHorizonSettlementRealm',
+  'series-horizon-redrive-realm.ts': 'calendarSeriesHorizonRedriveRealm',
 } as const);
 type CalendarRealmFile = keyof typeof REALM_EXPORTS;
 type RealmTarget = Readonly<{ file: CalendarRealmFile; path: string }>;
@@ -60,7 +62,7 @@ async function createPlugin(targets: readonly RealmTarget[]): Promise<Bun.BunPlu
     contents: canonicalCalendarRealmSource(entry.source, snapshots[i]!, entry.file),
   }]));
   return { name: 'zero-canonical-calendar-migrations', setup(build) {
-    build.onLoad({ filter: /[/\\]calendar[/\\](?:realm|series-materialization-realm|series-children-realm|series-child-edit-realm|series-adopted-edit-realm|series-forward-append-realm|series-horizon-enrollment-realm|series-horizon-cutoff-realm|series-horizon-recovery-realm)\.ts$/ }, async args => {
+    build.onLoad({ filter: /[/\\]calendar[/\\](?:realm|series-materialization-realm|series-children-realm|series-child-edit-realm|series-adopted-edit-realm|series-forward-append-realm|series-horizon-enrollment-realm|series-horizon-cutoff-realm|series-horizon-recovery-realm|series-horizon-settlement-realm|series-horizon-redrive-realm)\.ts$/ }, async args => {
       const entry = transformed.get(resolve(args.path));
       if (!entry) return undefined;
       await assertUnchanged(entry);

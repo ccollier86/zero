@@ -106,9 +106,9 @@ demo change is implied by framework completion.
 | F2 | **Working versus durable-history capacity.** Completed history must not exhaust a live-work quota. Preserve original schedule/receipt/Torrent identities and factual historical counters. Bound active/unknown/review occupancy, expose pressure, keep retirement/reconciliation headroom and use an explicit configurable storage/history budget. More than 1,000 completed reminders on one unchanged source must remain readable and permit new work. Scale resident owner/capability hydration separately from retained files. | Additive Jobs003/004, finite policy/writer conservation, native read-only attachment, physical pins, SYSTEM wake coverage, bounded resident eviction and demand hydration are source/MEMORY checked. Source-control and schedule pools have independent finite capacity. Historical evidence/identities survive idle release. Actual file/actor/performance qualification remains open. |
 | F3 | **Managed activation, adoption and controls.** Wire the existing dormant Calendar/Jobs/Torrent owner into normal startup, typed opt-in config, authorized operator API/SDK and clear readiness. Add read-only adoption planning, explicit prepare/retire/reactivate/disable procedure and Doctor checks. Unknown/nonterminal work prevents a false safe-disable result. | Private owner/inspection/audited acceptance and fresh/populated staged-migration repair are source implemented. Calendar now admits the original 001–016 boundaries with unchanged hashes and a retained pre-manifest016 pin. Public feature configuration/mount, adoption/disable procedure and Doctor remain gated on the actual F5/F7 capabilities, not the private observation exemplar. |
 | F4 | **Complete canonical scheduling commands.** Support the rich editor's persisted fields through one atomic update contract, current resource/type/visit/participant policy, receipts and semantic evidence. Independent override permission/reason; retain history. Add local-date all-day handling and reviewed effective eligibility where supported. No sequential saves presented as atomic or raw CRUD bypass. | Atomic016 rich edits, canonical017 untyped all-day appointments, canonical018 effective resource/location policy and canonical019 independently granted manual appointment-overlap review/save are source implemented through final writers, bounded queries, HTTP/SDK/live hooks and connected rich editor behavior. Final checking is recorded in qualification. Physical/browser qualification remains required; holds/blocks are still timed-only and later day-type/series contracts remain separate. |
-| F5 | **Series and coverage.** Standards-tested daily/weekly/monthly/yearly engine, nominal occurrence identity, exceptions, one/future/all edits and split lineage. Bounded all-resource materialization commits conflicts consistently; expose durable coverage, not unbounded free-time promises. Existing Jobs/Torrent extends horizons without a second Calendar timer system. | Private timed engine/cursor, signed staging, publication and cleanup are source/MEMORY checked. Private 022–025 add selected reads, atomic signed one-occurrence edits, forward append and a fixed Jobs/Torrent worker. Private 026–028 add indexed enrollment, original Jobs hydration, audited stop and bounded unattended recovery. Physical settlement/redrive, populated owner adoption, future/all and split lineage, sparse UTC coverage, public facade/UI and installed qualification remain open. |
-| F6 | **Authoritative self-booking and invitations.** Real bounded offers, member/invitation/approved-guest proof, notice/horizon/type/recipient policy, abuse limits, actual any-provider allocation, expiry and atomic confirmation. Explicit pending-review capacity semantics and approve/reject. Hash/revoke capabilities; no private busy/detail leak or staff-audit requirement for public artwork. | Authenticated subject-bound holds/confirm source checked. Offers/proofs/review/RSVP/public routes and native booking UI queued. |
-| F7 | **Actual effects and optional service adapters.** Versioned source-owned reminder/transition rules, immutable due/lateness, fresh recipient/domain checks after waits, native notification/email adapters and exact supersede/cancel/reconciliation. Partial acceptance and unknown SMTP remain distinct; manual review never invents provider evidence. Storage/presence/contact/AI adapters are optional and admitted explicitly. | Observation-only cutoff/recovery source checked. No actual reminder/channel, invitation or AI adapter is enabled. |
+| F5 | **Series and coverage.** Standards-tested daily/weekly/monthly/yearly engine, nominal occurrence identity, exceptions, one/future/all edits and split lineage. Bounded all-resource materialization commits conflicts consistently; expose durable coverage, not unbounded free-time promises. Existing Jobs/Torrent extends horizons without a second Calendar timer system. | Private timed engine/cursor, signed staging, publication and cleanup are source/MEMORY checked. Private 022–030 add selected reads, signed one-occurrence edits, forward append, fixed Jobs/Torrent, indexed enrollment, audited stop, unattended recovery, durable exact-run settlement and audited manager replacement through publication. Populated owner adoption, future/all and split lineage, sparse UTC coverage, public facade/UI and installed qualification remain open. |
+| F6 | **Authoritative self-booking and invitations.** Real bounded offers, member/invitation/approved-guest proof, notice/horizon/type/recipient policy, abuse limits, actual any-provider allocation, expiry and atomic confirmation. Explicit pending-review capacity semantics and approve/reject. Hash/revoke capabilities; no private busy/detail leak or staff-audit requirement for public artwork. | Authenticated subject-bound holds/confirm source checked. Unregistered invitation hash, exact lifecycle CAS and atomic consumption with canonical reservations checked in SQLite MEMORY. Signed live issuance/recipient admission, offers, public routes, review/RSVP and connected booking UI remain open. |
+| F7 | **Actual effects and optional service adapters.** Versioned source-owned reminder/transition rules, immutable due/lateness, fresh recipient/domain checks after waits, native notification/email adapters and exact supersede/cancel/reconciliation. Partial acceptance and unknown SMTP remain distinct; manual review never invents provider evidence. Storage/presence/contact/AI adapters are optional and admitted explicitly. | Observation-only cutoff/recovery source checked. Private in-app notification destination and an unregistered source-effect ledger distinguish accepted notice, empty audience, and unresolved outcome. Managed Jobs/Torrent dispatch and subsequent exact cross-file reconciliation, email and other channels are not enabled. |
 | F8 | **Connected clinical and management experience.** Canonical optional progress/outcome/lobby/attention axes and current action/reason policy; online presence never implies arrival. Connect the reviewed rich editor, all card/agenda/context/status entry points, scoped geography, catalogs/hours/blocks/grants and public booking through the shared async controller. Day/week/month/list, fixed gutter, dense provider scrolling, empty/setup/denied/unknown states and native modal lifecycle work with real data. | Approved rich content composes one native async owner and is the connected workspace default, with whole-resource-set/type/visit/participant atomic writes. Lifecycle/receipt review and combined source checks passed. Management/clinical/booking completion remains required. |
 | F9 | **Integration and operational qualification.** Single/multi tenancy, populated upgrades, files/WAL/HOT/restarts/kill, real managed optional/compliance logging, quiet revocation/reconnect, measured file-mode budgets and real Chromium. No passing mock/model/unit result substitutes for a browser or actor run. | Source, MEMORY and local macOS file/actor evidence are distinct; see the qualification guide. Full physical stop/drain, browser, performance and exact Linux package qualification remain open. |
 | F10 | **Release and adoption.** Final docs/Doctor/public exports, full frozen-candidate validation, exact installed source archive and official Linux/amd64 bundle/actors, updater preservation, commit/hash/provenance and both remotes. Normal updater selects the qualified artifact; handoff shows new/existing-app setup and app-owned hooks. | Queued. No Calendar backend release selected. |
@@ -869,15 +869,28 @@ owner wake processes bounded due rows under the original run's evidence gate.
 It reads all original Jobs slice keys, cancels only observed original schedules,
 records local cleanup separately from Jobs observations, and leaves uncertain
 or exhausted work in manager review. The manager can read the retained progress
-without a live Jobs read. Physical settlement is still unverified. Next prove
-the scoped Jobs/Torrent physical barrier and the replacement acceptance below.
+without a live Jobs read. Private 029 binds a positive settlement certificate to
+the exact owner, stopped run, cutoff receipt and all 32 original slice keys.
+Jobs joins the original create/dispatch gate; Torrent must either prove no start
+or supply exact sealed-receipt, terminal, no-live-callback and no-pending-work
+evidence. The Calendar writer independently checks stopped, unpublished native
+state with no hidden working rows. Unknown evidence, including unprovable
+settlement after owner loss, does not mint a certificate. A certificate is
+evidence only; replacement acceptance below is a separate manager decision.
 Do not wire retry to the stop receipt, a timed sweep, or schedule cancellation.
 Normal app activation remains a separate atomic composition change: register
 the fixed Jobs definition before preparing Jobs, prepare the integration
 before sealing dependencies in Torrent recovery, suppress the ordinary
 Calendar mount for that owner, and start it only after publication.
 
-Before exposing a retry action:
+Private 030 implements the bounded same-policy, same-window variant below:
+only a current manager can swap one future frontier to a new ordinal. A
+previous attempt's cutoff and proof stay retained; normal wakes can use only
+the next accepted intent. Changed policy or geometry, an expired window, or
+an unproven barrier stays a review case. It does not qualify an automatic
+retry, populated realm adoption, public action or recurrence rollout.
+
+Requirements for exposing a retry action:
 
 1. Add versioned, append-only attempt history and one writer-enforced live
    pointer per semantic frontier. An audited operator command closes fresh
@@ -904,8 +917,8 @@ Before exposing a retry action:
    it does not create another ordinal. Preserve prior realm/migration hashes
    and qualify any historical-issuer adoption separately.
 
-This is the next **proposed** native vertical, not an enabled API or a passed
-runtime gate. Keep recurrence configuration closed until creation, exceptions,
+This is a **private** native vertical, not an enabled public API or a passed
+release gate. Keep recurrence configuration closed until creation, exceptions,
 one/future/all edits, splits, on-demand/automatic coverage and their connected
 controllers work together. The reviewed timed engine is the compiler foundation;
 its 366-day query/work caps are not a permanent 31-day product horizon. All-day
@@ -971,6 +984,19 @@ Legacy appointment update/reschedule/cancel/transition/participant commands must
 reject a series child after current object admission and direct callers to the
 canonical series action; they cannot make an unrecorded exception.
 
+The next authored-change writer must use a separate append-only acceptance and
+new pending view, not a loop over `editOne` or a call to the initial-source
+acceptance. The latter changes the live grant/preparation before a replacement
+is published; the current abort cleans a materialization run but does not
+restore that grant. First retain receipt-first intent, the exact base
+publication/view/content/exception revisions, a reviewed nominal cut and
+explicit exception disposition. Prepare against that detached plan with a
+bounded manifest of exact old selected versions. A late abort, revision change
+or missing right leaves the current view and live grant untouched. Later, an
+atomic writer switch must enforce the manifest, including a valid empty
+replacement, and retain a durable split predecessor. Do not enable authored
+edits before that switch and rollback are qualified.
+
 **Coverage and native authority.** A nominal engine watermark is not a UTC
 availability guarantee. On demand, compile every current series obligation that
 can overlap the requested UTC slab, including maximum elapsed duration/buffers,
@@ -983,6 +1009,26 @@ slab; it need not materialize every intervening date or wait for wall-clock time
 Resource/time/rule/exception changes invalidate the relevant proof atomically;
 ordinary live reservations still use fresh conflict checks. Missing working-hours
 coverage is separately qualified from its exact retained policy generation.
+
+The sparse planning geometry now computes a conservative bounded nominal range
+for a UTC slab using the authored elapsed duration, both buffers and a
+timezone-offset envelope. Exact effective UTC intersection applies after
+expansion. Tests compare this selection with wider native Temporal expansion
+over DST gaps and folds, date-line shifts, fractional offsets and long
+reservations. This is only the range calculation: the eventual writer still
+must join moved exceptions separately by effective occupancy and attest the
+complete current obligation set and resource epoch.
+
+Do not use the existing selected-child directory as the source-obligation
+index: it describes materialized/current view partitions and a valid recurrence
+may contribute no rows in its first window. The writer needs a resource index
+of active authored segment memberships even for zero-output segments. Index
+effective moved overrides separately because their nominal anchor can be
+outside the requested slab. Freeze the obligation snapshot and its resource
+epoch for bounded compiler work, then compare its exact epoch and validate the
+accepted contribution family at the publication transaction; an observed empty
+result or reused continuation is not enough. This keeps reads indexed on
+current resources and does not scan historical grants/versions per booking.
 
 Finite weekly working-hours coverage and effective-location windows are authored
 authority, not disposable caches. Automatic series continuation must never move

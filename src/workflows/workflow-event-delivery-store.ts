@@ -352,6 +352,11 @@ export class WorkflowEventDeliveryStore {
     return this.capacity.signature(instanceId);
   }
 
+  hasQueued(instanceId: string): boolean {
+    this.runtimeFence?.assertCurrent();
+    return this.capacity.hasQueued(instanceId);
+  }
+
   /** Atomically release event submissions and terminalize every queued delivery. */
   discardInstanceQueue(instanceId: string, terminalAt: string): void {
     this.transaction(() => this.terminal.discardInstanceQueue(instanceId, terminalAt));

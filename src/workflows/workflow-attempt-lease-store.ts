@@ -36,6 +36,11 @@ export class WorkflowAttemptLeaseStore {
     return row?.attempt_id === attemptId;
   }
 
+  hasInstanceAttempt(instanceId: string): boolean {
+    this.runtimeFence?.assertCurrent();
+    return Boolean(this.db.prepare(`SELECT 1 FROM _workflow_step_attempts WHERE instance_id = ? LIMIT 1`).get(instanceId));
+  }
+
   finish(stepId: string, attemptId?: string): boolean {
     return workflowRuntimeTransaction(this.db, this.runtimeFence, () => {
       const result = attemptId

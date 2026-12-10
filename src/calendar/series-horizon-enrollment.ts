@@ -40,7 +40,7 @@ export function normalizeCalendarSeriesHorizonPlanningPolicy(value: unknown): Ca
   return Object.freeze({ leadMs: calendarInteger(r.leadMs, 1000, 31 * DAY), windowDays: calendarInteger(r.windowDays, 1, 31),
     ttlMs: calendarInteger(r.ttlMs, 1000, DAY), retryMs: calendarInteger(r.retryMs, 1, 60_000) });
 }
-function verifySource(owner: CalendarSeriesHorizonEnrollmentStore['owner'], original: CalendarSeriesPublishedWindow,
+export function verifyCalendarSeriesHorizonPlanningSource(owner: CalendarSeriesHorizonEnrollmentStore['owner'], original: CalendarSeriesPublishedWindow,
   candidate: CalendarSeriesHorizonDueCandidate, observed: CalendarSeriesForwardPublishedSourceSnapshot): void {
   const s = observed.snapshot, f = observed.frontier, h = observed.continuation;
   if (s.scopeId !== owner.scope_id || s.ownerId !== owner.owner_id || s.rootHash !== owner.root_hash || s.realmFingerprint !== owner.realm_fingerprint
@@ -51,7 +51,7 @@ function verifySource(owner: CalendarSeriesHorizonEnrollmentStore['owner'], orig
     || f.exceptionRevision !== candidate.exceptionRevision || s.exceptionRevision !== f.exceptionRevision
     || f.nominalUntil !== candidate.nominalUntil || f.windowUntilMs !== candidate.windowUntilMs) throw new CalendarError('CALENDAR_REVISION_CONFLICT');
 }
-function plan(candidate: CalendarSeriesHorizonDueCandidate, original: CalendarSeriesPublishedWindow, days: number,
+export function planCalendarSeriesHorizon(candidate: CalendarSeriesHorizonDueCandidate, original: CalendarSeriesPublishedWindow, days: number,
   observed: CalendarSeriesForwardPublishedSourceSnapshot): CalendarSeriesHorizonJobInput {
   const from = candidate.nominalUntil, begin = Date.parse(from + 'T00:00:00.000Z');
   if (!Number.isFinite(begin) || from >= LAST_DATE) throw new CalendarError('CALENDAR_TIME_RULES_UNAVAILABLE');
@@ -70,6 +70,7 @@ function plan(candidate: CalendarSeriesHorizonDueCandidate, original: CalendarSe
       viewId: candidate.viewId, pointerRevision: candidate.pointerRevision, contentRevision: candidate.contentRevision, exceptionRevision: candidate.exceptionRevision },
   });
 }
+const verifySource = verifyCalendarSeriesHorizonPlanningSource, plan = planCalendarSeriesHorizon;
 
 export async function runCalendarSeriesHorizonEnrollmentTurn(deps: CalendarSeriesHorizonEnrollmentDependencies,
   options: { readonly limit?: number; readonly signal?: AbortSignal } = {}): Promise<CalendarSeriesHorizonEnrollmentTurn> {

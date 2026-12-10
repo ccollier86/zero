@@ -73,13 +73,13 @@ test('a corrupt row under a canonical key never gets trusted by its primary key 
   } finally { db.dispose(); }
 });
 
-test('namespace resolution has ten fixed point probes and no retained-history query', () => {
+test('namespace resolution has eleven fixed point probes and no retained-history query', () => {
   const db = fixture();
   try {
     const probes: string[] = [];
     const read = { hasTable: (table: string) => db.hasTable(table), get: (table: string, id: string) => { probes.push(table); return db.get(table, id); } };
     const before = db.currentSeq;
-    expect(CALENDAR_HUMAN_RECEIPT_FAMILIES).toHaveLength(10);
+    expect(CALENDAR_HUMAN_RECEIPT_FAMILIES).toHaveLength(11);
     expect(readCalendarHumanKeyClaim(read, scopeId, principal, requestId)).toBeNull();
     expect(probes).toEqual(CALENDAR_HUMAN_RECEIPT_FAMILIES.map(row => row.table));
     expect(db.currentSeq).toBe(before);

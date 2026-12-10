@@ -91,12 +91,14 @@ export class WorkflowIdempotentStartCoordinator {
 
   /** @internal Only the adjacent sealed-admission bridge calls this; ordinary public actor starts still capture live Guardian authority. */
   enqueueSealed(name: string, input: unknown, authority: WorkflowPersistedExecutionAuthority, key: string,
-    options: WorkflowStartOptions, bindingJson: string, mutation: WorkflowSystemStartMutation): Promise<WorkflowSystemStartResult> {
-    return this.startAuthorized(name, input, authority, requireWorkflowSystemStartKey(key), options, mutation, bindingJson, true);
+    options: WorkflowStartOptions, bindingJson: string, mutation: WorkflowSystemStartMutation,
+    onFreshCommit: (receipt: WorkflowSystemStartResult) => void): Promise<WorkflowSystemStartResult> {
+    return this.startAuthorized(name, input, authority, requireWorkflowSystemStartKey(key), options, mutation, bindingJson, true, onFreshCommit);
   }
 
   private async startAuthorized(name: string, input: unknown, authority: WorkflowPersistedExecutionAuthority, key: string,
-    options: WorkflowStartOptions, mutation: WorkflowSystemStartMutation, bindingJson: string | null = null, deferred = false): Promise<WorkflowSystemStartResult> {
+    options: WorkflowStartOptions, mutation: WorkflowSystemStartMutation, bindingJson: string | null = null, deferred = false,
+    onFreshCommit?: (receipt: WorkflowSystemStartResult) => void): Promise<WorkflowSystemStartResult> {
     // This async API cannot acknowledge an unrelated caller's unfinished root
     // transaction. Check only Bun's transaction state; all writes below still
     // flow through the owner-fenced ReactiveDB repository.
@@ -130,6 +132,7 @@ export class WorkflowIdempotentStartCoordinator {
       } catch (error) { fenceFailed = true; throw error; }
     };
     let result: WorkflowSystemStartResult;
+    let fresh = false;
     try {
       result = this.repository.transaction(() => {
         fence();
@@ -165,6 +168,7 @@ export class WorkflowIdempotentStartCoordinator {
         fence();
         receipts.validateInstance(created.instanceId);
         this.observability.emitAfterCommit(codes.created, { metadata: { ...metadata, instanceId } });
+        fresh = true;
         return created;
       });
     } catch (error) {
@@ -180,6 +184,7 @@ export class WorkflowIdempotentStartCoordinator {
     // transaction() returns. Never execute a command whose pinned snapshot was
     // altered either by the final fence or by a publication callback.
     receipts.validateInstance(result.instanceId);
+    if (fresh) onFreshCommit?.(result);
     if (this.repository.getInstance(result.instanceId)?.status === 'running') {
       if (deferred) this.hooks.dispatch(result.instanceId);
       else await this.hooks.advance(result.instanceId);

@@ -10,6 +10,8 @@ import { CALENDAR_SERIES_HORIZON_CUTOFF_TABLES as t } from './realm-series-horiz
 import { CALENDAR_SERIES_HORIZON_ENROLLMENT_TABLES as e } from './realm-series-horizon-enrollment-migration';
 import { CALENDAR_SERIES_MATERIALIZATION_TABLES as native } from './realm-series-materialization-migration';
 import { calendarSeriesHorizonEnrollmentRunId } from './series-horizon-enrollment-store';
+import { CALENDAR_SERIES_HORIZON_ATTEMPT_QUERY, CALENDAR_SERIES_HORIZON_REDRIVE_STATE_TABLE as redriveState,
+  calendarSeriesHorizonAttemptOrdinal } from './series-horizon-attempt-lineage';
 import { normalizeCalendarSeriesHorizonJobInput } from './series-horizon-job-input';
 import { calendarSeriesHorizonControlOwner } from './series-native-transport';
 import { calendarHash, calendarInteger, calendarJson, calendarKey, calendarRecord } from './validation';
@@ -69,10 +71,12 @@ export function acceptCalendarSeriesHorizonStop(context: DatabaseWriteCommandCon
     const work = normalizeCalendarSeriesHorizonJobInput(JSON.parse(String(intent.input_json)));
     if (calendarJson(work) !== intent.input_json || work.window.runId !== runId || work.seriesId !== seriesId || work.slice !== 0
       || intent.head_id !== work.frontier.headId || intent.head_revision !== work.frontier.headRevision
-      || intent.exception_revision !== work.frontier.exceptionRevision || runId !== calendarSeriesHorizonEnrollmentRunId(owner,
-        { seriesId, headId: work.frontier.headId, headRevision: work.frontier.headRevision })) {
+      || intent.exception_revision !== work.frontier.exceptionRevision) {
       throw new CalendarError('CALENDAR_STATE_INVALID');
     }
+    const frontier = { seriesId, ...work.frontier }, original = calendarSeriesHorizonEnrollmentRunId(owner, frontier);
+    calendarSeriesHorizonAttemptOrdinal(owner, frontier, runId, original, () => context.db.hasTable(redriveState)
+      ? context.query(CALENDAR_SERIES_HORIZON_ATTEMPT_QUERY, { owner: { ...owner }, runId }) as Row | null : null);
     const run = get(native.runs, runId), head = get(native.runState, runId);
     if (run === null || head === null) {
       if (run !== null || head !== null) throw new CalendarError('CALENDAR_STATE_INVALID');

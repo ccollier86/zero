@@ -17,6 +17,7 @@ import type { ReactiveDB } from '../sync/reactive-db';
 import { withReactiveDBCommitAdmission } from '../sync/reactive-db-commit-admission';
 import type { ResolvedCalendarConfig } from './config';
 import type { CalendarActor, CalendarCommandReceipt } from './contracts';
+import type { CalendarSeriesHorizonRedriveIntent, CalendarSeriesHorizonRedrivePreparation, CalendarSeriesHorizonRedriveReceipt } from './series-horizon-redrive-store';
 import { CalendarError, readCalendarRejection } from './error';
 import { installCalendarOwnerSchema, type CalendarOwnerRecord } from './owner-schema';
 import type { ResolvedCalendarPersistenceConfig } from './persistence-config';
@@ -24,6 +25,7 @@ import { calendarRealm } from './realm';
 import type { DatabaseRealm } from '../databases/database-realm';
 import { CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY, CALENDAR_SERIES_HORIZON_ENROLL_COMMAND, CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND,
   CALENDAR_SERIES_HORIZON_STOP_RECOVERY_COMMAND, CALENDAR_SERIES_HORIZON_STOP_RECOVERY_QUERY,
+  CALENDAR_SERIES_HORIZON_STOP_SETTLEMENT_COMMAND, CALENDAR_SERIES_HORIZON_STOP_SETTLEMENT_QUERY,
   type CalendarSeriesHorizonControlCommand, type CalendarSeriesNativeTransport } from './series-native-transport';
 import { createCalendarSeriesNativeOwner, type CalendarSeriesNativeAttemptAuthority, type CalendarSeriesNativeOwner,
   type CalendarSeriesNativeOwnerDependencies } from './series-runtime-owner';
@@ -43,7 +45,8 @@ import type { DatabaseOpenAdmission } from '../databases/database-open-admission
 import { CalendarIntegrationWakeCatalog, installCalendarIntegrationWakeCatalog, type CalendarIntegrationWakeCoverage } from './integration-wake-catalog';
 import { normalizeCalendarResourceLocationPolicy } from './location-policy-model';
 import { normalizeCalendarAppointmentOverride, normalizeCalendarOverrideGrant } from './override-model';
-import { calendarSeriesNativeProfile, isCalendarSeriesHorizonCutoffProfile, isCalendarSeriesHorizonProfile, type CalendarSeriesNativeProfile } from './series-native-profile';
+import { calendarSeriesNativeProfile, isCalendarSeriesHorizonCutoffProfile, isCalendarSeriesHorizonProfile, isCalendarSeriesHorizonRecoveryProfile, isCalendarSeriesHorizonSettlementProfile,
+  type CalendarSeriesNativeProfile } from './series-native-profile';
 import type { CalendarSeriesChildEditBroker } from './series-child-edit-broker';
 import type { CalendarSeriesOwnerAttachmentTransition } from './series-owner-attachment';
 import type { CalendarSeriesForwardPublishedSourceSnapshot, CalendarSeriesPublishedWindow } from './series-native-source';
@@ -53,6 +56,7 @@ import type { CalendarSeriesHorizonEnrollmentOptions, CalendarSeriesHorizonEnrol
 import type { CalendarSeriesHorizonStopNative } from './series-horizon-stop-service';
 import type { CalendarSeriesHorizonStopReceipt } from './series-horizon-cutoff';
 import type { CalendarSeriesHorizonStopQueueItem } from './series-horizon-stop-queue';
+import type { CalendarSeriesHorizonStopSettlement } from './series-horizon-stop-settlement-store';
 
 type AdoptedOwnerReader = (owner: CalendarOwnerRecord, expected?: CalendarSeriesOwnerAttachmentTransition) => CalendarSeriesOwnerAttachmentTransition | null;
 
@@ -124,7 +128,9 @@ export class CalendarRuntime implements CalendarServiceBroker {
     // The fixed native profile must use its matching source actor and actual
     // durable SYSTEM revision fence; a callback-only fallback is not supported.
     const profile = options.series ? calendarSeriesNativeProfile(options.series.profile) : null;
-    const realm = profile?.id === 'horizon-recovery-v1' ? (await import('./series-horizon-recovery-realm')).calendarSeriesHorizonRecoveryRealm
+    const realm = profile?.id === 'horizon-redrive-v1' ? (await import('./series-horizon-redrive-realm')).calendarSeriesHorizonRedriveRealm
+      : profile?.id === 'horizon-settlement-v1' ? (await import('./series-horizon-settlement-realm')).calendarSeriesHorizonSettlementRealm
+      : profile?.id === 'horizon-recovery-v1' ? (await import('./series-horizon-recovery-realm')).calendarSeriesHorizonRecoveryRealm
       : profile?.id === 'horizon-cutoff-v1' ? (await import('./series-horizon-cutoff-realm')).calendarSeriesHorizonCutoffRealm
       : profile?.id === 'horizon-enrollment-v1' ? (await import('./series-horizon-enrollment-realm')).calendarSeriesHorizonEnrollmentRealm
       : profile?.id === 'forward-child-append-v1' ? (await import('./series-forward-append-realm')).calendarSeriesForwardAppendRealm
@@ -427,20 +433,114 @@ export class CalendarRuntime implements CalendarServiceBroker {
     return value;
   }
 
+  horizonRedriveReceipt(scope: ServiceDataScope, input: { readonly actor: CalendarActor; readonly requestId: string },
+    assertCurrent: () => void, supplied: AbortSignal): Promise<CalendarSeriesHorizonRedriveReceipt | null> {
+    return this.horizonRedriveAccess(scope, input, assertCurrent, supplied);
+  }
+
+  async horizonRedriveRequest(scope: ServiceDataScope, input: { readonly actor: CalendarActor; readonly requestId: string; readonly intent: CalendarSeriesHorizonRedriveIntent },
+    assertCurrent: () => void, supplied: AbortSignal,
+    prepare: (owner: CalendarIntegrationOwner, intent: CalendarSeriesHorizonRedriveIntent,
+      options: CalendarSeriesHorizonEnrollmentOptions) => Promise<CalendarSeriesHorizonRedrivePreparation>): Promise<CalendarSeriesHorizonRedriveReceipt> {
+    const result = await this.horizonRedriveAccess(scope, input, assertCurrent, supplied, { intent: input.intent, prepare });
+    if (!result) throw new CalendarError('CALENDAR_OUTCOME_UNKNOWN');
+    return result;
+  }
+
+  private horizonRedriveAccess(scope: ServiceDataScope, input: { readonly actor: CalendarActor; readonly requestId: string },
+    assertCurrent: () => void, supplied: AbortSignal, write?: {
+      readonly intent: CalendarSeriesHorizonRedriveIntent;
+      prepare(owner: CalendarIntegrationOwner, intent: CalendarSeriesHorizonRedriveIntent,
+        options: CalendarSeriesHorizonEnrollmentOptions): Promise<CalendarSeriesHorizonRedrivePreparation>;
+    }): Promise<CalendarSeriesHorizonRedriveReceipt | null> {
+    return this.track(async () => {
+      const setup = this.options.series, actorContext = this.options.authority.actorContext;
+      if (setup?.profile !== 'horizon-redrive-v1' || !actorContext || !this.wakeCatalog) throw new CalendarError('CALENDAR_NOT_READY');
+      const signal = AbortSignal.any([this.stop.signal, supplied]), guard = this.guard(assertCurrent, signal);
+      guard();
+      const actor = calendarActor(input.actor), requestId = calendarKey(input.requestId);
+      if (!actor.manageAll || actor.scopeId !== serviceDataScopeKey(scope)) throw new CalendarError('CALENDAR_FORBIDDEN');
+      const owner = this.integrationOwnerForScope(scope);
+      if (!owner) {
+        if (write) throw new CalendarError('CALENDAR_NOT_FOUND');
+        return null;
+      }
+      const ownerGuard = () => {
+        guard();
+        actorContext.assertSystemHandle(this.options.system);
+        assertDatabaseFileAuthorityCommitAdmission(this.options.system, this.options.authority.coordinator);
+        this.assertIntegrationOwner(owner);
+      };
+      const { CALENDAR_SERIES_HORIZON_REDRIVE_COMMAND, CALENDAR_SERIES_HORIZON_REDRIVE_RECEIPT_QUERY,
+        normalizeCalendarSeriesHorizonRedriveIntent } = await import('./series-horizon-redrive-store');
+      const identity = { actor, expectedOwnerId: owner.owner_id, requestId };
+      const read = async () => {
+        ownerGuard();
+        const value = await this.executePrivate<CalendarSeriesHorizonRedriveReceipt | null>(owner, 'query', CALENDAR_SERIES_HORIZON_REDRIVE_RECEIPT_QUERY,
+          identity, ownerGuard, undefined, false, signal);
+        ownerGuard(); return value;
+      };
+      const prior = await read();
+      if (!write) return prior;
+      const intent = normalizeCalendarSeriesHorizonRedriveIntent(write.intent);
+      const replay = (receipt: CalendarSeriesHorizonRedriveReceipt) => {
+        if (receipt.seriesId !== intent.seriesId || receipt.previousRunId !== intent.previousRunId
+          || receipt.expectedEnrollmentRevision !== intent.expectedEnrollmentRevision || receipt.certificateDigest !== intent.certificateDigest) {
+          throw new CalendarError('CALENDAR_INTENT_CONFLICT');
+        }
+        return receipt;
+      };
+      if (prior) return replay(prior);
+      const freshGuard = this.guard(() => {
+        ownerGuard();
+        return setup.assertSeriesPolicyCurrent(scope, setup.transport.writerPolicy.policyGeneration);
+      }, signal);
+      freshGuard();
+      let plan: CalendarSeriesHorizonRedrivePreparation;
+      try { plan = await write.prepare(this.forIntegrationOwner(owner), intent, { signal, assertCurrent: freshGuard }); }
+      catch (error) {
+        // Another same-key request may have won and even published while this
+        // caller was preparing; recover its exact accepted result first.
+        const accepted = await read();
+        if (accepted) return replay(accepted);
+        throw error;
+      }
+      freshGuard();
+      const body = { ...identity, intent, ...plan };
+      // Different receipt-loss retries can have different preparation times;
+      // the actor reconciles the normalized human request, not this transport.
+      const result = await this.execute<CalendarSeriesHorizonRedriveReceipt>(owner, 'command', CALENDAR_SERIES_HORIZON_REDRIVE_COMMAND,
+        body, freshGuard, 'calendar-horizon-redrive:' + calendarHash([this.realm.fingerprint, body]), false, signal, freshGuard);
+      try {
+        const accepted = await read();
+        if (!accepted || calendarJson(accepted) !== calendarJson(result)) throw new CalendarError('CALENDAR_OUTCOME_UNKNOWN');
+        return result;
+      } catch { throw new CalendarError('CALENDAR_OUTCOME_UNKNOWN'); }
+    });
+  }
+
   horizonStopProgress(...[scope, input, assertCurrent, supplied]: Parameters<NonNullable<CalendarSeriesHorizonStopNative['horizonStopProgress']>>) {
     return this.track(async () => {
-      if (this.options.series?.profile !== 'horizon-recovery-v1') throw new CalendarError('CALENDAR_NOT_READY');
+      if (!isCalendarSeriesHorizonRecoveryProfile(this.options.series?.profile)) throw new CalendarError('CALENDAR_NOT_READY');
       const signal = AbortSignal.any([this.stop.signal, supplied]), guard = this.guard(assertCurrent, signal);
       guard();
       const actor = calendarActor(input.actor), seriesId = calendarKey(input.seriesId), runId = calendarKey(input.runId);
       if (!actor.manageAll || actor.scopeId !== serviceDataScopeKey(scope)) throw new CalendarError('CALENDAR_FORBIDDEN');
       const owner = this.integrationOwnerForScope(scope);
       if (!owner) return null;
-      const recovery = this.forSeriesHorizonEnrollment(owner).stopRecovery;
+      const store = this.forSeriesHorizonEnrollment(owner), recovery = store.stopRecovery;
       if (!recovery) throw new CalendarError('CALENDAR_NOT_READY');
       const item = await recovery.read<CalendarSeriesHorizonStopQueueItem | null>({ kind: 'item', runId }, { signal, assertCurrent: guard });
       guard();
-      return item?.seriesId === seriesId ? item : null;
+      if (item?.seriesId !== seriesId) return null;
+      const settlement = await store.stopSettlement?.read({ seriesId, runId }, { signal, assertCurrent: guard });
+      guard();
+      if (!settlement) return item;
+      if (settlement.receiptId !== item.receiptId) throw new CalendarError('CALENDAR_STATE_INVALID');
+      // The immutable 029 certificate is newer evidence than the 028 queue
+      // projection, which can still be pending after a crash between commits.
+      return Object.freeze({ ...item, calendar: settlement.calendar, jobs: 'observed' as const, state: 'review' as const, nextAtMs: null,
+        reviewReason: 'physical-settlement-recorded' as const, physicalSettlement: 'settled' as const, settlement });
     });
   }
 
@@ -604,7 +704,8 @@ export class CalendarRuntime implements CalendarServiceBroker {
     assertCurrent();
     const scope = trustedSystemServiceDataScope(selected.scope_id === 'application' ? { scopeKind: 'application' }
       : { scopeKind: 'tenant', tenantId: selected.scope_id.slice(7) });
-    const run = <T>(name: typeof CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY | typeof CALENDAR_SERIES_HORIZON_STOP_RECOVERY_QUERY | CalendarSeriesHorizonControlCommand,
+    const run = <T>(name: typeof CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY | typeof CALENDAR_SERIES_HORIZON_STOP_RECOVERY_QUERY |
+      typeof CALENDAR_SERIES_HORIZON_STOP_SETTLEMENT_QUERY | CalendarSeriesHorizonControlCommand,
       input: unknown, options: CalendarSeriesHorizonEnrollmentOptions): Promise<T> => this.track(async () => {
       if (!(options?.signal instanceof AbortSignal) || typeof options.assertCurrent !== 'function') throw new CalendarError('CALENDAR_CONFIG_INVALID');
       const signal = AbortSignal.any([this.stop.signal, options.signal]), check = options.assertCurrent.bind(options);
@@ -618,7 +719,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
         if (name === CALENDAR_SERIES_HORIZON_ENROLL_COMMAND) return setup.assertSeriesPolicyCurrent(scope, setup.transport.writerPolicy.policyGeneration);
       }, signal);
       guard();
-      if (name === CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY || name === CALENDAR_SERIES_HORIZON_STOP_RECOVERY_QUERY) {
+      if (name === CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY || name === CALENDAR_SERIES_HORIZON_STOP_RECOVERY_QUERY || name === CALENDAR_SERIES_HORIZON_STOP_SETTLEMENT_QUERY) {
         const result = await this.executePrivate<T>(selected, 'query', name, { owner: selected, request: payload }, guard, undefined, false, signal);
         guard(); return result;
       }
@@ -631,11 +732,15 @@ export class CalendarRuntime implements CalendarServiceBroker {
       read: <T>(input: unknown, options: CalendarSeriesHorizonEnrollmentOptions) => run<T>(CALENDAR_SERIES_HORIZON_ENROLLMENT_QUERY, input, options),
       enroll: <T>(input: unknown, options: CalendarSeriesHorizonEnrollmentOptions) => run<T>(CALENDAR_SERIES_HORIZON_ENROLL_COMMAND, input, options),
       settleDispatch: <T>(input: unknown, options: CalendarSeriesHorizonEnrollmentOptions) => run<T>(CALENDAR_SERIES_HORIZON_DISPATCH_COMMAND, input, options),
-      ...(setup.profile === 'horizon-recovery-v1' ? { stopRecovery: Object.freeze({
+      ...(isCalendarSeriesHorizonRecoveryProfile(setup.profile) ? { stopRecovery: Object.freeze({
         read: <T>(input: unknown, options: CalendarSeriesHorizonEnrollmentOptions) => run<T>(CALENDAR_SERIES_HORIZON_STOP_RECOVERY_QUERY, input, options),
         settle: <T>(input: unknown, options: CalendarSeriesHorizonEnrollmentOptions) => run<T>(CALENDAR_SERIES_HORIZON_STOP_RECOVERY_COMMAND, input, options),
       }) } : {}),
-    });
+      ...(isCalendarSeriesHorizonSettlementProfile(setup.profile) ? { stopSettlement: Object.freeze({
+        read: (input, options) => run<CalendarSeriesHorizonStopSettlement | null>(CALENDAR_SERIES_HORIZON_STOP_SETTLEMENT_QUERY, input, options),
+        certify: (input, options) => run<CalendarSeriesHorizonStopSettlement>(CALENDAR_SERIES_HORIZON_STOP_SETTLEMENT_COMMAND, input, options),
+      } satisfies NonNullable<CalendarSeriesHorizonEnrollmentStore['stopSettlement']>) } : {}),
+    } satisfies CalendarSeriesHorizonEnrollmentStore);
   }
 
   /** @internal Existing owner only; no provisioning or profile upgrade from a

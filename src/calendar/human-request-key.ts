@@ -2,6 +2,7 @@
 import type { ReactiveDB } from '../sync/reactive-db';
 import type { Row } from '../sync/types';
 import { CalendarError } from './error';
+import { CALENDAR_SERIES_HORIZON_REDRIVE_RECEIPT_TABLE } from './series-horizon-attempt-lineage';
 import { calendarHash, calendarKey, calendarScope, calendarText } from './validation';
 
 export const CALENDAR_HUMAN_RECEIPT_FAMILIES = Object.freeze([
@@ -15,6 +16,7 @@ export const CALENDAR_HUMAN_RECEIPT_FAMILIES = Object.freeze([
   Object.freeze({ family: 'series', table: '_calendar_series_receipts', operator: false }),
   Object.freeze({ family: 'series-child', table: '_calendar_series_child_receipts', operator: false }),
   Object.freeze({ family: 'series-horizon-stop', table: '_calendar_series_cutoff_requests', operator: false }),
+  Object.freeze({ family: 'series-horizon-redrive', table: CALENDAR_SERIES_HORIZON_REDRIVE_RECEIPT_TABLE, operator: false }),
 ] as const);
 export type CalendarHumanReceiptFamily = typeof CALENDAR_HUMAN_RECEIPT_FAMILIES[number]['family'];
 export interface CalendarHumanKeyClaim {
@@ -26,7 +28,7 @@ export function calendarHumanRequestId(scopeId: string, principal: string, reque
   return calendarHash([calendarScope(scopeId), calendarText(principal, 256), calendarKey(requestId)]);
 }
 
-/** At most ten indexed primary-key probes. Missing historical families stay inert;
+/** At most eleven indexed primary-key probes. Missing historical families stay inert;
  * native source receipts never occupy a human key. Call under the source transaction.
  * Callers still validate the owning family's intent and current target permissions.
  */

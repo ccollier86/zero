@@ -5,9 +5,10 @@ import { jobBinding, jobDispatchKey } from './admission';
 import { JobsError } from './error';
 import { DatabaseError } from '../databases/database-error';
 import { WorkerError } from '../workers/worker-error';
+import { flow, step } from '../workflows/workflow-dsl';
 import { jobOccurrenceId, type JobAdmissionRow, type JobOccurrenceRow } from './model';
 import type { TrustedJobSource } from './source-authority';
-import { jobSourcePrincipal, jobSourceScheduleId } from './source-model';
+import { jobSourceId, jobSourcePrincipal, jobSourceScheduleId } from './source-model';
 import { jobHash } from './validation';
 import { memorySourceJobsFixture, untilMemoryJobs } from './test-support/memory-source-fixture';
 
@@ -17,6 +18,113 @@ function latch() {
   const promise = new Promise<void>(resolve => { release = resolve; }), entered = new Promise<void>(resolve => { enter = resolve; });
   return { entered, release, async wait() { enter(); await promise; } };
 }
+
+test('stopped create evidence joins the original callback but not a same-owner sibling, and a future fresh create rechecks the cutoff', async () => {
+  const held = latch(), caller = new AbortController(); let hold = true, cutoff = false, freshChecks = 0;
+  const f = await memorySourceJobsFixture({ async afterWrite(op) {
+    if (hold && op.name === 'jobs.source.schedule.create') { hold = false; await held.wait(); }
+  } });
+  let creating: Promise<unknown> | undefined, observing: Promise<unknown> | undefined;
+  try {
+    const source = f.source(), expectedRegistration = await source.api.registration.activate(activate), jobs = source.api.schedules;
+    const expectedInput = { input: { value: 1 }, at: new Date(f.now() + 5_000).toISOString() };
+    const original = 'stopped-original', cancelled = 'cancel-stopped-original';
+    const confirmFreshAdmission = async (signal: AbortSignal) => {
+      signal.throwIfAborted(); freshChecks++;
+      expect(f.stats()).toMatchObject({ activeLeases: 0, backendLeases: 0 });
+      if (cutoff) throw new JobsError('JOBS_AUTHORITY_RETIRED');
+    };
+    const inspect = (key: string) => jobs.inspectStoppedCreate!(key, { expectedRegistration, expectedInput, expectedCancelKey: cancelled });
+    creating = jobs.create(expectedInput, { idempotencyKey: original, signal: caller.signal, confirmFreshAdmission }).catch(error => error);
+    await held.entered; cutoff = true; caller.abort();
+    expect(await creating).toMatchObject({ code: 'JOBS_OUTCOME_UNKNOWN' });
+    observing = inspect(original);
+    await untilMemoryJobs(() => f.service.diagnostics().gate.queued === 1);
+    expect(await inspect('stopped-sibling')).toEqual({ state: 'create-missing' });
+    expect(f.service.diagnostics().gate).toMatchObject({ active: 1, queued: 1 });
+    await expect(jobs.create(expectedInput, { idempotencyKey: 'stopped-sibling', confirmFreshAdmission }))
+      .rejects.toMatchObject({ code: 'JOBS_AUTHORITY_RETIRED' });
+    held.release();
+    const receipt = await jobs.create(expectedInput, { idempotencyKey: original, confirmFreshAdmission });
+    expect(await observing).toEqual({ state: 'admission-open', receipt });
+    expect(freshChecks).toBe(2);
+    const stopReceipt = await jobs.cancel(receipt.id, { expectedRevision: 1, idempotencyKey: cancelled });
+    expect(await inspect(original)).toEqual({ state: 'admission-closed', receipt: stopReceipt, execution: null });
+    await expect(jobs.inspectStoppedCreate!(original, { expectedRegistration, expectedInput, expectedCancelKey: 'wrong-stop-key' }))
+      .rejects.toMatchObject({ code: 'JOBS_INTENT_CONFLICT' });
+    await expect(jobs.inspectStoppedCreate!(original, { expectedRegistration, expectedInput: { ...expectedInput, input: { value: 2 } }, expectedCancelKey: cancelled }))
+      .rejects.toMatchObject({ code: 'JOBS_INTENT_CONFLICT' });
+    f.advance(5_000); await f.tick();
+    expect(f.rows(source.scope, '_jobs_occurrences')).toHaveLength(0);
+    expect(f.calls).toHaveLength(0);
+  } finally { held.release(); await Promise.allSettled([creating, observing]); await f.close(); }
+});
+
+test('a cancelled fresh-admission check cannot start a late Jobs writer after reporting no admission', async () => {
+  const held = latch(), caller = new AbortController();
+  const f = await memorySourceJobsFixture();
+  let creating: Promise<unknown> | undefined, observing: Promise<unknown> | undefined;
+  try {
+    const source = f.source(), expectedRegistration = await source.api.registration.activate(activate), jobs = source.api.schedules;
+    const expectedInput = { input: { value: 1 }, at: new Date(f.now() + 5_000).toISOString() };
+    creating = jobs.create(expectedInput, { idempotencyKey: 'no-late-create', signal: caller.signal,
+      async confirmFreshAdmission(executionSignal) {
+        expect(executionSignal).not.toBe(caller.signal); await held.wait(); expect(executionSignal.aborted).toBe(true);
+      } }).catch(error => error);
+    await held.entered;
+    const reason = new JobsError('JOBS_NOT_READY'); caller.abort(reason); expect(await creating).toBe(reason);
+    observing = jobs.inspectStoppedCreate!('no-late-create', { expectedRegistration, expectedInput, expectedCancelKey: 'cancel-no-late-create' });
+    await untilMemoryJobs(() => f.service.diagnostics().gate.queued === 1);
+    held.release(); expect(await observing).toEqual({ state: 'create-missing' });
+    expect(f.commands.filter(command => command.name === 'jobs.source.schedule.create')).toHaveLength(0);
+  } finally { held.release(); await Promise.allSettled([creating, observing]); await f.close(); }
+});
+
+test('stopped create evidence refuses a missing Jobs owner or historical policy rather than certifying absence', async () => {
+  const f = await memorySourceJobsFixture();
+  try {
+    const source = f.source(), schedules = source.api.schedules;
+    const expectedRegistration = { id: jobSourceId(source.identity), generation: 1, revision: 1, state: 'active' as const, policyHash: 'a'.repeat(64) };
+    const options = { expectedRegistration, expectedInput: { input: { value: 1 }, at: new Date(f.now()).toISOString() }, expectedCancelKey: 'stop-cold' };
+    await expect(schedules.inspectStoppedCreate!('cold-create', options)).rejects.toMatchObject({ code: 'JOBS_NOT_READY' });
+    expect(f.stats()).toMatchObject({ planes: 0, activeLeases: 0 });
+    const registered = await source.api.registration.activate(activate);
+    expect(registered.policyHash).not.toBe(expectedRegistration.policyHash);
+    await expect(schedules.inspectStoppedCreate!('cold-create', options)).rejects.toMatchObject({ code: 'JOBS_INTENT_CONFLICT' });
+    expect(await schedules.inspectStoppedCreate!('cold-create', { ...options, expectedRegistration: registered })).toEqual({ state: 'create-missing' });
+  } finally { await f.close(); }
+});
+
+test('stopped create evidence separates a physically admitted Torrent activity from its settled invocation', async () => {
+  const dispatch = latch(), activity = latch(); let hold = true;
+  const f = await memorySourceJobsFixture({ registerWorkflow(registry, handler) {
+    registry.registerActivity({ name: 'synthetic.source.activity', version: '1', databaseCallable: false, handler });
+    registry.create({ name: 'synthetic.source.workflow', version: 1, flow: flow(step('execute', { name: 'synthetic.source.activity', version: '1' })) });
+  }, async activity() { await activity.wait(); }, async beforeWrite(op) {
+    if (hold && op.name === 'jobs.dispatch') { hold = false; await dispatch.wait(); }
+  } });
+  let ticking: Promise<unknown> | undefined, stopping: Promise<unknown> | undefined, readBehindStop: Promise<unknown> | undefined;
+  try {
+    const source = f.source(), expectedRegistration = await source.api.registration.activate(activate), jobs = source.api.schedules;
+    const expectedInput = { input: { value: 1 }, at: new Date(f.now()).toISOString() };
+    const original = 'accepted-stopped-create', expectedCancelKey = 'cancel-accepted-stopped-create';
+    const receipt = await jobs.create(expectedInput, { idempotencyKey: original });
+    ticking = f.tick(); await dispatch.entered; await activity.entered;
+    stopping = jobs.cancel(receipt.id, { expectedRevision: 1, idempotencyKey: expectedCancelKey });
+    await untilMemoryJobs(() => f.service.diagnostics().gate.queued === 1);
+    const inspect = () => jobs.inspectStoppedCreate!(original, { expectedRegistration, expectedInput, expectedCancelKey });
+    const observing = inspect(); readBehindStop = observing;
+    await untilMemoryJobs(() => f.service.diagnostics().gate.queued === 2);
+    dispatch.release(); await stopping;
+    const earlier = await observing;
+    expect(earlier).toMatchObject({ state: 'admission-closed', execution: { status: 'running', physicalSettlement: 'unsettled' } });
+    if (earlier.state !== 'admission-closed' || !earlier.execution) throw new Error('Synthetic retained dispatch missing.');
+    activity.release(); const { instanceId } = earlier.execution;
+    await untilMemoryJobs(() => f.workflows.getInstance(instanceId, source.scope)?.status === 'completed');
+    expect(await inspect()).toMatchObject({ state: 'admission-closed', execution: { instanceId, status: 'completed', physicalSettlement: 'settled' } });
+    expect(f.calls).toHaveLength(1);
+  } finally { dispatch.release(); activity.release(); await Promise.allSettled([ticking, stopping, readBehindStop]); await f.close(); }
+});
 
 for (const phase of ['before', 'after'] as const) test(`create receipt settlement waits for the actual ${phase}-commit callback after its caller aborts`, async () => {
   const barrier = latch(), caller = new AbortController(); let hold = true;

@@ -401,6 +401,8 @@ export class WorkflowInteractionService {
   /** @internal Submission settlement includes awaited policy/schema providers. */
   drainPhysical(): Promise<void> { return this.tracker.drainPhysical(); }
 
+  hasPhysicalInvocation(instanceId: string): boolean { return this.tracker.hasPhysicalInvocation(instanceId); }
+
   private requireInteraction(interactionId: string): WorkflowInteractionRecord {
     const interaction = this.store.get(interactionId);
     if (!interaction) {

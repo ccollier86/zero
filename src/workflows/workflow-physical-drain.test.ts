@@ -42,8 +42,11 @@ test('tracker retains a raw invocation after timeout/cancel and public grace eve
     tracker.track('instance', 'step', 'newer-attempt', newController, newer.promise);
     newer.release(); await Bun.sleep(1);
     expect(tracker.isStepActive('step')).toBe(false);
+    expect(tracker.hasPhysicalInvocation('instance')).toBe(true);
+    expect(tracker.hasPhysicalInvocation('unrelated')).toBe(false);
     await tracker.dispose(); draining = tracker.drainPhysical(); await expectPending(draining);
     older.release(); await draining; await tracker.drainPhysical();
+    expect(tracker.hasPhysicalInvocation('instance')).toBe(false);
   } finally { older.release(); newer.release(); await tracker.dispose(); await tracker.drainPhysical(); await draining; }
 });
 

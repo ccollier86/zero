@@ -13,6 +13,7 @@ import type { CalendarSeriesOwnerAttachmentTransition } from './series-owner-att
 import { CalendarError } from './error';
 import { calendarNow } from './hold-time';
 import { CALENDAR_HUMAN_RECEIPT_FAMILIES, readCalendarHumanKeyClaim } from './human-request-key';
+import { CALENDAR_SERIES_HORIZON_REDRIVE_RECEIPT_TABLE } from './series-horizon-attempt-lineage';
 import { CALENDAR_SERIES_CHILD_TABLES as c } from './realm-series-children-migration';
 import { CALENDAR_SERIES_CHILD_EDIT_TABLES as e } from './realm-series-child-edit-migration';
 import { CALENDAR_SERIES_MATERIALIZATION_TABLES as n } from './realm-series-materialization-migration';
@@ -103,7 +104,8 @@ const field = (value: unknown) => calendarKey(value);
 
 const RECEIPT_TABLES = new Set<string>(CALENDAR_HUMAN_RECEIPT_FAMILIES.map(family => family.table));
 const CUTOFF_RECEIPTS = '_calendar_series_cutoff_requests';
-const readReceiptTable = (table: string, cutoff: boolean) => RECEIPT_TABLES.has(table) && (table !== CUTOFF_RECEIPTS || cutoff);
+const readReceiptTable = (table: string, cutoff: boolean, redrive: boolean) =>
+  RECEIPT_TABLES.has(table) && (table !== CUTOFF_RECEIPTS || cutoff) && (table !== CALENDAR_SERIES_HORIZON_REDRIVE_RECEIPT_TABLE || redrive);
 const EDIT_READ_TABLES = new Set([...RECEIPT_TABLES, '_calendar_owner', 'calendar_series', '_calendar_series_generations',
   '_calendar_series_grants', c.views, e.declarations, c.changes, c.publications, c.variants, c.batches, c.grants]);
 function editReadLookup(context: DatabaseReadQueryContext): Lookup {
@@ -175,18 +177,18 @@ function editRequestFromRead(input: unknown, mode: typeof CALENDAR_SERIES_CHILD_
   const request = normalizeCalendarSeriesChildEditRequest(r.edit, () => ({ scopeId: actor.scopeId, principal: actor.principal, requestId: calendarKey(r.requestId) }));
   return { r, actor, owner, request };
 }
-export function readCalendarSeriesChildEditReceipt(context: DatabaseReadQueryContext, input: unknown, cutoff = false): CalendarSeriesChildEditReceipt | null {
+export function readCalendarSeriesChildEditReceipt(context: DatabaseReadQueryContext, input: unknown, cutoff = false, redrive = false): CalendarSeriesChildEditReceipt | null {
   const { actor, owner, request } = editRequestFromRead(input, CALENDAR_SERIES_CHILD_EDIT_RECEIPT);
   const get = editReadLookup(context); assertPlacement(get, owner);
-  return originalEditOutcome(get, request, actor.userId, table => readReceiptTable(table, cutoff), () => {
+  return originalEditOutcome(get, request, actor.userId, table => readReceiptTable(table, cutoff, redrive), () => {
     readCalendarSeriesChildManageTarget(context, { actor, id: request.intent.appointmentId });
   });
 }
 export function preflightCalendarSeriesChildEdit(context: DatabaseReadQueryContext, input: unknown,
-  inspectAttachment?: ResolveAttachment<DatabaseReadQueryContext>, cutoff = false): CalendarSeriesChildEditPreflight {
+  inspectAttachment?: ResolveAttachment<DatabaseReadQueryContext>, cutoff = false, redrive = false): CalendarSeriesChildEditPreflight {
   const { r, actor, owner, request } = editRequestFromRead(input, CALENDAR_SERIES_CHILD_EDIT_PREFLIGHT, inspectAttachment !== undefined);
   const get = editReadLookup(context); assertPlacement(get, owner);
-  const prior = originalEditOutcome(get, request, actor.userId, table => readReceiptTable(table, cutoff),
+  const prior = originalEditOutcome(get, request, actor.userId, table => readReceiptTable(table, cutoff, redrive),
     () => { readCalendarSeriesChildManageTarget(context, { actor, id: request.intent.appointmentId }); });
   if (prior) return Object.freeze({ kind: 'accepted', receipt: prior });
   const plan = admitFreshCalendarSeriesChildEdit(context, actor, request, calendarSeriesChildEditLimits(r.limits));
