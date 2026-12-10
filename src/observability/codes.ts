@@ -206,6 +206,8 @@ export const OBS_CODES = {
   AUTH_NATIVE_AUTHORIZATION_DENIED: code('auth', 'native.authorization_denied', 'info', 'Native app authorization denied.'),
   AUTH_NATIVE_CODE_EXCHANGED: code('auth', 'native.code_exchanged', 'info', 'Native authorization code exchanged.'),
   AUTH_NATIVE_REFRESH_ROTATED: code('auth', 'native.refresh_rotated', 'debug', 'Native refresh token rotated.'),
+  AUTH_NATIVE_REFRESH_RECOVERED: code('auth', 'native.refresh_recovered', 'debug', 'Native refresh result recovered.'),
+  AUTH_NATIVE_REFRESH_CLEANUP_FAILED: code('auth', 'native.refresh_cleanup_failed', 'warn', 'Native refresh recovery cleanup failed.'),
   AUTH_NATIVE_REFRESH_REUSE: code('auth', 'native.refresh_reuse', 'warn', 'Native refresh token reuse revoked its session family.'),
   AUTH_NATIVE_SESSION_REVOKED: code('auth', 'native.session_revoked', 'info', 'Native app session revoked.'),
   AUTH_NATIVE_TENANT_SWITCHED: code('auth', 'native.tenant_switched', 'info', 'Native app session switched tenant authority.'),

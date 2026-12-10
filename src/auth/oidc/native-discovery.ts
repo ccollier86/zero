@@ -1,6 +1,6 @@
 /** OpenID Connect discovery metadata for Zero native clients. */
 
-export function buildNativeDiscovery(issuer: string) {
+export function buildNativeDiscovery(issuer: string, refreshRecoveryClientIds: readonly string[] = []) {
   return {
     issuer,
     authorization_endpoint: `${issuer}/oauth/authorize`,
@@ -23,6 +23,11 @@ export function buildNativeDiscovery(issuer: string) {
     prompt_values_supported: ['none', 'create'],
     code_challenge_methods_supported: ['S256'],
     authorization_response_iss_parameter_supported: true,
+    ...(refreshRecoveryClientIds.length > 0 ? {
+      native_refresh_recovery_supported: true,
+      native_refresh_recovery_version: 1,
+      native_refresh_recovery_client_ids: refreshRecoveryClientIds,
+    } : {}),
     zero_tenant_sessions: {
       version: 1,
       list_endpoint: `${issuer}/oauth/tenants`,

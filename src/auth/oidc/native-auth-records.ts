@@ -57,6 +57,9 @@ export interface NativeSessionRecord extends StoredNativeAuthority {
   consumedAt: number | null;
   revokedAt: number | null;
   replacedBy: string | null;
+  refreshProofRequired?: boolean;
+  refreshKeyThumbprint?: string | null;
+  spentRefreshAttempt?: string | null;
 }
 
 export interface PreparedNativeSession

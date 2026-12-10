@@ -62,6 +62,7 @@ import { migration as m048 } from './definitions/048_blog_content_owner';
 import { migration as m049 } from './definitions/049_messaging_owner';
 import { migration as m050 } from './definitions/050_messaging_attachment_leases';
 import { migration as m051 } from './definitions/051_notification_effect_receipts';
+import { migration as m052 } from './definitions/052_native_refresh_recovery';
 
 export {
   createMigrationRegistry,
@@ -159,4 +160,5 @@ export const migrations: Migration[] = [
   m049,
   m050,
   m051,
+  m052,
 ];

@@ -8,6 +8,7 @@ import type {
   NativeTokenResult,
 } from './native-auth-service-types';
 import type { NativeSessionRecord } from './native-auth-records';
+import { invalidRefreshProof } from './native-refresh-proof';
 import { tokenResult } from './native-code-exchange';
 import type { NativeServiceContext } from './native-service-context';
 import { prepareNativeSession } from './native-session-factory';
@@ -45,6 +46,7 @@ export async function switchNativeTenant(
     ttlMs: context.config.refreshTtlMs,
     expiresAt: proof.session.expiresAt,
     authority: target.snapshot,
+    refreshKeyThumbprint: proof.session.refreshKeyThumbprint ?? undefined,
   });
   const [accessToken, idToken] = await Promise.all([
     context.tokens.signNativeAccessToken(
@@ -107,7 +109,7 @@ export async function switchNativeTenant(
       tenantId: target.activeTenant.tenantId,
     },
   });
-  return tokenResult(
+  const result = tokenResult(
     context,
     accessToken,
     replacement.rawRefreshToken,
@@ -115,6 +117,8 @@ export async function switchNativeTenant(
     idToken,
     target.activeTenant,
   );
+  if (proof.session.refreshProofRequired) result.refresh_token_binding = 'dpop-v1';
+  return result;
 }
 
 function resolveNativeRefreshProof(
@@ -128,8 +132,9 @@ function resolveNativeRefreshProof(
   tokenClient(context, input.clientId);
   const session = context.sessions.get(input.refreshToken);
   if (!session || session.clientId !== input.clientId) invalidGrant();
+  if (!context.sessions.authorizeRefreshProof(session, input.refreshProof)) invalidRefreshProof();
   if (session.consumedAt !== null || session.revokedAt !== null) {
-    context.sessions.revokeFamily(session.familyId);
+    if (!session.refreshProofRequired) context.sessions.revokeFamily(session.familyId);
     invalidGrant();
   }
   if (session.expiresAt <= Date.now()) {

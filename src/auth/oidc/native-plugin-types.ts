@@ -7,6 +7,7 @@ import type { NativeAuthorizationService } from './native-authorization-service'
 
 export interface NativeAuthHttpConfig {
   issuer: string;
+  refreshRecoveryClientIds?: readonly string[];
   audience: string;
   loginPath: string;
   registrationPath: string;

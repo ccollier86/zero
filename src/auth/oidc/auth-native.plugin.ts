@@ -12,7 +12,7 @@ import { createNativeTenantPlugin } from './native-tenant.plugin';
 export function createNativeAuthPlugin(config: NativeAuthHttpConfig) {
   return new Elysia({ name: 'auth-native-oidc' })
     .get('/.well-known/openid-configuration', () =>
-      oauthJson(buildNativeDiscovery(config.issuer)))
+      oauthJson(buildNativeDiscovery(config.issuer, config.refreshRecoveryClientIds)))
     .use(createNativeAuthorizePlugin(config))
     .use(createNativeTokenPlugin(config))
     .use(createNativeTenantPlugin(config))

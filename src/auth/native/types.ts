@@ -23,6 +23,8 @@ export interface NativeAuthConfig {
   refreshTokenTTL?: string;
   requestAdmission?: NativeAuthorizationRequestPolicyConfig;
   refreshRotation?: NativeRefreshRotationPolicyConfig;
+  /** A stable operator-managed AES-256 key and the clients allowed to enroll. */
+  refreshRecovery?: { encryptionKey: string; clientIds: readonly string[] };
   clients?: readonly NativeAuthClientConfig[];
 }
 
@@ -42,6 +44,7 @@ export interface ResolvedNativeAuthConfig {
   refreshTokenTTL: string;
   requestAdmission: ResolvedNativeAuthorizationRequestPolicy;
   refreshRotation: ResolvedNativeRefreshRotationPolicy;
+  refreshRecovery?: NativeAuthConfig['refreshRecovery'];
   clients: ResolvedNativeAuthClientConfig[];
 }
 

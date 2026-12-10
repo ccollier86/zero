@@ -36,6 +36,7 @@ export function resolveNativeAuthConfig(
     'refreshTokenTTL',
     'requestAdmission',
     'refreshRotation',
+    'refreshRecovery',
     'clients',
   ], 'config');
   if (config.enabled !== undefined && typeof config.enabled !== 'boolean') {
@@ -57,6 +58,19 @@ export function resolveNativeAuthConfig(
   const clients = (config.clients ?? []).map(resolveClient);
   const ids = clients.map((client) => client.clientId);
   if (new Set(ids).size !== ids.length) fail('clientId values must be unique.');
+  const recovery = config.refreshRecovery;
+  if (recovery !== undefined) {
+    assertRecord(recovery, 'refreshRecovery');
+    assertOnlyKeys(recovery, ['encryptionKey', 'clientIds'], 'refreshRecovery');
+    if (typeof recovery.encryptionKey !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(recovery.encryptionKey)
+      || Buffer.from(recovery.encryptionKey, 'base64url').toString('base64url') !== recovery.encryptionKey) {
+      fail('refreshRecovery needs a base64url-encoded 32-byte encryption key.');
+    }
+    if (!Array.isArray(recovery.clientIds)
+      || recovery.clientIds.some(id => typeof id !== 'string' || !ids.includes(id))) {
+      fail('refreshRecovery clientIds must be registered native clients.');
+    }
+  }
   return {
     enabled: config.enabled ?? clients.length > 0,
     issuer: config.issuer === undefined ? undefined : assertNativeIssuer(config.issuer),
@@ -66,6 +80,7 @@ export function resolveNativeAuthConfig(
     requestAdmission: resolveNativeRequestPolicy(config.requestAdmission),
     refreshRotation: resolveNativeRefreshPolicy(config.refreshRotation),
     clients,
+    ...(recovery ? { refreshRecovery: { encryptionKey: recovery.encryptionKey, clientIds: [...new Set(recovery.clientIds)] } } : {}),
   };
 }
 

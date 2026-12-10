@@ -1,6 +1,9 @@
 /** Small facade over focused native authorization and token operations. */
 
 import { installAssistedBinding, issueAssistedDeviceGrant, type AssistedDeviceIssuer } from './assisted-device-grant';
+import { OBS_CODES } from '../../observability/codes';
+import { withAuthCommitAdmission } from '../auth-commit-admission';
+import type { ReactiveDB } from '../../sync/reactive-db';
 import type { TokenService } from '../token-service';
 import type { UserStore } from '../user-store';
 import { parseNativeAuthContinuation } from '../native';
@@ -21,6 +24,7 @@ import {
 } from './native-authorization-requests';
 import { exchangeNativeCode } from './native-code-exchange';
 import type { NativeCodeStore } from './native-code-store';
+import type { NativeRefreshProof } from './native-refresh-proof';
 import { rotateNativeRefresh, revokeNativeSession } from './native-refresh-flow';
 import type { NativeRequestStore } from './native-request-store';
 import type {
@@ -40,8 +44,15 @@ import {
   isNativePageAuthorityProofCurrent,
 } from './native-page-authority-proof';
 
+/** Privileged backend-only revocation for a verified device binding. */
+export interface NativeSessionAdministration {
+  revokeBoundFamily(input: { db: ReactiveDB; ownerUserId: string; familyId: string }): number;
+}
+
 export class NativeAuthorizationService {
   private readonly context: NativeServiceContext;
+  private cleanupTimer?: ReturnType<typeof setInterval>;
+  private cleanupController?: AbortController;
   constructor(
     config: NativeAuthorizationServiceConfig,
     requests: NativeRequestStore,
@@ -71,6 +82,11 @@ export class NativeAuthorizationService {
     codes.setRuntimeProfileGuard(assertCurrentProfile);
     sessions.setRuntimeProfileGuard(assertCurrentProfile);
   }
+  readonly nativeSessions = Object.freeze<NativeSessionAdministration>({
+    revokeBoundFamily: ({ db, ownerUserId, familyId }) =>
+      this.context.sessions.revokeOwnedBoundFamily(db, ownerUserId, familyId),
+  });
+
   readonly assistedDeviceIssuer: AssistedDeviceIssuer = {
     install: (id, bind) => { this.assertCurrentProfile(); return installAssistedBinding(this.context, id, bind); },
     issue: input => {
@@ -177,9 +193,42 @@ export class NativeAuthorizationService {
     rawToken: string,
     clientId: string,
     auditRequest?: AuthAuditRequestContext,
+    proof?: NativeRefreshProof,
   ): void {
     this.assertCurrentProfile();
-    revokeNativeSession(this.context, rawToken, clientId, auditRequest);
+    revokeNativeSession(this.context, rawToken, clientId, auditRequest, proof);
+  }
+
+  startRefreshRecoveryCleanup(): void {
+    if (this.cleanupController) return;
+    const controller = new AbortController();
+    this.cleanupController = controller;
+    const { sessions, users, emitCode } = this.context;
+    let pending = false;
+    const run = async () => {
+      if (controller.signal.aborted || pending) return;
+      pending = true;
+      try {
+        if (!sessions.needsRefreshRecoveryCleanup()) return;
+        await withAuthCommitAdmission(users, () => {
+          if (!controller.signal.aborted) sessions.cleanupRefreshRecovery();
+        }, controller.signal);
+      } catch {
+        if (!controller.signal.aborted) emitCode(OBS_CODES.AUTH_NATIVE_REFRESH_CLEANUP_FAILED);
+      } finally {
+        pending = false;
+      }
+    };
+    void run();
+    this.cleanupTimer = setInterval(() => void run(), 30_000);
+    this.cleanupTimer.unref?.();
+  }
+
+  stopRefreshRecoveryCleanup(): void {
+    this.cleanupController?.abort();
+    this.cleanupController = undefined;
+    if (this.cleanupTimer) clearInterval(this.cleanupTimer);
+    this.cleanupTimer = undefined;
   }
 
   private assertCurrentProfile(): void {

@@ -78,6 +78,7 @@ const FROZEN_MIGRATION_DEFINITIONS: Readonly<Record<string, string>> = {
   '049_messaging_owner.ts': '6486575b1c440b0d002bb162cf0f6ac84fd3e234c576c78871d3c64b2f130467',
   '050_messaging_attachment_leases.ts': '609180230a92b7ed635739b8dd2450487d805cf77df979107b3d6fec731d13fb',
   '051_notification_effect_receipts.ts': '5724468fa9d331cf4f938fc37f9527aed5c7eef06e85caae2ab3714de4b30444',
+  '052_native_refresh_recovery.ts': 'd8190ae3efb04f362cff42ac1b1c05316d82751e8f582a999eef80bf1989bb6f',
 };
 
 /**
@@ -105,6 +106,7 @@ const FROZEN_LOCAL_DEPENDENCIES: Readonly<Record<string, string>> = {
   '031_workflow_graph_table_rebuilds.ts': 'b15402d664b8ed69caa4d86c1072c6ed8d0ae8e822ac3eff54e73688797f9b84',
   '041_guardian_user_contacts_schema.ts': 'c1c1638b40b3a0352a96672f477558d448d02538e55bff4c804caa8a42326375',
   '043_guardian_profile_completion_schema.ts': '080df5ed9195928fb379a90d33c86247dc150a91b39b05a90704cc85bc0e6354',
+  '052_native_refresh_recovery_schema.ts': '00ee1244ee5d2eea6366c271cb99150af1a73b3060bfe00175a0667147eb16bf',
 };
 
 test('migration import inspection separates type-only declarations from runtime dependencies', () => {

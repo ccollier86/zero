@@ -76,6 +76,7 @@ import {
   ZERO_AUTHORIZATION_KERNEL,
   ZERO_AUTHORIZATION_ROLE_SERVICE,
   ZERO_ASSISTED_DEVICE_ISSUER,
+  ZERO_NATIVE_SESSION_ADMINISTRATION,
   ZERO_AUTH_TOKEN_SERVICE,
   ZERO_DATABASE_MANAGER,
   ZERO_EMAIL_RUNTIME,
@@ -104,6 +105,8 @@ import {
 export interface ServerAuthServices {
   /** Managed, app-bound authority for explicitly enabled TV clients. */
   readonly assistedDeviceIssuer?: import('../../auth/oidc/assisted-device-grant').AssistedDeviceIssuer | null;
+  /** Revoke a verified installation-bound family within the owning backend transaction. */
+  readonly nativeSessions?: import('../../auth/oidc/native-authorization-service').NativeSessionAdministration | null;
   /** Immutable app-local authorization compiler/evaluator. */
   readonly authorization: AuthorizationKernel | null;
   /** Explicit alias for `authorization`. */
@@ -385,6 +388,9 @@ function createServerAuthServices(runtime?: ZeroAppRuntime): ServerAuthServices 
   return {
     get assistedDeviceIssuer() {
       return runtime?.get(ZERO_ASSISTED_DEVICE_ISSUER) ?? null;
+    },
+    get nativeSessions() {
+      return runtime?.get(ZERO_NATIVE_SESSION_ADMINISTRATION) ?? null;
     },
     get authorization() {
       return resolveAuthorization();

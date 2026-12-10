@@ -16,14 +16,41 @@ import {
 } from './native-session-access-store';
 import type { AuthPlatformCodeEmitter } from '../auth-observability';
 import { invokeSynchronousAuthCallback } from '../auth-synchronous-callback';
+import type { NativeTokenResult } from './native-auth-service-types';
+import type { NativeRefreshProof } from './native-refresh-proof';
+import {
+  accessSecondsRemaining, BOUND_REFRESH_HASH_PREFIX, boundRefreshHash, NativeRefreshRecoveryStore,
+} from './native-refresh-recovery-store';
 
-export type NativeRotationResult = 'rotated' | 'reused' | 'throttled' | 'exhausted';
+export type NativeRotationResult = 'rotated' | 'reused' | 'throttled' | 'exhausted' | 'proof-required';
+
+interface RecoverableRotation {
+  rawToken: string;
+  current: NativeSessionRecord;
+  proof: NativeRefreshProof;
+  encryptionKey: string;
+  admit: (session: NativeSessionRecord) => boolean;
+  successor?: {
+    session: PreparedNativeSession;
+    reply: NativeTokenResult;
+    accessExpiresAt: number;
+    identityExpiresAt: number;
+  };
+}
+
+type NativeRecoverableRotationResult =
+  | { status: 'rotated' | 'recovered'; reply: NativeTokenResult }
+  | { status: 'proof-required' | 'invalid' | 'reused' | 'throttled' };
 
 export class NativeSessionStore {
   private readonly insertStatement: Statement;
   private readonly getByHash: Statement;
+  private readonly getById: Statement;
+  private readonly recovery: NativeRefreshRecoveryStore;
   private readonly consumeStatement: Statement;
   private readonly revokeFamilyStatement: Statement;
+  private readonly hasOwnedBoundFamily: Statement;
+  private readonly deleteOwnedFamily: Statement;
   private readonly access: NativeSessionAccessStore;
   private readonly policy: NativeSessionPolicyStore;
   private assertRuntimeProfileCurrent: () => void = () => {};
@@ -42,7 +69,12 @@ export class NativeSessionStore {
        tenant_authorization_generation, membership_authorization_generation,
        expires_at, created_at, rotation_count)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    this.getByHash = db.prepare('SELECT * FROM _auth_native_sessions WHERE token_hash = ?');
+    const readSession = `SELECT sessions.*, keys.thumbprint AS refresh_thumbprint, keys.spent_attempt_hash
+      FROM _auth_native_sessions sessions
+      LEFT JOIN _auth_native_refresh_keys keys ON keys.token_id = sessions.token_id`;
+    this.getByHash = db.prepare(readSession + ' WHERE sessions.token_hash IN (?, ?) LIMIT 1');
+    this.getById = db.prepare(readSession + ' WHERE sessions.token_id = ?');
+    this.recovery = new NativeRefreshRecoveryStore(db);
     this.consumeStatement = db.prepare(`UPDATE _auth_native_sessions
       SET consumed_at = ?, replaced_by = ?
       WHERE token_id = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ?
@@ -50,6 +82,12 @@ export class NativeSessionStore {
     this.revokeFamilyStatement = db.prepare(`UPDATE _auth_native_sessions
       SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL
       RETURNING token_id`);
+    this.hasOwnedBoundFamily = db.prepare(`SELECT 1 FROM _auth_native_sessions sessions
+      JOIN _auth_native_refresh_keys keys ON keys.token_id = sessions.token_id
+      WHERE sessions.family_id = ? AND sessions.user_id = ? AND instr(sessions.token_hash, ?) = 1
+      LIMIT 1`);
+    this.deleteOwnedFamily = db.prepare(`DELETE FROM _auth_native_sessions
+      WHERE family_id = ? AND user_id = ? RETURNING token_id`);
   }
 
   setRuntimeProfileGuard(guard: () => void): void {
@@ -67,8 +105,7 @@ export class NativeSessionStore {
 
   get(rawToken: string): NativeSessionRecord | null {
     this.assertCurrentProfile();
-    const row = this.getByHash.get(hashToken(rawToken));
-    return row ? toNativeSession(row as Record<string, unknown>) : null;
+    return this.readSession(this.getByHash.get(boundRefreshHash(rawToken), hashToken(rawToken)));
   }
 
   consumeCodeAndInsert(
@@ -108,6 +145,7 @@ export class NativeSessionStore {
   ): NativeRotationResult {
     return this.db.transaction(() => {
       this.assertCurrentProfile();
+      if (this.readSession(this.getById.get(current.tokenId))?.refreshProofRequired) return 'proof-required';
       if (!this.invokeBooleanCallback(
         admit,
         'rotation-admission-async',
@@ -132,6 +170,90 @@ export class NativeSessionStore {
       this.insert(replacement);
       return 'rotated';
     });
+  }
+
+  rotateRecoverable(input: RecoverableRotation): NativeRecoverableRotationResult {
+    return this.db.transaction(() => {
+      this.assertCurrentProfile();
+      const { proof, encryptionKey, successor } = input;
+      const now = this.policy.now();
+      this.recovery.cleanup(now, this.policy.config.cleanupBatchSize);
+      const current = this.get(input.rawToken);
+      if (!current || current.tokenId !== input.current.tokenId) return { status: 'invalid' };
+      if (current.refreshProofRequired && current.refreshKeyThumbprint !== proof.thumbprint) {
+        return { status: 'proof-required' };
+      }
+      if (!this.recovery.claimProof(proof, now)) return { status: 'proof-required' };
+      if (current.expiresAt <= now || current.revokedAt !== null || !this.invokeBooleanCallback(
+        () => input.admit(current),
+        'rotation-admission-async',
+        '[auth] Native session rotation admission must be synchronous.',
+      )) {
+        this.policy.revokeFamily(current.familyId);
+        return { status: 'invalid' };
+      }
+      if (current.consumedAt !== null) {
+        if (!current.refreshProofRequired || !current.replacedBy) return { status: 'invalid' };
+        if (current.spentRefreshAttempt !== proof.attemptHash) {
+          this.policy.revokeFamily(current.familyId);
+          return { status: 'reused' };
+        }
+        const active = this.readSession(this.getById.get(current.replacedBy));
+        if (!active || active.familyId !== current.familyId
+          || active.refreshKeyThumbprint !== proof.thumbprint
+          || active.consumedAt !== null || active.revokedAt !== null || active.expiresAt <= now
+          || !this.invokeBooleanCallback(
+            () => input.admit(active),
+            'receipt-admission-async',
+            '[auth] Native refresh receipt admission must be synchronous.',
+          )) return { status: 'invalid' };
+        const reply = this.recovery.recover(current, active.tokenId, proof, encryptionKey, now);
+        return reply ? { status: 'recovered', reply } : { status: 'invalid' };
+      }
+      const readiness = this.policy.rotationReadiness(current);
+      if (readiness === 'throttled') return { status: 'throttled' };
+      if (readiness === 'exhausted') {
+        this.policy.revokeFamily(current.familyId);
+        return { status: 'invalid' };
+      }
+      if (!successor || successor.session.refreshKeyThumbprint !== proof.thumbprint) return { status: 'invalid' };
+      const consumed = this.consumeStatement.get(now, successor.session.tokenId, current.tokenId, now);
+      if (!consumed) return { status: 'invalid' };
+      this.insert(successor.session);
+      const reply = {
+        ...successor.reply, expires_in: accessSecondsRemaining(successor.accessExpiresAt, now),
+      };
+      this.recovery.commitRotation({
+        current, successorId: successor.session.tokenId, proof, now, reply, encryptionKey,
+        accessExpiresAt: successor.accessExpiresAt, identityExpiresAt: successor.identityExpiresAt,
+      });
+      return { status: 'rotated', reply };
+    });
+  }
+
+  /** Check the binding and spend a fresh proof before non-rotation token use. */
+  authorizeRefreshProof(
+    session: NativeSessionRecord, proof?: NativeRefreshProof,
+  ): boolean {
+    return this.db.transaction(() => {
+      this.assertCurrentProfile();
+      const current = this.readSession(this.getById.get(session.tokenId));
+      if (!current) return false;
+      if (!current.refreshProofRequired) return true;
+      if (!proof || current.refreshKeyThumbprint !== proof.thumbprint) return false;
+      const now = this.policy.now();
+      this.recovery.cleanup(now, this.policy.config.cleanupBatchSize);
+      return this.recovery.claimProof(proof, now);
+    });
+  }
+
+  revokeOwnedBoundFamily(db: ReactiveDB, ownerUserId: string, familyId: string): number {
+    this.assertCurrentProfile();
+    if (db !== this.db || !this.db.getRawDatabase().inTransaction) {
+      throw new Error('Native device revocation requires the Guardian database transaction.');
+    }
+    if (!this.hasOwnedBoundFamily.get(familyId, ownerUserId, BOUND_REFRESH_HASH_PREFIX)) return 0;
+    return this.deleteOwnedFamily.all(familyId, ownerUserId).length;
   }
 
   revokeFamily(familyId: string, afterRevoke?: (deleted: number) => void): number {
@@ -179,7 +301,10 @@ export class NativeSessionStore {
         clientId: current.clientId,
         authGeneration: current.authGeneration,
       });
-      if (!active || active.tokenId !== current.tokenId) return false;
+      const fresh = this.readSession(this.getById.get(current.tokenId));
+      if (!active || active.tokenId !== current.tokenId || !fresh
+        || fresh.refreshKeyThumbprint !== (current.refreshKeyThumbprint ?? null)
+        || fresh.refreshKeyThumbprint !== (replacement.refreshKeyThumbprint ?? null)) return false;
       if (!this.invokeBooleanCallback(
         admit,
         'switch-admission-async',
@@ -201,11 +326,36 @@ export class NativeSessionStore {
     });
   }
 
+  needsRefreshRecoveryCleanup(): boolean {
+    this.assertCurrentProfile();
+    return this.recovery.needsCleanup(this.policy.now());
+  }
+
+  cleanupRefreshRecovery(): void {
+    this.db.transaction(() => {
+      this.assertCurrentProfile();
+      this.recovery.cleanup(this.policy.now(), this.policy.config.cleanupBatchSize);
+    });
+  }
+
   cleanupExpired(now = this.policy.now()): number {
     return this.db.transaction(() => {
       this.assertCurrentProfile();
+      this.recovery.cleanup(now, this.policy.config.cleanupBatchSize);
       return this.policy.cleanupExpired(now);
     });
+  }
+
+  private readSession(value: unknown): NativeSessionRecord | null {
+    if (!value) return null;
+    const row = value as Record<string, unknown>;
+    return {
+      ...toNativeSession(row),
+      refreshProofRequired: typeof row.token_hash === 'string'
+        && row.token_hash.startsWith(BOUND_REFRESH_HASH_PREFIX),
+      refreshKeyThumbprint: typeof row.refresh_thumbprint === 'string' ? row.refresh_thumbprint : null,
+      spentRefreshAttempt: typeof row.spent_attempt_hash === 'string' ? row.spent_attempt_hash : null,
+    };
   }
 
   private invokeBooleanCallback(
@@ -232,6 +382,7 @@ export class NativeSessionStore {
       session.membershipAuthorizationGeneration ?? null,
       session.expiresAt, session.createdAt, session.rotationCount,
     );
+    if (session.refreshKeyThumbprint) this.recovery.insertBinding(session.tokenId, session.refreshKeyThumbprint);
   }
 }
 
