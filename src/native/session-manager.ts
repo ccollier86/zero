@@ -57,8 +57,18 @@ export class NativeSessionManager {
   }
   async accessToken(options?: NativeAuthenticatedFetchOptions): Promise<string | null> {
     if (this.switching) return this.switching.promise.then(() => this.input.state.usableAccessToken(0));
-    return this.input.state.usableAccessToken(options?.useUnexpiredAccessToken ? 0 : undefined)
-      ?? this.refresh(true);
+    const current = this.input.state.usableAccessToken();
+    if (current) return current;
+    if (options?.useUnexpiredAccessToken) {
+      const unexpired = this.input.state.usableAccessToken(0);
+      if (unexpired) {
+        // The heartbeat can use this bearer while the shared refresh owner starts
+        // early. After a failed refresh, the caller's recovery backoff owns retries.
+        if (this.input.state.state.status === 'authenticated') void this.refresh(true).catch(() => undefined);
+        return unexpired;
+      }
+    }
+    return this.refresh(true);
   }
 
   refreshAfterUnauthorized(rejectedToken: string): Promise<string | null> {

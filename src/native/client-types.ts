@@ -79,7 +79,7 @@ export interface NativeSignUpOptions {
 export type NativeAuthStateListener = (state: NativeAuthState) => void;
 
 export interface NativeAuthenticatedFetchOptions {
-  /** Send an unexpired, previously verified bearer without waiting for proactive refresh. */
+  /** Send an unexpired bearer immediately and start proactive refresh when its validity is low. */
   useUnexpiredAccessToken?: boolean;
 }
 

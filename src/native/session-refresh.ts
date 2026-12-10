@@ -94,8 +94,7 @@ export async function performNativeSessionRefresh(
         }
         await input.discard();
         if (context.lifecycle.isCurrent(generation)) context.state.setError(reported);
-      } else if (useRecovery) context.state.setRefreshError(reported);
-      else context.state.setError(reported);
+      } else context.state.setRefreshError(reported);
     }
     throw reported;
   }

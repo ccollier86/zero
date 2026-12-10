@@ -60,12 +60,55 @@ test('recovered access renewal keeps the issuer receipt expiry', async () => {
   await expect(auth.refresh()).rejects.toMatchObject({ code: 'NATIVE_REFRESH_RECOVERY_PENDING' });
   f.clockOffsetMs = 59_000;
   await auth.refresh();
+  f.refreshUnavailable = true;
   const heartbeat = () => auth.fetch('/api/heartbeat', {}, { useUnexpiredAccessToken: true });
   expect(await (await heartbeat()).text()).toBe('Bearer access-successor');
   f.clockOffsetMs += 1_500;
-  f.refreshUnavailable = true;
   await expect(heartbeat()).rejects.toMatchObject({ code: 'OIDC_TOKEN_TEMPORARILY_UNAVAILABLE' });
   expect(f.heartbeatCalls).toBe(1);
+});
+
+test('a heartbeat starts one refresh at the 30-second lead without waiting or reusing past expiry', async () => {
+  const f = await fixture();
+  f.initialAccessSeconds = 60;
+  const auth = f.client();
+  await auth.signIn();
+  const heartbeat = async () => (await auth.fetch(
+    '/api/heartbeat', {}, { useUnexpiredAccessToken: true },
+  )).text();
+  f.clockOffsetMs = 29_999;
+  expect(await heartbeat()).toBe('Bearer access-initial');
+  expect(f.proofs).toHaveLength(0);
+
+  f.clockOffsetMs = 30_000;
+  const release = f.holdReply();
+  try {
+    expect(await Promise.all([heartbeat(), heartbeat()])).toEqual(['Bearer access-initial', 'Bearer access-initial']);
+    await f.dispatched;
+    expect(f.proofs).toHaveLength(1);
+    const failed = deferred();
+    const unsubscribe = auth.subscribe(state => {
+      if (state.error?.code === 'NATIVE_REFRESH_RECOVERY_PENDING') failed.resolve();
+    });
+    try {
+      f.loseReply = true;
+      release();
+      await failed.promise;
+    } finally {
+      unsubscribe();
+    }
+  } finally {
+    release();
+  }
+  f.clockOffsetMs = 59_999;
+  expect(await heartbeat()).toBe('Bearer access-initial');
+  expect(f.proofs).toHaveLength(1);
+
+  f.clockOffsetMs = 60_000;
+  f.refreshUnavailable = true;
+  await expect(heartbeat()).rejects.toMatchObject({ code: 'OIDC_TOKEN_TEMPORARILY_UNAVAILABLE' });
+  expect(f.proofs).toHaveLength(2);
+  expect(f.heartbeatCalls).toBe(4);
 });
 
 test('a failed attempt save sends no rotation and leaves the legacy credential intact', async () => {
@@ -262,6 +305,7 @@ async function fixture() {
     failSuccessor: undefined as 'before' | 'after' | undefined,
     keysUnavailable: false, subject: 'user-1', rejectBearer: false, refreshUnavailable: false,
     clockOffsetMs: 0,
+    initialAccessSeconds: 3600,
     rotations: 0, heartbeatCalls: 0,
     proofs, revocations, dispatched: dispatched.promise, revocation: revocation.promise,
     stored(): NativeStoredSession | undefined {
@@ -346,8 +390,10 @@ async function fixture() {
           if (!url.endsWith('/token')) return new Response(null, { status: 404 });
           if (form.get('grant_type') === 'authorization_code') {
             const nonce = new URL(browser.authUrl()).searchParams.get('nonce')!;
-            return testJson(testTokenResponse('access-initial', 'refresh-initial',
-              await signedIdentity(nonce)));
+            return testJson({
+              ...testTokenResponse('access-initial', 'refresh-initial', await signedIdentity(nonce)),
+              expires_in: state.initialAccessSeconds,
+            });
           }
           const attemptId = form.get('refresh_attempt_id');
           if (!attemptId) {
