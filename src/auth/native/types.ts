@@ -24,7 +24,12 @@ export interface NativeAuthConfig {
   requestAdmission?: NativeAuthorizationRequestPolicyConfig;
   refreshRotation?: NativeRefreshRotationPolicyConfig;
   /** A stable operator-managed AES-256 key and the clients allowed to enroll. */
-  refreshRecovery?: { encryptionKey: string; clientIds: readonly string[] };
+  refreshRecovery?: {
+    encryptionKey: string;
+    clientIds: readonly string[];
+    /** Read current app installation authority synchronously inside the issuer commit. */
+    authorizeFamily?: (input: Readonly<{ ownerUserId: string; familyId: string; clientId: string }>) => boolean;
+  };
   clients?: readonly NativeAuthClientConfig[];
 }
 

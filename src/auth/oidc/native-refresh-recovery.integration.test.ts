@@ -11,10 +11,12 @@ import { ZeroAppRuntime } from '../../runtime/zero-app-runtime';
 import { createReactiveDB } from '../../sync/reactive-db';
 import { hashToken } from '../../tokens/token-utils';
 import { resolveAuthBehaviorConfig } from '../auth-config';
+import type { NativeAuthConfig } from '../native/types';
 import { createAuthRuntime } from '../auth-runtime';
 import { createNativeAuthPlugin } from './auth-native.plugin';
 import { prepareNativeSession } from './native-session-factory';
 import { NativeSessionStore } from './native-session-store';
+import { NativeTokenError } from './native-token-error';
 
 const issuer = 'https://accounts.example.test/auth';
 const clientId = 'native-test';
@@ -174,6 +176,62 @@ test('supersession, expiry, authority changes and sign-out all fence receipt rec
   expect(await instance.runtime.getTokenService()!.resolveAuthContext(issued.result.body.access_token)).toBeNull();
 });
 
+test('current app installation authority fences a Guardian receipt across separate database handles', async () => {
+  const appDb = new Database(':memory:');
+  try {
+    appDb.run(`CREATE TABLE installations (
+      owner_id TEXT NOT NULL, family_id TEXT PRIMARY KEY, client_id TEXT NOT NULL, active INTEGER NOT NULL
+    )`);
+    const readAuthority = appDb.query(`SELECT 1 FROM installations
+      WHERE owner_id = ? AND family_id = ? AND client_id = ? AND active = 1`);
+    const key = await createSigner();
+    let unavailable = false;
+    let checks = 0;
+    const instance = await startIssuer(undefined, [clientId], ({ ownerUserId, familyId, clientId: appClient }) => {
+      expect(instance.raw.inTransaction).toBe(true);
+      expect(appDb.inTransaction).toBe(false);
+      checks += 1;
+      if (unavailable) throw new NativeTokenError('invalid_grant', 'synthetic installation database unavailable');
+      return readAuthority.get(ownerUserId, familyId, appClient) !== null;
+    });
+    const initial = instance.issue();
+    appDb.run('INSERT INTO installations VALUES (?, ?, ?, 1)', [userId, initial.session.familyId, clientId]);
+    const raw = initial.rawRefreshToken;
+    const attempt = randomId();
+    const send = async (subject = raw, id = attempt) => instance.refresh(subject, {
+      attempt: id, proof: await key.sign('/oauth/token', subject, { refresh_attempt_id: id }),
+    });
+
+    const first = await send();
+    expect(first.status).toBe(200);
+    expect(checks).toBe(1);
+    unavailable = true;
+    const failed = await send();
+    expect(failed.status).toBe(503);
+    expect(failed.body.error).toBe('temporarily_unavailable');
+    expect(JSON.stringify(failed.body)).not.toContain('synthetic installation');
+    expect(instance.db.prepare('SELECT COUNT(*) AS count FROM _auth_native_refresh_proofs').get())
+      .toEqual({ count: 1 });
+    unavailable = false;
+    expect((await send()).body.refresh_token).toBe(first.body.refresh_token);
+
+    appDb.run('UPDATE installations SET active = 0 WHERE family_id = ?', [initial.session.familyId]);
+    const rejected = await send();
+    expect(rejected.status).toBe(400);
+    expect(rejected.body.error).toBe('invalid_grant');
+    expect(checks).toBe(4);
+    expect(instance.db.prepare('SELECT COUNT(*) AS count FROM _auth_native_refresh_receipts').get())
+      .toEqual({ count: 0 });
+    expect(await instance.runtime.getTokenService()!.resolveAuthContext(first.body.access_token)).toBeNull();
+
+    const denied = instance.issue();
+    expect((await send(denied.rawRefreshToken, randomId())).body.error).toBe('invalid_grant');
+    expect(checks).toBe(5);
+  } finally {
+    appDb.close();
+  }
+});
+
 test('managed revocation checks the exact owner, shared transaction and bound credential', async () => {
   const instance = await startIssuer();
   const key = await createSigner();
@@ -259,7 +317,11 @@ async function createSigner() {
   };
 }
 
-async function startIssuer(snapshot?: Uint8Array, clientIds = [clientId]) {
+async function startIssuer(
+  snapshot?: Uint8Array,
+  clientIds = [clientId],
+  authorizeFamily?: NonNullable<NativeAuthConfig['refreshRecovery']>['authorizeFamily'],
+) {
   const raw = snapshot ? Database.deserialize(snapshot, false) : new Database(':memory:');
   const db = createReactiveDB({ database: raw, ownsDatabase: true });
   const authConfig = resolveAuthBehaviorConfig({
@@ -267,7 +329,7 @@ async function startIssuer(snapshot?: Uint8Array, clientIds = [clientId]) {
     nativeApps: {
       issuer,
       refreshRotation: { minRotationInterval: '0s' },
-      refreshRecovery: { encryptionKey: operatorKey, clientIds },
+      refreshRecovery: { encryptionKey: operatorKey, clientIds, authorizeFamily },
       clients: [clientId, notEnabledClient].map(id => ({
         clientId: id, name: id, redirectUris: [`com.example.${id}:/oauth/callback`],
       })),

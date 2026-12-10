@@ -30,6 +30,7 @@ interface RecoverableRotation {
   proof: NativeRefreshProof;
   encryptionKey: string;
   admit: (session: NativeSessionRecord) => boolean;
+  admitFamily?: (session: NativeSessionRecord) => boolean;
   successor?: {
     session: PreparedNativeSession;
     reply: NativeTokenResult;
@@ -192,6 +193,10 @@ export class NativeSessionStore {
         this.policy.revokeFamily(current.familyId);
         return { status: 'invalid' };
       }
+      if (input.admitFamily && !this.checkInstallationAuthority(input.admitFamily, current)) {
+        this.policy.revokeFamily(current.familyId);
+        return { status: 'invalid' };
+      }
       if (current.consumedAt !== null) {
         if (!current.refreshProofRequired || !current.replacedBy) return { status: 'invalid' };
         if (current.spentRefreshAttempt !== proof.attemptHash) {
@@ -344,6 +349,23 @@ export class NativeSessionStore {
       this.recovery.cleanup(now, this.policy.config.cleanupBatchSize);
       return this.policy.cleanupExpired(now);
     });
+  }
+
+  private checkInstallationAuthority(
+    authorize: (session: NativeSessionRecord) => boolean,
+    session: NativeSessionRecord,
+  ): boolean {
+    try {
+      const allowed = this.invokeBooleanCallback(
+        () => authorize(session),
+        'installation-authority-async',
+        '[auth] Native installation authority must be checked synchronously.',
+      );
+      if (typeof allowed === 'boolean') return allowed;
+    } catch {
+      // Only an explicit boolean denial carries authority to retire a credential.
+    }
+    throw new Error('Native installation authority is unavailable.');
   }
 
   private readSession(value: unknown): NativeSessionRecord | null {

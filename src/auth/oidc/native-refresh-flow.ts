@@ -80,8 +80,12 @@ export async function rotateNativeRefresh(
   // For an unconsumed predecessor, another request may win while we sign.
   const successor = current.consumedAt === null ? await prepareSuccessor() : undefined;
   if (proof && recovery) {
+    const authorizeFamily = recovery.authorizeFamily;
     const result = await withAuthCommitAdmission(context.users, () => context.sessions.rotateRecoverable({
       current, rawToken: input.refreshToken, proof, encryptionKey: recovery.encryptionKey, admit, successor,
+      admitFamily: authorizeFamily && (record => authorizeFamily({
+        ownerUserId: record.userId, familyId: record.familyId, clientId: record.clientId,
+      })),
     }));
     switch (result.status) {
       case 'proof-required': return invalidRefreshProof();
