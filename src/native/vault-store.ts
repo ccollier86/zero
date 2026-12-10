@@ -66,7 +66,16 @@ function isStoredSession(value: unknown): value is NativeStoredSession {
     && typeof value.identity.exp === 'number'
     && typeof value.identity.iat === 'number'
     && (value.activeTenant === undefined || value.activeTenant === null
-      || isTenantSummary(value.activeTenant));
+      || isTenantSummary(value.activeTenant))
+    && (value.refreshRecovery === undefined || isRefreshRecovery(value.refreshRecovery));
+}
+
+function isRefreshRecovery(value: unknown): boolean {
+  return isRecord(value)
+    && typeof value.keyThumbprint === 'string'
+    && /^[A-Za-z0-9_-]{43}$/.test(value.keyThumbprint)
+    && (value.attemptId === undefined || typeof value.attemptId === 'string'
+      && /^[A-Za-z0-9_-]{22}$/.test(value.attemptId));
 }
 
 function isTenantSummary(value: unknown): boolean {

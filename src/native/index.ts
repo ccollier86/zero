@@ -5,11 +5,13 @@ export type {
   NativeCallbackSession,
   NativeCryptoAdapter,
   NativeFetch,
+  NativeRefreshProofSigner,
   NativeSecureVault,
   NativeSystemBrowser,
 } from './adapter-types';
 export type {
   NativeAuthClient,
+  NativeAuthenticatedFetchOptions,
   NativeAuthClientOptions,
   NativeAuthErrorInfo,
   NativeIdentityScope,

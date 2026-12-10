@@ -3,7 +3,7 @@
 import type { NativeStoredSession, NativeTokenSet } from './oidc-types';
 import { isSupersededOperation } from './lifecycle';
 import { NativeAuthError, toNativeAuthError } from './errors';
-import { commitNativeSession, discardNativeSession } from './session-commit';
+import { commitNativeSession, discardNativeSession, persistNativeRefreshAttempt } from './session-commit';
 import { storedSessionMatchesClient, type NativeSessionContext } from './session-context';
 import { performNativeSessionRefresh } from './session-refresh';
 import { createOperationSignal, raceWithSignal } from './abort';
@@ -12,7 +12,7 @@ import {
   listNativeTenants,
   switchNativeTenant,
 } from './token-endpoint';
-import type { NativeTenantListResult } from './client-types';
+import type { NativeAuthenticatedFetchOptions, NativeTenantListResult } from './client-types';
 
 export class NativeSessionManager {
   private stored: NativeStoredSession | null = null;
@@ -21,8 +21,8 @@ export class NativeSessionManager {
   private listing: Promise<NativeTenantListResult> | null = null;
   private credentialOperationTail: Promise<void> = Promise.resolve();
   constructor(private readonly input: NativeSessionContext) {}
-  async initialize(): Promise<void> {
-    const generation = this.input.lifecycle.capture();
+  async initialize(generation = this.input.lifecycle.capture()): Promise<void> {
+    if (!this.input.lifecycle.isCurrent(generation)) return;
     const stored = await this.input.vault.loadSession();
     if (!this.input.lifecycle.isCurrent(generation)) return;
     if (!stored) return this.input.state.setAnonymous();
@@ -55,19 +55,21 @@ export class NativeSessionManager {
   ): Promise<void> {
     await commitNativeSession(this.commitInput(), tokens, identity, generation, true);
   }
-  async accessToken(forceRefresh = false): Promise<string | null> {
-    if (!forceRefresh) {
-      const current = this.input.state.usableAccessToken();
-      if (current) return current;
-    }
-    return this.refresh(true);
+  async accessToken(options?: NativeAuthenticatedFetchOptions): Promise<string | null> {
+    if (this.switching) return this.switching.promise.then(() => this.input.state.usableAccessToken(0));
+    return this.input.state.usableAccessToken(options?.useUnexpiredAccessToken ? 0 : undefined)
+      ?? this.refresh(true);
   }
 
   refreshAfterUnauthorized(rejectedToken: string): Promise<string | null> {
     const current = this.input.state.usableAccessToken(0);
-    return current && current !== rejectedToken
-      ? Promise.resolve(current)
-      : this.refresh(true);
+    if (current && current !== rejectedToken) return Promise.resolve(current);
+    this.rejectAccessToken(rejectedToken);
+    return this.refresh(true);
+  }
+
+  rejectAccessToken(token: string): void {
+    this.input.state.rejectAccessToken(token);
   }
   refresh(force = false, generation = this.input.lifecycle.capture()): Promise<string | null> {
     if (this.switching) {
@@ -94,8 +96,9 @@ export class NativeSessionManager {
   }
   listTenants(): Promise<NativeTenantListResult> {
     if (this.listing) return this.listing;
+    const generation = this.input.lifecycle.capture();
     const promise = this.runCredentialOperation(
-      () => this.performTenantList(),
+      () => this.performTenantList(generation),
     ).finally(() => {
       if (this.listing === promise) this.listing = null;
     });
@@ -103,9 +106,8 @@ export class NativeSessionManager {
     return promise;
   }
 
-  private async performTenantList(): Promise<NativeTenantListResult> {
-    const current = this.stored;
-    if (!current) throw sessionRequired();
+  private async performTenantList(generation: number): Promise<NativeTenantListResult> {
+    const current = await this.currentForTenantOperation(generation);
     const bounded = createOperationSignal(
       undefined, this.input.networkTimeoutMs, 'Tenant list request timed out.',
     );
@@ -114,6 +116,7 @@ export class NativeSessionManager {
         this.input,
         current.refreshToken,
         bounded.signal,
+        this.proofFor(current, generation),
       ), bounded.signal);
     } finally {
       bounded.dispose();
@@ -134,8 +137,9 @@ export class NativeSessionManager {
         'NATIVE_TENANT_SWITCH_IN_PROGRESS',
       ));
     }
+    const generation = this.input.lifecycle.capture();
     const promise = this.runCredentialOperation(
-      () => this.performTenantSwitch(normalized),
+      () => this.performTenantSwitch(normalized, generation),
     ).finally(() => {
       if (this.switching?.promise === promise) this.switching = null;
     });
@@ -143,10 +147,9 @@ export class NativeSessionManager {
     return promise;
   }
 
-  private async performTenantSwitch(tenantId: string): Promise<void> {
-    const previous = this.stored;
-    if (!previous) throw sessionRequired();
-    const generation = this.input.lifecycle.capture();
+  private async performTenantSwitch(tenantId: string, generation: number): Promise<void> {
+    const previous = await this.currentForTenantOperation(generation);
+    const proof = this.proofFor(previous, generation);
     this.input.state.setAuthorizing();
     let tokens: NativeTokenSet | null = null;
     try {
@@ -160,6 +163,7 @@ export class NativeSessionManager {
           previous.refreshToken,
           tenantId,
           bounded.signal,
+          proof,
         ), bounded.signal);
         if (!tokens.refreshToken || !tokens.idToken || !tokens.activeTenant) {
           throw new NativeAuthError(
@@ -175,28 +179,52 @@ export class NativeSessionManager {
       } finally {
         bounded.dispose();
       }
-      await this.establishAuthorization(tokens, identity, generation);
+      await commitNativeSession(this.commitInput(), tokens, identity, generation, true, previous.refreshRecovery);
     } catch (error) {
       // Once a switch request is sent, a lost response cannot prove whether
       // the server committed it. Discard the old local proof rather than risk
       // crossing a tenant boundary with stale process state.
-      if (tokens?.refreshToken) this.revokeUncommitted(tokens.refreshToken);
-      await this.clearLocal().catch(() => undefined);
+      if (tokens?.refreshToken) this.revokeUncommitted(tokens.refreshToken, previous);
+      if (!this.input.lifecycle.isCurrent(generation)) throw error;
+      await discardNativeSession(this.commitInput(), previous, generation).catch(() => undefined);
       const authError = toNativeAuthError(error, 'NATIVE_TENANT_SWITCH_FAILED');
-      this.input.state.setError(authError);
+      if (this.input.lifecycle.isCurrent(generation)) this.input.state.setError(authError);
       throw authError;
     }
   }
   private performRefresh(generation: number): Promise<string> {
+    this.input.lifecycle.assertCurrent(generation);
     const previous = this.stored;
     if (!previous) throw new Error('Native session disappeared during refresh.');
     return performNativeSessionRefresh({
       context: this.input,
       previous,
       generation,
-      establish: (tokens, identity) => this.establish(tokens, identity, generation),
+      saveAttempt: async (binding) => {
+        await persistNativeRefreshAttempt(this.commitInput(), previous, binding, generation);
+      },
+      establish: (tokens, identity, binding) =>
+        commitNativeSession(this.commitInput(), tokens, identity, generation, false, binding),
       discard: () => discardNativeSession(this.commitInput(), previous, generation),
     });
+  }
+
+  private async currentForTenantOperation(generation: number): Promise<NativeStoredSession> {
+    this.input.lifecycle.assertCurrent(generation);
+    // Resolve a possibly spent predecessor before using the credential on a
+    // different endpoint. This is already inside the credential operation queue.
+    if (this.stored?.refreshRecovery?.attemptId) await this.performRefresh(generation);
+    this.input.lifecycle.assertCurrent(generation);
+    if (!this.stored) throw sessionRequired();
+    return this.stored;
+  }
+
+  private proofFor(session: NativeStoredSession, generation: number) {
+    return session.refreshRecovery && {
+      signer: this.input.refreshProof,
+      binding: session.refreshRecovery,
+      beforeDispatch: () => this.input.lifecycle.assertCurrent(generation),
+    };
   }
 
   /** Serialize every operation that reads or consumes the rotating proof. */
@@ -214,13 +242,10 @@ export class NativeSessionManager {
     };
   }
 
-  private revokeUncommitted(refreshToken: string): void {
-    revokeNativeRefreshTokenBestEffort({
-      metadata: this.input.metadata,
-      clientId: this.input.clientId,
-      fetch: this.input.fetch,
-      networkTimeoutMs: this.input.networkTimeoutMs,
-    }, refreshToken);
+  private revokeUncommitted(refreshToken: string, previous: NativeStoredSession): void {
+    revokeNativeRefreshTokenBestEffort(this.input, refreshToken, previous.refreshRecovery && {
+      signer: this.input.refreshProof, binding: previous.refreshRecovery,
+    });
   }
 }
 

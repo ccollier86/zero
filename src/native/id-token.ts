@@ -31,9 +31,17 @@ export class NativeIdTokenValidator {
     private readonly now: () => number,
   ) {
     this.jwks = createRemoteJWKSet(new URL(metadata.jwks_uri), {
-      [customFetch]: (url, options) => fetcher(url, {
-        ...options, cache: 'no-store', credentials: 'omit', redirect: 'error',
-      }),
+      [customFetch]: async (url, options) => {
+        try {
+          const response = await fetcher(url, {
+            ...options, cache: 'no-store', credentials: 'omit', redirect: 'error',
+          });
+          if (response.status !== 200) throw unavailableKeys();
+          return response;
+        } catch (cause) {
+          throw unavailableKeys(cause);
+        }
+      },
     });
   }
 
@@ -49,6 +57,12 @@ export class NativeIdTokenValidator {
         currentDate: new Date(this.now()),
       }));
     } catch (cause) {
+      const code = (cause as { code?: string } | null)?.code;
+      if (code === 'OIDC_JWKS_UNAVAILABLE' || code === 'ERR_JWKS_TIMEOUT'
+        || code === 'ERR_JWKS_NO_MATCHING_KEY' || code === 'ERR_JWKS_INVALID'
+        || cause instanceof SyntaxError) {
+        throw unavailableKeys(cause);
+      }
       throw new NativeAuthError('ID token validation failed.', 'OIDC_ID_TOKEN_INVALID', undefined, {
         cause,
       });
@@ -117,4 +131,8 @@ function publicIdentityClaims(claims: VerifiedIdTokenClaims): NativeIdTokenClaim
 
 function invalid(field: string): never {
   throw new NativeAuthError(`ID token ${field} was invalid.`, 'OIDC_ID_TOKEN_INVALID');
+}
+
+function unavailableKeys(cause?: unknown): NativeAuthError {
+  return new NativeAuthError('The sign-in verification keys are unavailable.', 'OIDC_JWKS_UNAVAILABLE', undefined, { cause });
 }

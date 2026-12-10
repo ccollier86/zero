@@ -46,21 +46,27 @@ export class NativeRuntimeLoader {
 
   async initialize(): Promise<void> {
     if (!this.initializePromise) {
-      this.initializePromise = this.initializeInternal()
+      const generation = this.lifecycle.capture();
+      const pending = this.initializeInternal(generation)
         .then(() => { this.initializedComplete = true; })
         .catch((error) => {
-          this.initializePromise = null;
-          this.initializedComplete = false;
           const authError = toNativeAuthError(error, 'NATIVE_INITIALIZE_FAILED');
-          this.state.setError(authError);
+          if (this.initializePromise === pending) {
+            this.initializePromise = null;
+            this.initializedComplete = false;
+            if (this.lifecycle.isCurrent(generation)) this.state.setError(authError);
+          }
           throw authError;
         });
+      this.initializePromise = pending;
     }
     await this.initializePromise;
   }
 
   async initializedRuntime(): Promise<NativeAuthRuntime> {
+    const generation = this.lifecycle.capture();
     const runtime = await this.runtime();
+    this.lifecycle.assertCurrent(generation);
     await this.initialize();
     return runtime;
   }
@@ -70,7 +76,7 @@ export class NativeRuntimeLoader {
     this.initializePromise = Promise.resolve();
   }
 
-  private async initializeInternal(): Promise<void> {
-    await (await this.runtime()).sessions.initialize();
+  private async initializeInternal(generation: number): Promise<void> {
+    await (await this.runtime()).sessions.initialize(generation);
   }
 }

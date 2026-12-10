@@ -4,6 +4,7 @@ import type {
   NativeCallbackAdapter,
   NativeCryptoAdapter,
   NativeFetch,
+  NativeRefreshProofSigner,
   NativeSecureVault,
   NativeSystemBrowser,
 } from './adapter-types';
@@ -56,6 +57,7 @@ export interface NativeAuthClientOptions {
   callbacks: NativeCallbackAdapter;
   fetch?: NativeFetch;
   crypto?: NativeCryptoAdapter;
+  refreshProofSigner?: NativeRefreshProofSigner;
   scopes?: NativeIdentityScope[];
   storageNamespace?: string;
   authorizationTimeoutMs?: number;
@@ -76,6 +78,11 @@ export interface NativeSignUpOptions {
 
 export type NativeAuthStateListener = (state: NativeAuthState) => void;
 
+export interface NativeAuthenticatedFetchOptions {
+  /** Send an unexpired, previously verified bearer without waiting for proactive refresh. */
+  useUnexpiredAccessToken?: boolean;
+}
+
 /** Public native client. Refresh tokens are intentionally never exposed. */
 export interface NativeAuthClient {
   readonly state: NativeAuthState;
@@ -88,7 +95,7 @@ export interface NativeAuthClient {
   switchTenant(tenantId: string): Promise<NativeAuthState>;
   getUser(): NativeIdTokenClaims | null;
   getAccessToken(): Promise<string | null>;
-  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+  fetch(input: RequestInfo | URL, init?: RequestInit, options?: NativeAuthenticatedFetchOptions): Promise<Response>;
   signOut(): Promise<void>;
   subscribe(listener: NativeAuthStateListener): () => void;
 }

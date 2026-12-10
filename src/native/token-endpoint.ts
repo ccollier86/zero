@@ -4,6 +4,7 @@ import type { NativeFetch } from './adapter-types';
 import { NativeAuthError } from './errors';
 import type { NativeOidcMetadata, NativeTokenSet } from './oidc-types';
 import type { NativeTenantListResult, NativeTenantSummary } from './client-types';
+import { credentialProofHeader, type NativeCredentialProof } from './refresh-proof';
 
 interface TokenClient {
   metadata: NativeOidcMetadata;
@@ -34,12 +35,14 @@ export async function refreshNativeTokens(
   client: TokenClient,
   refreshToken: string,
   signal?: AbortSignal,
+  proof?: NativeCredentialProof,
 ): Promise<NativeTokenSet> {
   const tokens = await requestTokens(client, {
     grant_type: 'refresh_token',
     refresh_token: refreshToken,
     client_id: client.clientId,
-  }, signal);
+    ...(proof?.binding.attemptId ? { refresh_attempt_id: proof.binding.attemptId } : {}),
+  }, signal, client.metadata.token_endpoint, proof);
   if (!tokens.refreshToken) {
     throw new NativeAuthError('Refresh response omitted token rotation.', 'OIDC_REFRESH_ROTATION_MISSING');
   }
@@ -51,12 +54,13 @@ export async function listNativeTenants(
   client: TokenClient,
   refreshToken: string,
   signal?: AbortSignal,
+  proof?: NativeCredentialProof,
 ): Promise<NativeTenantListResult> {
   const capability = requireTenantCapability(client.metadata);
   const response = await requestForm(client, capability.list_endpoint, {
     refresh_token: refreshToken,
     client_id: client.clientId,
-  }, signal);
+  }, signal, proof);
   const body = await response.json().catch(() => null) as Record<string, unknown> | null;
   if (!response.ok) throw tokenEndpointError(body, response.status);
   if (!body || (body.activeTenantId !== null && typeof body.activeTenantId !== 'string')
@@ -79,13 +83,14 @@ export async function switchNativeTenant(
   refreshToken: string,
   tenantId: string,
   signal?: AbortSignal,
+  proof?: NativeCredentialProof,
 ): Promise<NativeTokenSet> {
   const capability = requireTenantCapability(client.metadata);
   return requestTokens(client, {
     refresh_token: refreshToken,
     client_id: client.clientId,
     tenant_id: tenantId,
-  }, signal, capability.switch_endpoint);
+  }, signal, capability.switch_endpoint, proof);
 }
 
 async function requestTokens(
@@ -93,14 +98,20 @@ async function requestTokens(
   params: Record<string, string>,
   signal?: AbortSignal,
   endpoint = client.metadata.token_endpoint,
+  proof?: NativeCredentialProof,
 ): Promise<NativeTokenSet> {
-  const response = await requestForm(client, endpoint, params, signal);
+  const sentAt = proof?.signer?.now();
+  const response = await requestForm(client, endpoint, params, signal, proof);
   const body = await response.json().catch(() => null) as Record<string, unknown> | null;
   if (!response.ok) throw tokenEndpointError(body, response.status);
   if (!body || typeof body.access_token !== 'string' || !body.access_token
     || typeof body.expires_in !== 'number' || !Number.isFinite(body.expires_in)
     || body.expires_in <= 0 || String(body.token_type).toLowerCase() !== 'bearer') {
     throw new NativeAuthError('Token response was invalid.', 'OIDC_TOKEN_RESPONSE_INVALID');
+  }
+  const refreshTokenBinding = body.refresh_token_binding === 'dpop-v1' ? 'dpop-v1' : undefined;
+  if (Boolean(proof) !== Boolean(refreshTokenBinding)) {
+    throw new NativeAuthError('Token response did not confirm installation binding.', 'OIDC_REFRESH_BINDING_MISMATCH');
   }
   const activeTenant = body.active_tenant === undefined
     ? null
@@ -113,20 +124,30 @@ async function requestTokens(
     refreshToken: typeof body.refresh_token === 'string' ? body.refresh_token : '',
     idToken: typeof body.id_token === 'string' ? body.id_token : undefined,
     expiresIn: body.expires_in,
+    ...(sentAt === undefined ? {} : { accessExpiresAt: sentAt + body.expires_in * 1000 }),
+    ...(refreshTokenBinding ? { refreshTokenBinding } : {}),
     scope: typeof body.scope === 'string' ? body.scope : undefined,
     activeTenant,
   };
 }
 
-function requestForm(
+async function requestForm(
   client: TokenClient,
   endpoint: string,
   params: Record<string, string>,
   signal?: AbortSignal,
+  proof?: NativeCredentialProof,
 ): Promise<Response> {
+  const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' });
+  if (proof) {
+    headers.set('DPoP', await credentialProofHeader(proof, endpoint, params.refresh_token!, {
+      ...(params.refresh_attempt_id ? { refresh_attempt_id: params.refresh_attempt_id } : {}),
+      ...(params.tenant_id ? { tenant_id: params.tenant_id } : {}),
+    }, signal));
+  }
   return client.fetch(endpoint, {
     method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+    headers,
     body: new URLSearchParams(params),
     signal,
     cache: 'no-store',

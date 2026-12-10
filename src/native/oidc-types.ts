@@ -14,6 +14,9 @@ export interface NativeOidcMetadata {
   id_token_signing_alg_values_supported?: string[];
   token_endpoint_auth_methods_supported?: string[];
   authorization_response_iss_parameter_supported?: boolean;
+  native_refresh_recovery_supported?: boolean;
+  native_refresh_recovery_version?: number;
+  native_refresh_recovery_client_ids?: string[];
   zero_tenant_sessions?: {
     version: 1;
     list_endpoint: string;
@@ -44,6 +47,8 @@ export interface NativeTokenSet {
   refreshToken: string;
   idToken?: string;
   expiresIn: number;
+  accessExpiresAt?: number;
+  refreshTokenBinding?: 'dpop-v1';
   scope?: string;
   activeTenant?: import('./client-types').NativeTenantSummary | null;
 }
@@ -55,6 +60,13 @@ export interface NativeStoredSession {
   refreshToken: string;
   identity: NativeIdTokenClaims;
   activeTenant?: import('./client-types').NativeTenantSummary | null;
+  refreshRecovery?: NativeStoredRefreshRecovery;
+}
+
+/** The pending identifier is scoped to the refresh token in this same encrypted record. */
+export interface NativeStoredRefreshRecovery {
+  keyThumbprint: string;
+  attemptId?: string;
 }
 
 export interface NativePendingAuthorization {

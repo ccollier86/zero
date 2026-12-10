@@ -37,6 +37,13 @@ export interface NativeCryptoAdapter {
   sha256(value: Uint8Array): Promise<Uint8Array>;
 }
 
+/** Stable per-installation P-256 key. The private key stays in platform secure storage. */
+export interface NativeRefreshProofSigner {
+  publicKey(): Promise<{ kty: 'EC'; crv: 'P-256'; x: string; y: string }>;
+  /** Sign the JWS signing input with ES256 and return its 64-byte JOSE signature. */
+  sign(signingInput: Uint8Array): Promise<Uint8Array>;
+}
+
 /** Fetch contract injectable by native wrappers and deterministic tests. */
 export type NativeFetch = (
   input: RequestInfo | URL,

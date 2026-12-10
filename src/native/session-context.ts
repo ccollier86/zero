@@ -4,6 +4,7 @@ import type { NativeFetch } from './adapter-types';
 import type { NativeIdTokenValidator } from './id-token';
 import type { NativeLifecycle } from './lifecycle';
 import type { NativeOidcMetadata, NativeStoredSession } from './oidc-types';
+import type { NativeRefreshProof } from './refresh-proof';
 import type { NativeAuthStateStore } from './state-store';
 import type { NativeVaultStore } from './vault-store';
 
@@ -17,6 +18,7 @@ export interface NativeSessionContext {
   validator: NativeIdTokenValidator;
   lifecycle: NativeLifecycle;
   networkTimeoutMs: number;
+  refreshProof?: NativeRefreshProof;
 }
 
 export function storedSessionMatchesClient(
