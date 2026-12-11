@@ -240,6 +240,33 @@ maximum 4096 rotations/family and 10 active families/user/client. These are
 storage/abuse bounds, not a reason for an SDK to rotate on every API call.
 Serialize/adopt rotated tokens safely so races do not replay old refresh values.
 
+## Recover A Lost Native Rotation
+
+For clients with secure per-installation P-256 keys, configure
+`auth.nativeApps.refreshRecovery` on the server. Supply a persistent,
+server-only `encryptionKey` (32 random bytes in unpadded base64url),
+`clientIds` naming registered clients eligible to enroll, and, for
+app-managed devices, a synchronous `authorizeFamily({ownerUserId, familyId, clientId})`
+that accepts only the exact current installation. Do not make network calls
+inside this check. Keep the key stable across restarts and replicas. Do not
+send it to a client or include it in a public build. Removing eligibility
+does not convert a bound credential back into a bearer-only credential.
+
+In Zero's native client, `refreshProofSigner` supplies the public JWK and
+signs with the installation key (ES256, 64-byte JOSE format). Preserve
+the secure vault, key and pending attempt across restart. Recovery requires
+the same attempt and predecessor and a fresh proof. It returns the same
+successor for at most five minutes, capped by token expiry and live authority.
+An expired, revoked or superseded result cannot reauthorize a device.
+Keep the app's own entitlement and installation checks on protected traffic.
+
+For a latency-sensitive playback heartbeat, use
+`auth.fetch('/api/heartbeat', {}, { useUnexpiredAccessToken: true })`.
+This allows a still-valid bearer while a shared proactive rotation runs.
+It does not permit expired/rejected bearers or replay arbitrary writes.
+[Stupify upgrade and rehearsal](../../guides/stupify-auth-recovery.md)
+includes pairing, application lease and rollback checks.
+
 ## SDK Boundary
 
 Rust/Tauri and Chrome-extension SDKs are separately maintained packages;

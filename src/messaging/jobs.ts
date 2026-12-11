@@ -1,6 +1,7 @@
 /** Bounded short durable starts plus independent Torrent activities. Empty queues have no idle poll and no provider runs on a DB queue. */
 import type { ReactiveDB } from '../sync/reactive-db';
 import type { WorkflowService } from '../workflows/workflow-service';
+import { workflowDeferredStarts } from '../workflows/workflow-deferred-start-bridge';
 import type { StepContext } from '../workflows/types';
 import type { ServiceDataScope } from '../auth/service-data-scope';
 import { serviceDataScopeKey, trustedSystemServiceDataScope } from '../auth/service-data-scope';
@@ -18,7 +19,7 @@ export const ZERO_MESSAGING_JOBS = createZeroRuntimeServiceKey<MessagingJobs>('M
 export class MessagingJobs {
   private stopped = false;
   private workflow: WorkflowService | null = null;
-  private readonly pool: MessagingWorkPool;
+  private pool: MessagingWorkPool;
   private readonly pending = new Map<string, ServiceDataScope>();
   private readonly cursors = new Map<string, string>();
   private readonly rescan = new Set<string>();
@@ -34,10 +35,22 @@ export class MessagingJobs {
     this.assertOpen(); if (this.workflow) { if (this.workflow !== workflow) throw unavailable(); return; }
     this.workflow = workflow;
     this.removeWorkflow = this.deps.system.onChange(change => {
+      if (this.workflow !== workflow) return;
       if (change.table !== 'workflow_instances' || !change.row || !['completed', 'failed', 'cancelled'].includes(String(change.row.status))) return;
       for (const [key, value] of this.scheduled) if (value.workflowId === change.rowId) { this.scheduled.delete(key); this.wake(value.scope); }
     });
     for (const scope of this.deps.runtime.retainedScopes()) this.wake(scope);
+  }
+  /** Stop discovery immediately. WorkPool can reject a caller before the
+   * provider actually settles, so also await its physical callback barrier. */
+  async retire(workflow: WorkflowService): Promise<void> {
+    if (this.workflow !== workflow) return;
+    this.workflow = null;
+    clearTimeout(this.timer); this.timer = undefined;
+    this.removeWorkflow?.(); this.removeWorkflow = null;
+    this.scheduled.clear(); this.cursors.clear();
+    await Promise.all([this.pumping, this.pool.close()]);
+    if (!this.stopped) this.pool = new MessagingWorkPool(this.deps.config.jobConcurrency);
   }
   wake(scope: ServiceDataScope): void {
     if (this.stopped) return;
@@ -83,31 +96,37 @@ export class MessagingJobs {
   }
   private pump(): Promise<void> {
     if (this.pumping || this.stopped || !this.workflow) return this.pumping ?? Promise.resolve();
+    const workflow = this.workflow;
+    const check = () => {
+      this.assertOpen();
+      if (this.workflow !== workflow) throw unavailable();
+      workflowDeferredStarts(workflow).assertRuntimeCurrent();
+    };
     this.pumping = withoutLoggingAttribution(async () => {
       let failed = false;
-      while (!this.stopped && this.pending.size && this.scheduled.size < this.pool.capacity) {
+      while (!this.stopped && this.workflow === workflow && this.pending.size && this.scheduled.size < this.pool.capacity) {
         const [scopeId, scope] = this.pending.entries().next().value!;
         this.pending.delete(scopeId);
         try {
           const after = this.cursors.get(scopeId);
           if (!after) this.rescan.delete(scopeId);
-          const page = await this.deps.runtime.read<(MessagingJobRow & { workflow_id: string | null })[]>(scope, 'messaging.jobs.pending', { scopeId, ...(after ? { after } : {}), limit: 25 }, () => this.assertOpen());
+          const page = await this.deps.runtime.read<(MessagingJobRow & { workflow_id: string | null })[]>(scope, 'messaging.jobs.pending', { scopeId, ...(after ? { after } : {}), limit: 25 }, check);
           let processed = 0;
           for (const job of page) {
-            if (this.stopped || this.scheduled.size >= this.pool.capacity) break;
+            if (this.stopped || this.workflow !== workflow || this.scheduled.size >= this.pool.capacity) break;
             const key = scopeId + ':' + job.id; processed++;
             if (this.scheduled.has(key)) continue;
             if (job.workflow_id) {
-              const instance = this.workflow!.get(job.workflow_id, scope);
+              const instance = workflow.get(job.workflow_id, scope);
               if (instance && ['pending', 'running', 'paused'].includes(instance.status)) { this.scheduled.set(key, { scope, workflowId: job.workflow_id }); continue; }
-              await this.reconcileTerminal(scope, job, instance?.status ?? null); continue;
+              await this.reconcileTerminal(scope, job, instance?.status ?? null, check); continue;
             }
             this.scheduled.set(key, { scope, workflowId: null });
             try {
-              const started = await this.workflow!.enqueueAsSystemOnce(MESSAGING_JOB_WORKFLOW, { jobId: job.id }, { principal: MESSAGING_JOB_PRINCIPAL, reason: 'Execute accepted private messaging work', scope,
+              const started = await workflow.enqueueAsSystemOnce(MESSAGING_JOB_WORKFLOW, { jobId: job.id }, { principal: MESSAGING_JOB_PRINCIPAL, reason: 'Execute accepted private messaging work', scope,
                 idempotencyKey: 'messaging-job:' + messagingHash([scopeId, job.id, job.dispatch_generation]) });
               const scheduled = this.scheduled.get(key); if (scheduled) scheduled.workflowId = started.instanceId;
-              await this.deps.runtime.write(scope, 'messaging.job.dispatch', { scopeId, id: job.id, generation: job.dispatch_generation, workflowId: started.instanceId }, 'job-dispatch:' + messagingHash([scopeId, job.id, job.dispatch_generation]), () => this.assertOpen());
+              await this.deps.runtime.write(scope, 'messaging.job.dispatch', { scopeId, id: job.id, generation: job.dispatch_generation, workflowId: started.instanceId }, 'job-dispatch:' + messagingHash([scopeId, job.id, job.dispatch_generation]), check);
             } catch (failure) { this.scheduled.delete(key); throw failure; }
           }
           if (page.length === 25 || processed < page.length) { this.pending.set(scopeId, scope); if (processed) this.cursors.set(scopeId, page[processed - 1]!.id); }
@@ -124,8 +143,8 @@ export class MessagingJobs {
     });
     return this.pumping;
   }
-  private async reconcileTerminal(scope: ServiceDataScope, job: MessagingJobRow & { workflow_id?: string | null }, workflowStatus: string | null): Promise<void> {
-    const scopeId = serviceDataScopeKey(scope), nonce = 'reconcile_' + crypto.randomUUID(), check = () => this.assertOpen();
+  private async reconcileTerminal(scope: ServiceDataScope, job: MessagingJobRow & { workflow_id?: string | null }, workflowStatus: string | null, check: () => void): Promise<void> {
+    const scopeId = serviceDataScopeKey(scope), nonce = 'reconcile_' + crypto.randomUUID();
     if (job.kind === 'notification' && job.dispatch_generation < 2 && this.deps.config.notifications && this.deps.notifications && workflowStatus === 'failed' && job.workflow_id) {
       const source = await this.deps.runtime.read<MessagingNotificationContext>(scope, 'messaging.notification.context', { scopeId, id: job.id }, check);
       if (source.audiencePresent) {

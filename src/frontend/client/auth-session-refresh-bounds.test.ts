@@ -1,4 +1,5 @@
 /** Ordinary API/Sync refresh must never hold the shared credential lock forever. */
+import { syntheticKeys } from './auth-refresh.test-fixtures';
 import { afterEach, expect, test } from 'bun:test';
 import { AuthSessionController } from './auth-session';
 import { BrowserAuthCoordinator, type BrowserAuthCoordinationEnvironment } from './auth-browser-coordination';
@@ -23,7 +24,8 @@ function deferred<T>() { let resolve!: (value: T) => void; const promise = new P
 const rotated = () => Response.json({ accessToken: 'recovered-access', refreshToken: 'recovered-proof' });
 
 for (const mode of ['headers', 'body'] as const) test(`ordinary held ${mode} is bounded, preserves ambiguous proof, and admits recovery/logout afterward`, async () => {
-  const controller = await session(), gate = deferred<Response>(), body = deferred<unknown>();
+  const controller = await session({ storage: new MemoryStorage(), locks: null, createChannel: null,
+    refreshKeyStore: syntheticKeys() }), gate = deferred<Response>(), body = deferred<unknown>();
   let phase = 'held', signal: AbortSignal | undefined, sends = 0;
   mock((url, init) => {
     sends++;
@@ -32,14 +34,14 @@ for (const mode of ['headers', 'body'] as const) test(`ordinary held ${mode} is 
       if (mode === 'headers') return gate.promise;
       const response = rotated(); response.json = () => body.promise; return response;
     }
-    if (url.endsWith('/auth/refresh')) return rotated();
+    if (url.endsWith('/auth/refresh/v2')) return rotated();
     if (url.endsWith('/auth/me')) return Response.json(completionUser());
     return Response.json({ ok: true });
   });
   const first = controller.refresh(), duplicate = controller.refresh();
   expect(await first).toBe(false); expect(await duplicate).toBe(false);
-  expect(sends).toBe(1); expect(signal?.aborted).toBe(true);
-  expect(controller.hasRecoverableSession).toBe(true); expect(controller.refreshToken).toBe('original-proof');
+  expect(sends).toBe(2); expect(signal?.aborted).toBe(true);
+  expect(controller.hasRecoverableSession).toBe(true); expect(controller.refreshToken).toBeNull();
   expect(controller.isAuthenticated).toBe(true);
   phase = 'healthy';
   expect(await controller.recoverSession()).toEqual({ kind: 'authenticated' });
@@ -58,7 +60,7 @@ test('disposing an ordinary refresh cancels its request and refuses late credent
   const refresh = controller.refresh(); await reached.promise; controller.dispose();
   await expect(refresh).rejects.toMatchObject({ name: 'AbortError' }); expect(signal?.aborted).toBe(true);
   gate.resolve(rotated()); await Promise.resolve(); await Promise.resolve();
-  expect(controller.refreshToken).toBe('original-proof');
+  expect(controller.refreshToken).toBeNull();
 });
 
 test('retiring an ordinary refresh scope cancels its transport, without waiting for its deadline', async () => {
@@ -69,7 +71,7 @@ test('retiring an ordinary refresh scope cancels its transport, without waiting 
   await reached.promise; scope.abort();
   await expect(refresh).rejects.toMatchObject({ name: 'AbortError' }); expect(signal?.aborted).toBe(true);
   gate.resolve(rotated()); await Promise.resolve(); await Promise.resolve();
-  expect(controller.refreshToken).toBe('original-proof');
+  expect(controller.refreshToken).toBeNull();
 });
 
 test('timed-out ordinary lock admission cannot run its abandoned callback later', async () => {
@@ -101,23 +103,23 @@ class MemoryStorage implements Storage {
 }
 for (const route of ['refresh', 'me'] as const) for (const mode of ['headers', 'body'] as const) {
   test(`replacement-family ${route} held ${mode} releases the lock and recovers B without retaining A identity`, async () => {
-    const environment = { storage: new MemoryStorage(), locks: null, createChannel: null, addStorageListener: () => () => {} };
+    const environment = { storage: new MemoryStorage(), refreshKeyStore: syntheticKeys(), locks: null, createChannel: null, addStorageListener: () => () => {} };
     const controller = await session(environment), peer = new BrowserAuthCoordinator('http://ordinary-refresh-bounds.test', environment);
     peer.commitSession('replacement-proof', 'replacement-family', 'scope'); peer.dispose();
     const gate = deferred<Response>(), body = deferred<unknown>(); let phase = 'held', signal: AbortSignal | undefined;
     const b = completionUser('user-b');
     mock((url, init) => {
-      if (phase === 'held' && url.endsWith(`/auth/${route}`)) {
+      if (phase === 'held' && url.endsWith(route === 'refresh' ? '/auth/refresh/v2' : '/auth/me')) {
         signal = init.signal ?? undefined;
         if (mode === 'headers') return gate.promise;
         const response = Response.json({}); response.json = () => body.promise; return response;
       }
-      return url.endsWith('/auth/refresh') ? rotated() : Response.json(url.endsWith('/auth/me') ? b : { ok: true });
+      return url.endsWith('/auth/refresh/v2') ? rotated() : Response.json(url.endsWith('/auth/me') ? b : { ok: true });
     });
     await expect(controller.updateTokens('never-adopt-access', 'never-adopt-proof')).rejects.toMatchObject({ code: 'AUTH_SCOPE_SYNCHRONIZATION_REQUIRED' });
     expect(signal?.aborted).toBe(true); expect(controller.user).toBeNull(); expect(controller.activeTenant).toBeNull();
     expect(controller.hasRecoverableSession).toBe(true); expect(controller.isLoading).toBe(false);
-    expect(controller.refreshToken).toBe(route === 'refresh' ? 'replacement-proof' : 'recovered-proof');
+    expect(controller.refreshToken).toBe(route === 'refresh' ? null : 'recovered-proof');
     phase = 'healthy'; await controller.reconcileSession();
     expect(await controller.recoverSession()).toEqual({ kind: 'authenticated' }); expect(controller.user?.userId).toBe('user-b');
     gate.resolve(Response.json(route === 'refresh' ? { accessToken: 'late-access', refreshToken: 'late-proof' } : completionUser()));

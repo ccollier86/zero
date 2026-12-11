@@ -1,9 +1,8 @@
 /** Real cross-replica Sync invalidation over one file-backed SQLite database. */
 
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { ownedWorkerFixture } from '../workers/test-support/owned-fixture';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { Elysia } from 'elysia';
 import type { AuthRuntime } from '../auth/auth-runtime';
 import { createAuthPlugin } from '../auth/auth.plugin';
@@ -39,11 +38,13 @@ interface SyncConnection {
 }
 
 describe('Sync auth cross-replica invalidation', () => {
-  test('logout on one runtime promptly closes the exact session socket on another', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'zero-sync-auth-replica-'));
+  for (const reason of ['logout', 'refresh-replay'] as const) test(`${reason} on one runtime promptly closes the exact session socket on another`, async () => {
+    const owned = await ownedWorkerFixture('sync-auth-replica');
+    const directory = owned.root;
     const path = join(directory, 'shared.sqlite');
     const replicas: Replica[] = [];
     let connection: SyncConnection | null = null;
+    let independent: SyncConnection | undefined;
 
     try {
       const first = createReplica('authority-replica-a', path);
@@ -82,20 +83,32 @@ describe('Sync auth cross-replica invalidation', () => {
         (message) => message.type === 'sync.auth.ready',
       )).toEqual({ type: 'sync.auth.ready', authenticated: true });
 
+      if (reason === 'refresh-replay') {
+        const sibling = await requestJson(first.httpUrl, '/auth/login', {
+          username: 'replica-session-user', password: 'password123',
+        });
+        expect(sibling.status).toBe(200);
+        independent = await connectSync(second.syncUrl);
+        independent.ws.send(JSON.stringify({ type: 'sync.auth', token: sibling.body.accessToken }));
+        await independent.waitForMessage(message => message.type === 'sync.auth.ready');
+        expect((await requestJson(first.httpUrl, '/auth/refresh', { refreshToken })).status).toBe(200);
+      }
       const revisionBeforeLogout = second.auth.getTokenService()!
         .getAuthorityRevision();
       expect(revisionBeforeLogout).toBeNumber();
       const startedAt = performance.now();
-      const logout = await requestJson(first.httpUrl, '/auth/logout', {
-        refreshToken,
-      });
-      expect(logout).toMatchObject({ status: 200, body: { ok: true } });
+      if (reason === 'logout') {
+        const logout = await requestJson(first.httpUrl, '/auth/logout', { refreshToken });
+        expect(logout).toMatchObject({ status: 200, body: { ok: true } });
+      } else {
+        expect((await requestJson(first.httpUrl, '/auth/refresh', { refreshToken })).status).toBe(401);
+      }
 
       const revoked = first.auth.getAuthSessionService()!.store
         .getById(secondContext!.sessionId!);
       expect(revoked).toMatchObject({
         status: 'revoked',
-        revocationReason: 'logout',
+        revocationReason: reason,
       });
       expect(first.auth.getTokenService()!.getAuthorityRevision())
         .toBeGreaterThan(revisionBeforeLogout as number);
@@ -110,9 +123,11 @@ describe('Sync auth cross-replica invalidation', () => {
       // not ordinary bearer expiry (which can retain same-authority caches).
       expect(close.reason).toBe('Auth context changed');
       expect(requiresSyncCachePurge(close)).toBeTrue();
+      if (independent) expect(independent.ws.readyState).toBe(WebSocket.OPEN);
       await expect(second.auth.getTokenService()!.resolveAuthContext(accessToken))
         .resolves.toBeNull();
     } finally {
+      independent?.close();
       connection?.close();
       // The server initiated the tested close. Give Bun one event-loop turn to
       // finish its WebSocket close callback before stopping the listener.
@@ -125,12 +140,13 @@ describe('Sync auth cross-replica invalidation', () => {
         await replica.runtime.dispose();
         replica.db.dispose();
       }
-      await rm(directory, { recursive: true, force: true });
+      await owned.cleanup();
     }
   }, 20_000);
 
   test('authority changes on one runtime promptly revoke an ephemeral binding on another', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'zero-ephemeral-authority-replica-'));
+    const owned = await ownedWorkerFixture('ephemeral-authority-replica');
+    const directory = owned.root;
     const path = join(directory, 'shared.sqlite');
     const replicas: Replica[] = [];
     let connection: SyncConnection | null = null;
@@ -227,7 +243,7 @@ describe('Sync auth cross-replica invalidation', () => {
         await replica.runtime.dispose();
         replica.db.dispose();
       }
-      await rm(directory, { recursive: true, force: true });
+      await owned.cleanup();
     }
   }, 20_000);
 });

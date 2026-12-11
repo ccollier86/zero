@@ -7,6 +7,8 @@
  * base URL so two Zero apps on one origin cannot consume each other's session.
  */
 
+import type { PendingRefresh, RefreshKeyStore } from './auth-refresh-proof';
+
 const LEGACY_REFRESH_TOKEN_KEY = '__platform_refresh_token';
 const LEGACY_ADOPTION_KEY = '__zero_auth_legacy_adoption_v1';
 const RECORD_VERSION = 1;
@@ -23,6 +25,9 @@ export interface BrowserAuthCredentialRecord {
   refreshToken: string | null;
   scopeId: string | null;
   updatedAt: number;
+  /** Pending predecessors are never active credentials (including for tenants). */
+  pendingRefresh?: PendingRefresh | { version: 1 };
+  pendingPage?: true;
 }
 
 export interface BrowserAuthSignal {
@@ -68,6 +73,8 @@ export interface BrowserAuthCoordinationEnvironment {
   sleep?: (milliseconds: number) => Promise<void>;
   lockTimeoutMs?: number;
   leaseMs?: number;
+  /** @internal Synthetic browser key persistence for transport tests. */
+  refreshKeyStore?: RefreshKeyStore;
 }
 
 export interface BrowserAuthStorageKeys {
@@ -149,6 +156,7 @@ export class BrowserAuthCoordinator {
   private readonly removeStorageListener: (() => void) | null;
   private readonly channelListener: (event: MessageEvent<unknown>) => void;
   private memoryRecord: BrowserAuthCredentialRecord | null = null;
+  private assertLease?: () => void;
   private disposed = false;
 
   constructor(baseUrl: string, environment: BrowserAuthCoordinationEnvironment = {}) {
@@ -204,6 +212,47 @@ export class BrowserAuthCoordinator {
     return this.memoryRecord;
   }
 
+  /** Never trust an in-memory fallback at a rotation/dispatch boundary. */
+  assertCredential(record: BrowserAuthCredentialRecord): void {
+    this.assertOwnership();
+    const current = this.storage
+      ? parseCredentialRecord(this.storage.getItem(this.keys.credential))
+      : this.memoryRecord;
+    if (!current || JSON.stringify(record) !== JSON.stringify(current)) {
+      throw new BrowserAuthCoordinationError('Browser credential was replaced');
+    }
+  }
+
+  assertOwnership(): void {
+    if (this.disposed) throw new BrowserAuthCoordinationError('Browser auth coordinator is disposed');
+    this.assertLease?.();
+  }
+
+  /** Atomic, read-back-verified journal updates do not signal a new identity. */
+  quarantine(
+    current: BrowserAuthCredentialRecord,
+    pendingRefresh: NonNullable<BrowserAuthCredentialRecord['pendingRefresh']>,
+  ): BrowserAuthCredentialRecord {
+    if (!this.storage && pendingRefresh.version === 2) throw new BrowserAuthCoordinationError();
+    const record = { ...current, refreshToken: null, pendingRefresh };
+    this.replaceVerified(current, record);
+    return record;
+  }
+
+  finishPage(current: BrowserAuthCredentialRecord): void {
+    const { pendingPage, ...record } = current;
+    this.replaceVerified(current, record);
+  }
+
+  private replaceVerified(current: BrowserAuthCredentialRecord, record: BrowserAuthCredentialRecord): void {
+    this.assertCredential(current);
+    if (this.storage) {
+      this.storage.setItem(this.keys.credential, JSON.stringify(record));
+      this.assertCredential(record);
+    }
+    this.memoryRecord = record;
+  }
+
   /** Create a public-safe opaque id for one authorization scope. */
   createScopeId(): string {
     return this.randomId();
@@ -217,10 +266,17 @@ export class BrowserAuthCoordinator {
     refreshToken: string,
     scopeId: string,
     kind: Exclude<BrowserAuthSignalKind, 'logout'>,
+    rotation?: BrowserAuthCredentialRecord,
   ): BrowserAuthCredentialRecord {
+    this.assertOwnership();
     const record = this.nextRecord(refreshToken, scopeId);
-    this.memoryRecord = record;
-    safeStorageSet(this.storage, this.keys.credential, JSON.stringify(record));
+    if (rotation) {
+      if (rotation.pendingRefresh?.version === 2) record.pendingPage = true;
+      this.replaceVerified(rotation, record);
+    } else {
+      this.memoryRecord = record;
+      safeStorageSet(this.storage, this.keys.credential, JSON.stringify(record));
+    }
     this.publish({
       version: SIGNAL_VERSION,
       namespace: this.keys.namespace,
@@ -234,6 +290,7 @@ export class BrowserAuthCoordinator {
 
   /** Persist a revisioned tombstone so stale responses cannot resurrect it. */
   commitLogout(): BrowserAuthCredentialRecord {
+    this.assertOwnership();
     const record = this.nextRecord(null, null);
     this.memoryRecord = record;
     safeStorageSet(this.storage, this.keys.credential, JSON.stringify(record));
@@ -402,17 +459,29 @@ export class BrowserAuthCoordinator {
 
       if (!acquired) throw new BrowserAuthCoordinationError();
 
-      const heartbeat = setInterval(() => {
+      const readOwned = () => {
         const current = parseFallbackRecord(safeStorageGet(this.storage, ownKey));
-        if (!current || current.owner !== owner) return;
+        return current?.owner === owner && current.ticket === ticket
+          && current.phase === 'waiting' && current.expiresAt > this.now() ? current : null;
+      };
+      this.assertLease = () => {
+        if (!readOwned()) throw new BrowserAuthCoordinationError('Browser auth lease expired');
+      };
+      const heartbeat = setInterval(() => {
+        const current = readOwned();
+        if (!current) return; // A suspended owner must never revive an expired ticket.
         this.writeFallbackRecord(ownKey, {
           ...current,
           expiresAt: this.now() + this.leaseMs,
         });
-      }, Math.max(50, Math.floor(this.leaseMs / 3)));
+      }, Math.max(1, Math.floor(this.leaseMs / 3)));
       try {
-        return await operation();
+        this.assertOwnership();
+        const result = await operation();
+        this.assertOwnership();
+        return result;
       } finally {
+        this.assertLease = undefined;
         clearInterval(heartbeat);
       }
     } finally {
@@ -434,7 +503,7 @@ export class BrowserAuthCoordinator {
     if (!this.storage) return records;
     const now = this.now();
     try {
-      for (let index = 0; index < this.storage.length; index += 1) {
+      for (let index = this.storage.length - 1; index >= 0; index -= 1) {
         const key = this.storage.key(index);
         if (!key?.startsWith(this.keys.lockPrefix)) continue;
         const record = parseFallbackRecord(this.storage.getItem(key));
@@ -485,7 +554,10 @@ function parseCredentialRecord(raw: string | null): BrowserAuthCredentialRecord 
     || (record.refreshToken !== null && typeof record.refreshToken !== 'string')
     || (record.scopeId !== null && typeof record.scopeId !== 'string')
     || typeof record.updatedAt !== 'number') return null;
-  if ((record.refreshToken === null) !== (record.scopeId === null)) return null;
+  if (record.pendingRefresh !== undefined) {
+    if (!record.pendingRefresh || record.refreshToken !== null || !record.scopeId || record.pendingPage) return null;
+  } else if ((record.refreshToken === null) !== (record.scopeId === null)) return null;
+  if (record.pendingPage !== undefined && (record.pendingPage !== true || !record.refreshToken)) return null;
   return record as BrowserAuthCredentialRecord;
 }
 

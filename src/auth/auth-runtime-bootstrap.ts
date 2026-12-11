@@ -102,6 +102,7 @@ export async function bootstrapAuthRuntimeServices(
   );
   services.propertyService = new UserPropertyService(authConfig);
   services.userStore = new UserStore(config.db, {
+    refreshReplayPolicy: authConfig.refreshReplayPolicy,
     tenancyMode: authConfig.tenancy?.mode ?? 'single',
     auditService: services.auditService,
     emitCode,

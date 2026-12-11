@@ -130,7 +130,7 @@ export interface WorkflowServiceOptions {
   /** Durable single-owner lease configuration; defaults are production-safe. */
   runtimeOwnership?: WorkflowRuntimeOwnershipOptions;
   /** @internal Plugin-owner callback for retiring stale publication and jobs. */
-  onRuntimeOwnershipLost?: (error: WorkflowError) => void | Promise<void>;
+  onRuntimeOwnershipLost?: (error: WorkflowError, drained: Promise<boolean>) => void | Promise<void>;
 }
 
 /** Public mutation authority contract retained for WorkflowService callers. */
@@ -157,8 +157,8 @@ export class WorkflowService {
   private readonly systemEventDeliveries: WorkflowSystemEventDeliveryCoordinator;
   private readonly idempotentStarts: WorkflowIdempotentStartCoordinator;
   private readonly ownerLease: WorkflowRuntimeOwnerLease;
-  private readonly onRuntimeOwnershipLost:
-    ((error: WorkflowError) => void | Promise<void>) | null;
+  private readonly onRuntimeOwnershipLost: WorkflowServiceOptions['onRuntimeOwnershipLost'];
+  private ownershipDrain: Promise<boolean> | null = null;
   private disposed = false;
   private disposalPromise: Promise<void> | null = null;
 
@@ -174,7 +174,7 @@ export class WorkflowService {
       ? modeOrOptions
       : options.tenancyMode ?? 'single';
     const clock = options.clock ?? systemClock;
-    this.onRuntimeOwnershipLost = options.onRuntimeOwnershipLost ?? null;
+    this.onRuntimeOwnershipLost = options.onRuntimeOwnershipLost;
     this.observability = options.observability ?? createWorkflowObservability(db);
     this.ownerLease = new WorkflowRuntimeOwnerLease(
       db,
@@ -628,6 +628,11 @@ export class WorkflowService {
     this.disposed = true;
     this.frontier.stop();
     this.disposalPromise = (async () => {
+      if (this.ownershipDrain) {
+        await this.ownershipDrain;
+        this.ownerLease.release();
+        return;
+      }
       const failures: unknown[] = [];
       try {
         if (this.ownerLease.isCurrent()) await this.lifecycle.dispose();
@@ -725,20 +730,24 @@ export class WorkflowService {
   private quiesceAfterOwnershipLoss(error: WorkflowError): void {
     if (this.disposed) return;
     this.frontier.stop();
+    const drain = Promise.withResolvers<boolean>();
+    this.ownershipDrain = drain.promise;
     let ownerQuiescence: Promise<unknown>;
     try {
       // Run the callback prefix synchronously so stale publication and
       // scheduler jobs disappear before the losing operation returns.
-      ownerQuiescence = Promise.resolve(this.onRuntimeOwnershipLost?.(error));
+      ownerQuiescence = Promise.resolve(this.onRuntimeOwnershipLost?.(error, drain.promise));
     } catch (callbackError) {
       ownerQuiescence = Promise.reject(callbackError);
     }
+    // The owner can await this drain before reacquiring. Never include the
+    // owner's callback in its own barrier or rerun disposal on a stale owner.
     void Promise.allSettled([
-      this.lifecycle.disposeWithoutPersistence(),
+      this.lifecycle.disposeWithoutPersistence(true),
       this.frontier.drain(),
-      this.graph.dispose(),
-      ownerQuiescence,
+      this.graph.dispose(true),
     ]).then((settlements) => {
+      drain.resolve(settlements.every(result => result.status === 'fulfilled'));
       for (const settlement of settlements) {
         if (settlement.status === 'rejected') {
           this.observability.emitNow(OBS_CODES.WORKFLOW_ADVANCE_FAILED, {
@@ -747,6 +756,12 @@ export class WorkflowService {
           });
         }
       }
+    });
+    void ownerQuiescence.catch(reason => {
+      this.observability.emitNow(OBS_CODES.WORKFLOW_ADVANCE_FAILED, {
+        error: reason,
+        metadata: { phase: 'ownership-loss-callback', cause: error.code },
+      });
     });
   }
 }

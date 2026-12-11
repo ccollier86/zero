@@ -19,6 +19,7 @@ export function createWorkflowSchedulerOwner(
 ): WorkflowSchedulerOwner {
   let ownsRetryJob = false;
   let ownsTimeoutJob = false;
+  let callbacks: { retry: () => Promise<void>; timeout: () => Promise<void> } | null = null;
   let ownedScheduler: SchedulerService | null = null;
 
   const stop = (): void => {
@@ -29,14 +30,14 @@ export function createWorkflowSchedulerOwner(
     const failures: unknown[] = [];
     if (ownsRetryJob) {
       try {
-        scheduler?.unregister(RETRY_JOB);
+        scheduler?.unregister(RETRY_JOB, callbacks!.retry);
       } catch (error) {
         failures.push(error);
       }
     }
     if (ownsTimeoutJob) {
       try {
-        scheduler?.unregister(TIMEOUT_JOB);
+        scheduler?.unregister(TIMEOUT_JOB, callbacks!.timeout);
       } catch (error) {
         failures.push(error);
       }
@@ -44,6 +45,7 @@ export function createWorkflowSchedulerOwner(
     ownsRetryJob = false;
     ownsTimeoutJob = false;
     ownedScheduler = null;
+    callbacks = null;
     throwFailures(failures, 'Workflow scheduler cleanup failed');
   };
 
@@ -64,18 +66,24 @@ export function createWorkflowSchedulerOwner(
       );
     }
     ownedScheduler = scheduler;
+    // A queued tick from the retired pair must not call a successor service.
+    const pair = {
+      retry: async () => { if (callbacks === pair) await getService()?.pollRetries(); },
+      timeout: async () => { if (callbacks === pair) getService()?.pollTimeouts(); },
+    };
+    callbacks = pair;
 
     try {
       scheduler.register({
         name: RETRY_JOB,
         pattern: '* * * * *',
-        run: async () => { await getService()?.pollRetries(); },
+        run: pair.retry,
       });
       ownsRetryJob = true;
       scheduler.register({
         name: TIMEOUT_JOB,
         pattern: '* * * * *',
-        run: async () => { await getService()?.pollTimeouts(); },
+        run: pair.timeout,
       });
       ownsTimeoutJob = true;
     } catch (error) {

@@ -42,6 +42,7 @@ export const WORKFLOW_UNSCOPED_SERVICES = new Set<PropertyKey>([
 
 const MULTI_TENANT_UNSAFE_AUTH_SERVICES = new Set<PropertyKey>([
   'nativeSessions',
+  'assistedDeviceIssuer',
   'roles',
   'roleService',
   'store',

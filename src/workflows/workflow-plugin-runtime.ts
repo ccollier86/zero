@@ -5,6 +5,7 @@
  * recovery, and teardown drains execution before its database/runtime owner.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AuthMiddlewareAuthorizationOptions } from '../auth/auth.middleware';
 import {
   getAuthRequestCredentialResolver,
@@ -45,6 +46,10 @@ import { createWorkflowSchedulerOwner } from './workflow-scheduler-owner';
 import { defineWorkflowTables } from './workflow-schema';
 import { assertNoLegacyWorkflowMigrationHold } from './workflow-legacy-migration-boundary';
 import { WorkflowService } from './workflow-service';
+import { workflowDeferredStarts } from './workflow-deferred-start-bridge';
+import { resolveWorkflowShutdownGraceMs } from './workflow-shutdown-policy';
+import { reacquireWorkflowOwner, withinRecoveryGrace, ZERO_WORKFLOW_READINESS, type WorkflowReadiness } from './workflow-owner-recovery';
+import type { WorkflowRuntimeOwnershipOptions } from './workflow-runtime-owner-lease';
 import {
   createWorkflowObservability,
   type WorkflowObservability,
@@ -80,7 +85,11 @@ export interface WorkflowPluginConfig {
   onServiceCreated?: (service: WorkflowService) => void;
 }
 
-export type WorkflowPluginLifecycleOptions =
+export type WorkflowPluginLifecycleOptions = {
+  /** Internal app bindings and a deterministic owner clock for lifecycle tests. */
+  onServiceRetired?: (service: WorkflowService) => Promise<void>;
+  runtimeOwnership?: WorkflowRuntimeOwnershipOptions;
+} & (
   | {
       managedStartup?: false;
       onInitializerCreated?: (initialize: () => Promise<void>) => void;
@@ -92,7 +101,7 @@ export type WorkflowPluginLifecycleOptions =
       onInitializerCreated: (initialize: () => Promise<void>) => void;
       onStopCreated?: (stop: () => Promise<void>) => void;
       onServiceCreated?: (service: WorkflowService) => void;
-    };
+    });
 
 export interface WorkflowPluginRuntimeOwner {
   readonly registry: WorkflowRegistry;
@@ -174,9 +183,25 @@ export function createWorkflowPluginRuntimeOwner(
   let startingService: WorkflowService | null = null;
   let lostService: WorkflowService | null = null;
   let initializePromise: Promise<void> | null = null;
+  let recoveryTask: Promise<void> | null = null;
   let stopPromise: Promise<void> | null = null;
   let stopped = false;
   let lifecycleStarted = false;
+  let state: WorkflowReadiness = 'not-ready';
+  const shutdown = new AbortController();
+  // A lease fence can trip in a rollback-only transaction or request audit
+  // lifetime. Never inherit either context into the supervisor or heartbeat.
+  const inOwnerContext = AsyncLocalStorage.snapshot();
+  const readiness = (): WorkflowReadiness => {
+    if (state !== 'ready') return state;
+    if (!service) return 'not-ready';
+    try {
+      workflowDeferredStarts(service).assertRuntimeCurrent();
+      return 'ready';
+    } catch {
+      return state === 'ready' ? 'not-ready' : state;
+    }
+  };
   let runtimeCleanupRegistration: (() => void) | null = null;
   const disposalByService = new WeakMap<WorkflowService, Promise<void>>();
   const scheduler = createWorkflowSchedulerOwner(
@@ -193,29 +218,40 @@ export function createWorkflowPluginRuntimeOwner(
   };
   const unpublishOwner = publishWorkflowRuntimeOwner(publishedOwner);
   config.runtime?.set(ZERO_WORKFLOW_REGISTRY, registry);
+  config.runtime?.set(ZERO_WORKFLOW_READINESS, readiness);
 
-  const retireLostService = (target: WorkflowService, error: WorkflowError): void => {
+  const retireLostService = (target: WorkflowService, drained: Promise<boolean>): void => {
     if (service !== target && startingService !== target) return;
+    const replace = !stopped && service === target && state === 'ready';
     if (service === target) service = null;
     if (startingService === target) startingService = null;
     lostService = target;
-    lifecycleStarted = false;
+    state = 'recovering';
     if (publishedOwner.service === target) publishedOwner.service = null;
     config.runtime?.clear(ZERO_WORKFLOW_SERVICE, target);
-    try {
-      // The scheduler owner unregisters only the jobs it installed on its
-      // captured scheduler, so a separately composed replacement is untouched.
-      scheduler.stop();
-    } catch (cleanupError) {
-      observability.emitNow(OBS_CODES.APP_LIFECYCLE_FAILED, {
-        error: cleanupError,
-        metadata: {
-          phase: 'ownership-loss',
-          plugin: 'workflows',
-          cause: error.code,
-        },
-      });
-    }
+    // Loss during startup is already owned by that generation's failure path.
+    if (!replace) return;
+    recoveryTask = inOwnerContext(async () => {
+      try {
+        const grace = resolveWorkflowShutdownGraceMs(config.shutdownGraceMs);
+        const detached = Promise.all([
+          (async () => scheduler.stop())(),
+          lifecycleOptions.onServiceRetired?.(target),
+          drained,
+        ]);
+        const [, , safe] = await withinRecoveryGrace(detached, grace, shutdown.signal);
+        if (!safe) throw new WorkflowError('Workflow attempts did not drain', 'WORKFLOW_DRAINING', 503);
+        await disposeOnce(target);
+        if (lostService === target) lostService = null;
+        await reacquireWorkflowOwner(shutdown.signal, () => initializeGeneration(true));
+      } catch (error) {
+        if (stopped) return;
+        state = 'restart-required';
+        observability.emitNow(OBS_CODES.WORKFLOWS_RECOVERY_FAILED, {
+          error, metadata: { phase: 'restart-required' },
+        });
+      }
+    });
   };
 
   const hideOwner = (expectedService: WorkflowService | null = null): void => {
@@ -225,6 +261,7 @@ export function createWorkflowPluginRuntimeOwner(
       config.runtime?.clear(ZERO_WORKFLOW_SERVICE, expectedService);
     }
     config.runtime?.clear(ZERO_WORKFLOW_REGISTRY, registry);
+    config.runtime?.clear(ZERO_WORKFLOW_READINESS, readiness);
     unpublishOwner();
   };
 
@@ -251,7 +288,7 @@ export function createWorkflowPluginRuntimeOwner(
   };
 
   const assertStarting = (): void => {
-    if (stopped) {
+    if (stopped || (config.runtime && config.runtime.get(ZERO_WORKFLOW_REGISTRY) !== registry)) {
       throw new WorkflowError(
         'Workflow service stopped during startup',
         'WORKFLOW_STARTUP_FAILED',
@@ -270,13 +307,21 @@ export function createWorkflowPluginRuntimeOwner(
       ));
     }
 
+    initializePromise = initializeGeneration(false);
+    void initializePromise.catch(() => undefined);
+    return initializePromise;
+  };
+
+  const initializeGeneration = async (replacing: boolean): Promise<void> => {
     let created: WorkflowService | null = null;
     let startupPhase = 'registration';
-    initializePromise = (async () => {
+    try {
       await registration;
       assertStarting();
       startupPhase = 'auth-readiness';
-      await config.ensureAuthReady?.();
+      const auth = config.ensureAuthReady?.();
+      if (replacing && auth) await withinRecoveryGrace(auth, resolveWorkflowShutdownGraceMs(config.shutdownGraceMs), shutdown.signal);
+      else await auth;
       assertStarting();
 
       const tokens = getWorkflowTokenService();
@@ -312,7 +357,8 @@ export function createWorkflowPluginRuntimeOwner(
         authorityProvider,
         serviceProvider: config.executionServices ?? null,
         observability,
-        onRuntimeOwnershipLost: (error) => retireLostService(recoveringService, error),
+        runtimeOwnership: lifecycleOptions.runtimeOwnership,
+        onRuntimeOwnershipLost: (_error, drained) => retireLostService(recoveringService, drained),
       });
       created = recoveringService;
       startingService = recoveringService;
@@ -323,14 +369,16 @@ export function createWorkflowPluginRuntimeOwner(
         recovered = await recoveringService.recoverInFlight(() => {
           publicationStarted = true;
           assertStarting();
+          if (replacing && lifecycleStarted) scheduler.start();
           service = recoveringService;
           startingService = null;
           publishedOwner.service = recoveringService;
           config.runtime?.set(ZERO_WORKFLOW_SERVICE, recoveringService);
           try {
-            config.onServiceCreated?.(recoveringService);
             lifecycleOptions.onServiceCreated?.(recoveringService);
+            config.onServiceCreated?.(recoveringService);
             assertStarting();
+            workflowDeferredStarts(recoveringService).assertRuntimeCurrent();
             publicationCompleted = true;
           } catch (error) {
             config.runtime?.clear(ZERO_WORKFLOW_SERVICE, recoveringService);
@@ -351,18 +399,34 @@ export function createWorkflowPluginRuntimeOwner(
         throw error;
       }
       assertStarting();
+      workflowDeferredStarts(recoveringService).assertRuntimeCurrent();
+      state = 'ready';
       if (recovered > 0) {
         observability.emitNow(OBS_CODES.WORKFLOWS_RECOVERED, { metadata: { recovered } });
       }
       observability.emitNow(OBS_CODES.WORKFLOWS_INITIALIZED);
-    })().catch(async (error) => {
+    } catch (error) {
+      if (replacing && !created) throw error;
       const failedService = service ?? startingService ?? created;
       service = null;
       startingService = null;
-      lifecycleStarted = false;
-      hideOwner(failedService);
+      if (!replacing) {
+        lifecycleStarted = false;
+        hideOwner(failedService);
+      } else {
+        publishedOwner.service = null;
+        if (failedService) config.runtime?.clear(ZERO_WORKFLOW_SERVICE, failedService);
+      }
       const failures: unknown[] = [error];
       if (failedService) {
+        try {
+          const retiring = lifecycleOptions.onServiceRetired?.(failedService);
+          if (retiring && replacing) {
+            await withinRecoveryGrace(retiring, resolveWorkflowShutdownGraceMs(config.shutdownGraceMs), shutdown.signal);
+          } else await retiring;
+        } catch (retirementError) {
+          failures.push(retirementError);
+        }
         try {
           await disposeOnce(failedService);
         } catch (disposeError) {
@@ -385,15 +449,17 @@ export function createWorkflowPluginRuntimeOwner(
         error: failure,
         metadata: { phase: startupPhase },
       });
+      // Never retry after recovery may have dispatched physical work.
+      if (replacing) throw new AggregateError(failures, 'Workflow replacement failed');
       throw workflowStartupError(failure);
-    });
-    void initializePromise.catch(() => undefined);
-    return initializePromise;
+    }
   };
 
   function stop(): Promise<void> {
     if (stopPromise) return stopPromise;
     stopped = true;
+    shutdown.abort();
+    state = 'not-ready';
     lifecycleStarted = false;
     stopPromise = (async () => {
       const failures: unknown[] = [];
@@ -416,6 +482,13 @@ export function createWorkflowPluginRuntimeOwner(
         for (const settlement of settlements) {
           if (settlement.status === 'rejected') failures.push(settlement.reason);
         }
+      }
+      // Cancellation interrupts backoff and Guardian admission. A candidate
+      // that already acquired must finish its own rollback before DB teardown.
+      try {
+        await recoveryTask;
+      } catch (error) {
+        failures.push(error);
       }
       runtimeCleanupRegistration?.();
       runtimeCleanupRegistration = null;
@@ -448,7 +521,7 @@ export function createWorkflowPluginRuntimeOwner(
   }
 
   const initializeForRequest = async (): Promise<void> => {
-    if (!lifecycleStarted || stopped) {
+    if (!lifecycleStarted || stopped || state === 'recovering' || state === 'restart-required') {
       throw new WorkflowError(
         'Workflow service is not available',
         'WORKFLOW_NOT_READY',
@@ -471,7 +544,8 @@ export function createWorkflowPluginRuntimeOwner(
 
   const start = async (): Promise<void> => {
     try {
-      scheduler.start();
+      assertStarting();
+      if (state !== 'recovering' && state !== 'restart-required') scheduler.start();
       lifecycleStarted = true;
     } catch (error) {
       observability.emitNow(OBS_CODES.WORKFLOWS_STARTUP_FAILED, {

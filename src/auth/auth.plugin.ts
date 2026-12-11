@@ -297,6 +297,7 @@ export function createAuthPlugin(config: AuthPluginConfig) {
       };
     })
     .use(createAuthSessionPlugin({
+      webOrigin: config.webOrigin,
       getUserStore,
       getTokenService,
       getPropertyService,
@@ -495,6 +496,7 @@ function authBehaviorConfig(config: AuthPluginConfig): AuthBehaviorConfig {
     refreshTokenTTL: _refreshTokenTTL,
     nativeIssuer: _nativeIssuer,
     nativeAudience: _nativeAudience,
+    webOrigin: _webOrigin,
     loginPath: _loginPath,
     registrationPath: _registrationPath,
     profileSchemaInstallAllowed: _profileSchemaInstallAllowed,

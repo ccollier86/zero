@@ -20,6 +20,8 @@ import { watchJobSchedules } from './watch';
 interface ServiceOptions {
   readonly config: ResolvedJobsConfig;
   readonly runtime: JobsRuntime;
+  /** Managed composition retains persistence across Torrent generations. */
+  readonly sharedRuntime?: boolean;
   readonly bridge: WorkflowDeferredStartBridge;
   readonly now?: () => number;
   readonly onFailure?: (stage: 'scope' | 'dispatch' | 'completion', code: string) => void;
@@ -47,7 +49,11 @@ export class JobsService {
     if (this.closeTask) return this.closeTask;
     this.abort.abort(new JobsError('JOBS_NOT_READY'));
     this.closeTask = (async () => {
-      try { await this.runner.close(); } finally { try { await this.gate.close(); } finally { await this.options.runtime.close(); } }
+      try { await this.runner.close(); } finally {
+        try { await this.gate.close(); } finally {
+          if (!this.options.sharedRuntime) await this.options.runtime.close();
+        }
+      }
     })();
     return this.closeTask;
   }

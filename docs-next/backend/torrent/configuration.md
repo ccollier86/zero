@@ -67,7 +67,10 @@ export const config = {
 ```
 
 onServiceCreated(service) is a synchronous app-local binding seam after recovery.
-Throwing aborts publication/rolls startup back. Do not store compatibility
+In this source update, registration runs once, but this callback runs for
+each recovered generation. Replace the previous reference and subscriptions;
+an earlier service stays fenced. Throwing aborts publication/rolls startup back
+or leaves [in-place recovery](./recovery.md) restart-required. Do not store compatibility
 process-global getters as if they selected the current request's app.
 
 All Torrent tables—including private coordination/memory/version state—belong

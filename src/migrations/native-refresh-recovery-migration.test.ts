@@ -6,8 +6,8 @@ import { Migrator } from './migrator';
 test('migration 052 preserves legacy credentials and an older registry fails closed', () => {
   const db = new Database(':memory:');
   const config = { database: db, dbPath: ':memory:', createBackups: false, log: () => undefined };
-  const current = new Migrator({ ...config, migrations });
-  const previous = new Migrator({ ...config, migrations: migrations.filter(entry => entry.version !== '052') });
+  const current = new Migrator({ ...config, migrations: migrations.filter(entry => entry.version <= '052') });
+  const previous = new Migrator({ ...config, migrations: migrations.filter(entry => entry.version < '052') });
   try {
     previous.run();
     db.run(`INSERT INTO users (user_id, username, email, role, status, created_at)
@@ -20,6 +20,20 @@ test('migration 052 preserves legacy credentials and an older registry fails clo
     expect(db.query('SELECT * FROM _auth_native_sessions').all()).toEqual(before);
     expect(db.query('SELECT * FROM _auth_native_refresh_receipts').all()).toEqual([]);
     expect(() => previous.run()).toThrow('unknown applied migration 052');
+    const candidate = new Migrator({ ...config, migrations });
+    try {
+      db.run(`INSERT INTO _refresh_tokens (token_id,user_id,token_hash,expires_at,created_at)
+        VALUES ('web','legacy-user','synthetic-hash',3600000,1)`);
+      const webBefore = db.query('SELECT * FROM _refresh_tokens').all();
+      expect(candidate.run()).toEqual(['053']);
+      expect(candidate.run()).toEqual([]);
+      expect(db.query('SELECT * FROM _refresh_tokens').all()).toEqual(webBefore);
+      expect(db.query('SELECT * FROM _auth_web_lineage').all()).toEqual([]);
+      expect(db.query('SELECT * FROM _auth_native_sessions').all()).toEqual(before);
+      expect(() => current.run()).toThrow('unknown applied migration 053');
+    } finally {
+      candidate.dispose();
+    }
   } finally {
     previous.dispose();
     current.dispose();

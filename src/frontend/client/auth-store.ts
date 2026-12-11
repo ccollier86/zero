@@ -109,7 +109,7 @@ export function createAuthStore() {
         context: AuthStoreContext,
         event: {
           accessToken: string;
-          refreshToken: string;
+          refreshToken: string | null;
           activeTenant?: AuthTenantSummary;
         },
       ): AuthStoreContext => ({

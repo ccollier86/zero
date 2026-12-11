@@ -5,7 +5,7 @@ import { withAuthCommitAdmission } from './auth-commit-admission';
 import {
   revokeAndClearPageSessionCookie,
   resolvePageSessionCookie,
-  syncPageSessionCookie,
+  setPageSessionCookie,
 } from './page-session';
 import {
   requireSessionTokenService,
@@ -17,6 +17,24 @@ import { authAuditRequestFromRequest } from './auth-audit-service';
 
 export function createAuthSessionTokenPlugin(config: AuthSessionPluginConfig) {
   return new Elysia({ name: 'auth-session-token' })
+    .post('/refresh/v2', async ({ body, request }) => {
+      const url = new URL(request.url);
+      const endpoint = config.webOrigin
+        ? new URL(url.pathname, config.webOrigin).href : url.href;
+      const tokens = requireSessionTokenService(config);
+      const result = await tokens.rotateWebRefreshRequest(body, endpoint);
+      if (!result) throw invalidRefresh();
+      // The response may arrive later than a new login. Never send Set-Cookie
+      // until the SDK has durably installed this particular successor.
+      return { ...result, ...resolveRefreshedTenant(config, result.refreshToken) };
+    }, { body: t.Object({
+      refreshToken: authTokenSchema, attemptId: t.String({ minLength: 36, maxLength: 36 }),
+      proof: t.String({ minLength: 1, maxLength: 2048 }),
+    }) })
+    .post('/refresh/page', async ({ body, request, set }) => {
+      await setPageSessionCookie(set, request, requireSessionTokenService(config), body.refreshToken, 'renew');
+      return { ok: true };
+    }, { body: t.Object({ refreshToken: authTokenSchema }) })
     .post(
       '/refresh',
       async ({ body, request, set }) => {
@@ -24,18 +42,13 @@ export function createAuthSessionTokenPlugin(config: AuthSessionPluginConfig) {
         // Capture legacy ownership while its exact refresh proof is still live.
         await resolvePageSessionCookie(request, tokens);
         const result = await tokens.rotateRefreshToken(body.refreshToken);
-        if (!result) {
-          await revokeAndClearPageSessionCookie(set, request, tokens);
-          throw new AuthError(
-            'Invalid or expired refresh token', 'INVALID_REFRESH_TOKEN', 401
-          );
-        }
+        if (!result) throw invalidRefresh();
         const response = {
           accessToken: result.accessToken,
           refreshToken: result.refreshToken,
           ...resolveRefreshedTenant(config, result.refreshToken),
         };
-        await syncPageSessionCookie(set, request, tokens, response);
+        await setPageSessionCookie(set, request, tokens, response.refreshToken, 'legacy-refresh');
         return response;
       },
       { body: t.Object({ refreshToken: authTokenSchema }) }
@@ -63,6 +76,10 @@ export function createAuthSessionTokenPlugin(config: AuthSessionPluginConfig) {
     );
 }
 
+function invalidRefresh() {
+  return new AuthError('Invalid or expired refresh token', 'INVALID_REFRESH_TOKEN', 401);
+}
+
 function resolveRefreshedTenant(
   config: AuthSessionPluginConfig,
   refreshToken: string,
@@ -72,16 +89,5 @@ function resolveRefreshedTenant(
   if (!tenantSessions) {
     throw new AuthError('Auth not initialized', 'AUTH_NOT_READY', 503);
   }
-  const current = tenantSessions.resolveTenantList(refreshToken);
-  const activeTenant = current.tenants.find(
-    (tenant) => tenant.tenantId === current.activeTenantId,
-  );
-  if (!activeTenant) {
-    throw new AuthError(
-      'Current tenant session is no longer available',
-      'TENANT_SELECTION_INVALID',
-      403,
-    );
-  }
-  return { activeTenant };
+  return { activeTenant: tenantSessions.issuedTenant(refreshToken) };
 }

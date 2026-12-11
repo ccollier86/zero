@@ -1,3 +1,4 @@
+import { syntheticKeys } from './auth-refresh.test-fixtures';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { AuthClient, type AuthAuthorizationScopeLifecycle } from './auth-client';
 import {
@@ -19,6 +20,208 @@ afterEach(() => {
 });
 
 describe('explicit browser session recovery', () => {
+  for (const failure of ['stalled', 'conflict'] as const) {
+    test(`a ${failure} page renewal keeps the successor and never rotates or logs out its ambient parent`, async () => {
+      const fixture = seeded(), calls: string[] = [], pages: unknown[] = [];
+      let held = true;
+      const gate = deferred<Response>();
+      globalThis.fetch = (async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        calls.push(path);
+        if (path === '/auth/refresh/v2') return refreshed();
+        if (path === '/auth/refresh/page') {
+          pages.push({ body: JSON.parse(String(init?.body)), record: fixture.credential() });
+          if (held) return failure === 'stalled' ? gate.promise : Response.json({}, { status: 409 });
+          return Response.json({ ok: true });
+        }
+        return Response.json(user());
+      }) as typeof fetch;
+      const controller = new AuthSessionController(baseUrl, {
+        coordination: fixture.environment, recoveryRequestTimeoutMs: 40,
+      });
+      controllers.push(controller);
+      await waitFor(() => !controller.isRestoring);
+      expect(controller.user).toBeNull();
+      expect(controller.requiresRefreshRecovery).toBe(true);
+      expect(fixture.credential()).toMatchObject({ refreshToken: 'rotated-refresh', pendingPage: true });
+      held = false;
+      expect(await controller.recoverSession()).toEqual({ kind: 'authenticated' });
+      gate.resolve(Response.json({}, { status: 409 }));
+      await Promise.resolve();
+      expect(calls).toEqual(['/auth/refresh/v2', '/auth/refresh/page', '/auth/refresh/page', '/auth/me']);
+      for (const page of pages) expect(page).toMatchObject({
+        body: { refreshToken: 'rotated-refresh' },
+        record: { revision: 2, refreshToken: 'rotated-refresh', pendingPage: true },
+      });
+      expect(controller.requiresRefreshRecovery).toBe(false);
+      expect(fixture.credential()).not.toHaveProperty('pendingPage');
+    });
+  }
+
+  for (const change of ['expired-lease', 'lost-lease', 'replaced-journal'] as const) {
+    test(`${change} while reading a body fences the result and page write`, async () => {
+      const fixture = seeded();
+      const keys = getBrowserAuthStorageKeys(baseUrl);
+      let now = 1_000;
+      const storage = fixture.environment.storage!;
+      const calls: string[] = [];
+      globalThis.fetch = (async input => {
+        calls.push(new URL(String(input)).pathname);
+        const response = refreshed();
+        response.json = async () => {
+          if (change === 'expired-lease') now += 20_000;
+          else if (change === 'lost-lease') {
+            for (let i = 0; i < storage.length; i++) {
+              const key = storage.key(i)!;
+              if (key.startsWith(keys.lockPrefix)) storage.removeItem(key);
+            }
+          } else {
+            const record = fixture.credential()!;
+            storage.setItem(keys.credential, JSON.stringify({
+              ...record, pendingRefresh: { ...record.pendingRefresh, attemptId: crypto.randomUUID() },
+            }));
+          }
+          return { accessToken: 'lost-access', refreshToken: 'lost-proof' };
+        };
+        return response;
+      }) as typeof fetch;
+      const client = createClient({ ...fixture.environment, locks: null, now: () => now });
+      await settled(client);
+      expect(calls).toEqual(['/auth/refresh/v2']);
+      expect(client.user).toBeNull();
+      expect(client.accessToken).not.toBe('lost-access');
+      expect(fixture.credential()?.pendingRefresh?.predecessor).toBe('stored-refresh');
+    });
+  }
+
+  test('lost response reuses one journaled attempt with a new signed proof and no cookies', async () => {
+    const fixture = seeded();
+    const calls: { init: RequestInit; journal: unknown; url: string }[] = [];
+    mockFetch((url, init) => {
+      if (url.endsWith('/auth/me')) return Response.json(user());
+      calls.push({ init: init!, journal: fixture.credential(), url });
+      if (calls.length === 1) throw new Error('lost response');
+      return refreshed();
+    });
+    const client = createClient(fixture.environment);
+    await settled(client);
+    expect(client.isAuthenticated).toBe(true);
+    expect(calls).toHaveLength(2);
+    const attempts = new Set<string>(), ids = new Set<string>(), keys = new Set<string>();
+    const hash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('stored-refresh'))).toString('base64url');
+    for (const [index, { init, journal, url }] of calls.entries()) {
+      expect(init.credentials).toBe('omit');
+      expect(init.redirect).toBe('error');
+      expect(url).toBe(baseUrl + '/auth/refresh/v2');
+      const body = JSON.parse(String(init.body));
+      expect(Object.keys(body).sort()).toEqual(['attemptId', 'proof', 'refreshToken']);
+      const [header, payload, sig] = body.proof.split('.');
+      const { alg, typ, jwk } = JSON.parse(Buffer.from(header, 'base64url').toString());
+      expect({ alg, typ }).toEqual({ alg: 'ES256', typ: 'zero-web-refresh+jwt' });
+      expect(Object.keys(jwk).sort()).toEqual(['crv', 'kty', 'x', 'y']);
+      const claims = JSON.parse(Buffer.from(payload, 'base64url').toString());
+      expect(claims).toEqual({ iat: expect.any(Number), jti: expect.any(String),
+        attemptId: body.attemptId, tokenHash: hash, htm: 'POST', htu: url });
+      const key = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['verify']);
+      expect(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key,
+        Buffer.from(sig, 'base64url'), new TextEncoder().encode(header + '.' + payload))).toBe(true);
+      expect(body.refreshToken).toBe('stored-refresh');
+      expect(journal).toMatchObject({ refreshToken: null, revision: 1, pendingRefresh: {
+        attemptId: body.attemptId, predecessor: body.refreshToken, sends: index + 1, revision: 1,
+      } });
+      attempts.add(body.attemptId); ids.add(claims.jti); keys.add(JSON.stringify(jwk));
+    }
+    expect([attempts.size, ids.size, keys.size]).toEqual([1, 2, 1]);
+    expect(fixture.credential()?.pendingRefresh).toBeUndefined();
+  });
+
+  for (const failure of ['blocked', 'silent', 'key'] as const) {
+    test(`no credential sent on ${failure} persistence failure`, async () => {
+      const fixture = seeded();
+      if (failure === 'key') fixture.environment.refreshKeyStore = async () => undefined;
+      else fixture.environment.storage!.setItem = () => {
+        if (failure === 'blocked') throw new Error('Storage blocked');
+      };
+      let sends = 0;
+      mockFetch(() => { sends++; return refreshed(); });
+      const client = createClient(fixture.environment);
+      await settled(client);
+      expect(client.requiresRefreshRecovery).toBe(true);
+      expect(fixture.credential()?.refreshToken).toBe('stored-refresh');
+      expect(sends).toBe(0);
+    });
+  }
+
+  for (const failure of ['missing-key', 'wrong-key', 'expired', 'no-v2'] as const) {
+    test(`pending attempt with ${failure} cannot downgrade or restart`, async () => {
+      const fixture = seeded();
+      let calls = 0;
+      mockFetch(() => { calls++; return Response.json({}, { status: 503 }); });
+      const first = createClient(fixture.environment);
+      await settled(first);
+      first.dispose();
+      if (failure === 'missing-key') fixture.environment.refreshKeyStore = syntheticKeys();
+      if (failure === 'wrong-key') {
+        const wrong = syntheticKeys();
+        fixture.environment.refreshKeyStore = (namespace, _, signal) => wrong(namespace, true, signal);
+      }
+      if (failure === 'no-v2') delete fixture.environment.refreshKeyStore;
+      if (failure === 'expired') {
+        const record = fixture.credential()!;
+        fixture.environment.storage!.setItem(getBrowserAuthStorageKeys(baseUrl).credential,
+          JSON.stringify({ ...record, pendingRefresh: { ...record.pendingRefresh, createdAt: Date.now() - 120_000 } }));
+      }
+      const second = createClient(fixture.environment);
+      await settled(second);
+      expect((await second.recoverSession()).kind).toBe('retryable');
+      expect(second.requiresRefreshRecovery).toBe(true);
+      expect(calls).toBe(2);
+    });
+  }
+
+  test('indeterminate refresh does not turn a stale bearer 401 into revocation or send proof to tenants', async () => {
+    const fixture = seeded();
+    const requests: string[] = [];
+    let unavailable = false;
+    mockFetch((url) => {
+      requests.push(new URL(url).pathname);
+      if (url.endsWith('/auth/refresh/v2')) return unavailable ? Response.json({}, { status: 503 }) : refreshed();
+      if (url.endsWith('/auth/me')) return Response.json(user());
+      return Response.json({}, { status: 401 });
+    });
+    const client = createClient(fixture.environment);
+    await settled(client);
+    unavailable = true;
+    requests.length = 0;
+    expect(await client.refreshAuthorization()).toBeNull();
+    expect(client.authorizationState.status).toBe('error');
+    expect(client.requiresRefreshRecovery).toBe(true);
+    expect(client.user?.userId).toBe('u_recovery');
+    expect(fixture.credential()?.refreshToken).toBeNull();
+    await expect(client.listTenants()).rejects.toMatchObject({ status: 503, code: 'AUTH_RECOVERY_PENDING' });
+    await expect(client.switchTenant('tenant-b')).rejects.toMatchObject({ status: 503, code: 'AUTH_RECOVERY_PENDING' });
+    expect(await client.refresh()).toBe(false);
+    expect(requests).toEqual(['/auth/authorization', '/auth/refresh/v2', '/auth/refresh/v2']);
+    expect(fixture.credential()?.pendingRefresh?.predecessor).toBe('rotated-refresh');
+  });
+
+  test('a legacy unknown is quarantined across reload and never replayed, including on explicit retry', async () => {
+    const fixture = seeded();
+    delete fixture.environment.refreshKeyStore;
+    const requests: string[] = [];
+    mockFetch(url => { requests.push(new URL(url).pathname); throw new Error('connection lost'); });
+    const first = createClient(fixture.environment);
+    await settled(first);
+    first.dispose();
+    fixture.environment.refreshKeyStore = syntheticKeys();
+    const second = createClient(fixture.environment);
+    await settled(second);
+    expect((await second.recoverSession()).kind).toBe('retryable');
+    await expect(second.listTenants()).rejects.toThrow();
+    expect(requests).toEqual(['/auth/refresh']);
+    expect(fixture.credential()?.refreshToken).toBeNull();
+  });
+
   for (const status of [404, 429, 500, 503]) {
     test(`startup refresh HTTP ${status} retains proof for a complete retry`, async () => {
       const fixture = seeded();
@@ -26,7 +229,7 @@ describe('explicit browser session recovery', () => {
       const requests: string[] = [];
       mockFetch((url) => {
         requests.push(url);
-        if (url.endsWith('/auth/refresh')) {
+        if (url.endsWith('/auth/refresh/v2')) {
           return available ? refreshed() : Response.json({ error: 'Private upstream detail' }, { status });
         }
         if (url.endsWith('/auth/me')) return Response.json(user());
@@ -38,7 +241,7 @@ describe('explicit browser session recovery', () => {
       await settled(client);
       expect(client.hasRecoverableSession).toBe(true);
       expect(client.user).toBeNull();
-      expect(fixture.credential()?.refreshToken).toBe('stored-refresh');
+      expect(fixture.credential()?.pendingRefresh?.predecessor).toBe('stored-refresh');
       available = true;
       expect(await client.recoverSession()).toEqual({ kind: 'authenticated' });
       expect(client.user?.userId).toBe('u_recovery');
@@ -62,7 +265,7 @@ describe('explicit browser session recovery', () => {
       await settled(client);
       expect(client.hasRecoverableSession).toBe(true);
       expect(client.isAuthenticated).toBe(false);
-      expect(fixture.credential()?.refreshToken).toBe('stored-refresh');
+      expect(fixture.credential()?.pendingRefresh?.predecessor).toBe('stored-refresh');
       expect(client.error).not.toContain('Private');
       client.dispose();
     }
@@ -74,7 +277,7 @@ describe('explicit browser session recovery', () => {
       let startup = true;
       let healthy = false;
       mockFetch((url) => {
-        if (url.endsWith('/auth/refresh')) {
+        if (url.endsWith('/auth/refresh/v2')) {
           return startup ? Response.json({}, { status: 503 }) : refreshed();
         }
         if (url.endsWith('/auth/me')) {
@@ -107,7 +310,7 @@ describe('explicit browser session recovery', () => {
         const fixture = seeded();
         let startup = true;
         mockFetch((url) => {
-          if (url.endsWith('/auth/refresh')) {
+          if (url.endsWith('/auth/refresh/v2')) {
             if (startup) return Response.json({}, { status: 503 });
             return route === 'refresh' ? Response.json({}, { status }) : refreshed();
           }
@@ -133,7 +336,7 @@ describe('explicit browser session recovery', () => {
     let startup = true;
     let authorized = false;
     mockFetch((url) => {
-      if (url.endsWith('/auth/refresh')) return startup ? Response.json({}, { status: 503 }) : refreshed();
+      if (url.endsWith('/auth/refresh/v2')) return startup ? Response.json({}, { status: 503 }) : refreshed();
       if (url.endsWith('/auth/me')) return Response.json(user());
       return authorized ? Response.json(authorization()) : Response.json({}, { status: 503 });
     });
@@ -153,7 +356,7 @@ describe('explicit browser session recovery', () => {
       const fixture = seeded();
       let startup = true;
       mockFetch((url) => {
-        if (url.endsWith('/auth/refresh')) return startup ? Response.json({}, { status: 503 }) : refreshed();
+        if (url.endsWith('/auth/refresh/v2')) return startup ? Response.json({}, { status: 503 }) : refreshed();
         if (url.endsWith('/auth/me')) return Response.json(user());
         return Response.json({}, { status });
       });
@@ -173,7 +376,7 @@ describe('explicit browser session recovery', () => {
     const gate = deferred<Response>();
     let refreshes = 0;
     mockFetch((url) => {
-      if (url.endsWith('/auth/refresh')) {
+      if (url.endsWith('/auth/refresh/v2')) {
         refreshes += 1;
         return startup ? Response.json({}, { status: 503 }) : gate.promise;
       }
@@ -187,7 +390,7 @@ describe('explicit browser session recovery', () => {
     expect(second).toBe(first);
     gate.resolve(refreshed());
     expect(await first).toEqual({ kind: 'authenticated' });
-    expect(refreshes).toBe(2);
+    expect(refreshes).toBe(3);
   });
 
   for (const heldRoute of ['refresh', 'me'] as const) {
@@ -197,9 +400,9 @@ describe('explicit browser session recovery', () => {
       const gate = deferred<Response>();
       let waiting = false;
       mockFetch((url) => {
-        if (url.endsWith('/auth/refresh') && startup) return Response.json({}, { status: 503 });
-        if (url.endsWith(`/auth/${heldRoute}`)) { waiting = true; return gate.promise; }
-        if (url.endsWith('/auth/refresh')) return refreshed();
+        if (url.endsWith('/auth/refresh/v2') && startup) return Response.json({}, { status: 503 });
+        if (url.endsWith(heldRoute === 'refresh' ? '/auth/refresh/v2' : '/auth/me')) { waiting = true; return gate.promise; }
+        if (url.endsWith('/auth/refresh/v2')) return refreshed();
         return Response.json(user());
       });
       const client = createClient(fixture.environment, scopeLifecycle().api);
@@ -225,7 +428,7 @@ describe('explicit browser session recovery', () => {
     let waiting = false;
     const gate = deferred<Response>();
     mockFetch((url) => {
-      if (url.endsWith('/auth/refresh')) return startup ? Response.json({}, { status: 503 }) : refreshed();
+      if (url.endsWith('/auth/refresh/v2')) return startup ? Response.json({}, { status: 503 }) : refreshed();
       waiting = true;
       return gate.promise;
     });
@@ -244,7 +447,7 @@ describe('explicit browser session recovery', () => {
     const fixture = seeded();
     let outage = false;
     mockFetch((url) => {
-      if (url.endsWith('/auth/refresh')) return outage ? Response.json({}, { status: 503 }) : refreshed();
+      if (url.endsWith('/auth/refresh/v2')) return outage ? Response.json({}, { status: 503 }) : refreshed();
       return Response.json(user());
     });
     const client = createClient(fixture.environment);
@@ -254,7 +457,7 @@ describe('explicit browser session recovery', () => {
     expect(await client.refresh()).toBe(false);
     expect(client.user?.userId).toBe('u_recovery');
     expect(client.hasRecoverableSession).toBe(true);
-    expect(fixture.credential()?.refreshToken).toBe('rotated-refresh');
+    expect(fixture.credential()?.pendingRefresh?.predecessor).toBe('rotated-refresh');
   });
 
   for (const status of [401, 403]) {
@@ -264,7 +467,7 @@ describe('explicit browser session recovery', () => {
       let cleanupRequested = false;
       let submitted: unknown;
       mockFetch((url, init) => {
-        if (url.endsWith('/auth/refresh')) return refreshed();
+        if (url.endsWith('/auth/refresh/v2')) return refreshed();
         if (url.endsWith('/auth/me')) return Response.json({}, { status });
         if (url.endsWith('/auth/logout')) {
           cleanupRequested = true;
@@ -290,7 +493,7 @@ describe('explicit browser session recovery', () => {
   test('an unacknowledged initial page-cookie cleanup retains nonhydrated retry proof', async () => {
     const fixture = seeded();
     mockFetch((url) => {
-      if (url.endsWith('/auth/refresh')) return refreshed();
+      if (url.endsWith('/auth/refresh/v2')) return refreshed();
       if (url.endsWith('/auth/me')) return Response.json({}, { status: 401 });
       return Response.json({}, { status: 503 });
     });
@@ -308,7 +511,7 @@ describe('explicit browser session recovery', () => {
     let waiting = false;
     let signal: AbortSignal | undefined;
     mockFetch((url, init) => {
-      if (url.endsWith('/auth/refresh') && startup) return Response.json({}, { status: 503 });
+      if (url.endsWith('/auth/refresh/v2') && startup) return Response.json({}, { status: 503 });
       waiting = true;
       signal = init?.signal ?? undefined;
       return new Promise(() => {});
@@ -321,7 +524,7 @@ describe('explicit browser session recovery', () => {
     client.dispose();
     expect(await observed).toBeInstanceOf(Error);
     expect(signal?.aborted).toBe(true);
-    expect(fixture.credential()?.refreshToken).toBe('stored-refresh');
+    expect(fixture.credential()?.pendingRefresh?.predecessor).toBe('stored-refresh');
   });
 
   test('same-family proof rotated during /me body reading is never replaced by stale hydration', async () => {
@@ -330,7 +533,7 @@ describe('explicit browser session recovery', () => {
     let reading = false;
     const body = deferred<unknown>();
     mockFetch((url) => {
-      if (url.endsWith('/auth/refresh')) return startup ? Response.json({}, { status: 503 }) : refreshed();
+      if (url.endsWith('/auth/refresh/v2')) return startup ? Response.json({}, { status: 503 }) : refreshed();
       const response = Response.json(user());
       response.json = () => { reading = true; return body.promise; };
       return response;
@@ -354,7 +557,7 @@ describe('explicit browser session recovery', () => {
     let startup = true;
     let failCompletion = true;
     mockFetch((url) => {
-      if (url.endsWith('/auth/refresh')) return startup ? Response.json({}, { status: 503 }) : refreshed();
+      if (url.endsWith('/auth/refresh/v2')) return startup ? Response.json({}, { status: 503 }) : refreshed();
       return Response.json(url.endsWith('/auth/me') ? user() : authorization());
     });
     const lifecycle = scopeLifecycle();
@@ -423,12 +626,12 @@ describe('explicit browser session recovery', () => {
     const result = await controller.recoverSession();
     expect(waiting).toBe(true);
     expect(result).toEqual({ kind: 'retryable', error: 'Unable to verify the browser session. Please retry.' });
-    expect(sends).toBe(1);
+    expect(sends).toBe(2);
     gate.resolve();
     await waitFor(() => callbackFinished);
-    expect(sends).toBe(1);
+    expect(sends).toBe(2);
     expect(controller.sessionTransition.phase).toBe('idle');
-    expect(fixture.credential()?.refreshToken).toBe('stored-refresh');
+    expect(fixture.credential()?.pendingRefresh?.predecessor).toBe('stored-refresh');
   });
 
   for (const route of ['refresh', 'me'] as const) {
@@ -436,7 +639,7 @@ describe('explicit browser session recovery', () => {
       const fixture = seeded();
       let signal: AbortSignal | undefined;
       mockFetch((url, init) => {
-        if (route === 'me' && url.endsWith('/auth/refresh')) return refreshed();
+        if (route === 'me' && url.endsWith('/auth/refresh/v2')) return refreshed();
         signal = init?.signal ?? undefined;
         const response = Response.json({});
         response.json = () => new Promise(() => {});
@@ -451,7 +654,7 @@ describe('explicit browser session recovery', () => {
       expect(signal?.aborted).toBe(true);
       expect(controller.hasRecoverableSession).toBe(true);
       expect(controller.user).toBeNull();
-      expect(fixture.credential()?.refreshToken).toBe(route === 'refresh' ? 'stored-refresh' : 'rotated-refresh');
+      expect(fixture.credential()?.refreshToken).toBe(route === 'refresh' ? null : 'rotated-refresh');
     });
   }
 
@@ -462,7 +665,7 @@ describe('explicit browser session recovery', () => {
     const gate = deferred<void>();
     let submitted: unknown;
     mockFetch((url, init) => {
-      if (url.endsWith('/auth/refresh')) return refreshed();
+      if (url.endsWith('/auth/refresh/v2')) return refreshed();
       if (url.endsWith('/auth/me')) return Response.json(user());
       submitted = JSON.parse(String(init?.body));
       return Response.json({ ok: true });
@@ -503,6 +706,7 @@ function seeded() {
   let id = 0;
   const environment: BrowserAuthCoordinationEnvironment = {
     storage,
+    refreshKeyStore: syntheticKeys(),
     createChannel: null,
     addStorageListener: () => () => {},
     randomId: () => `recovery-${++id}`,
@@ -513,7 +717,7 @@ function seeded() {
   seed.dispose();
   return {
     environment,
-    credential: (): { refreshToken: string | null; scopeId: string | null } | null => {
+    credential: (): { pendingRefresh?: { predecessor: string }; refreshToken: string | null; scopeId: string | null } | null => {
       const raw = storage.getItem(getBrowserAuthStorageKeys(baseUrl).credential);
       return raw === null ? null : JSON.parse(raw);
     },
@@ -530,7 +734,8 @@ function createClient(environment: BrowserAuthCoordinationEnvironment, lifecycle
   return client;
 }
 function mockFetch(handler: (url: string, init?: RequestInit) => Response | Promise<Response>) {
-  globalThis.fetch = ((input, init) => Promise.resolve().then(() => handler(String(input), init))) as typeof fetch;
+  globalThis.fetch = ((input, init) => Promise.resolve().then(() => String(input).endsWith('/auth/refresh/page')
+    ? Response.json({ ok: true }) : handler(String(input), init))) as typeof fetch;
 }
 function refreshed() { return Response.json({ accessToken: 'rotated-access', refreshToken: 'rotated-refresh' }); }
 function user(): AuthUser {

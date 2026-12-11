@@ -19,6 +19,8 @@ import type { AuthUserProfileService } from './auth-user-profile-service';
 import type { AuthUserContactService } from './auth-user-contact-service';
 
 export interface AuthSessionPluginConfig {
+  /** Trusted public origin when TLS terminates upstream. */
+  webOrigin?: string;
   getUserStore: () => UserStore | null;
   getTokenService: () => TokenService | null;
   getPropertyService: () => UserPropertyService | null;

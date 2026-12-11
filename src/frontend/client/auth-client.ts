@@ -531,7 +531,13 @@ export class AuthClient {
     });
     this.tenants = new AuthTenantTransport({
       baseUrl,
-      getRefreshToken: () => this.session.refreshToken,
+      getRefreshToken: () => {
+        const proof = this.session.refreshToken;
+        if (!proof && this.session.hasRecoverableSession) {
+          throw new AuthClientError('Browser session recovery is pending', 503, 'AUTH_RECOVERY_PENDING', null);
+        }
+        return proof;
+      },
       getRevision: () => this.session.revision,
       runCredentialOperation: (operation) => (
         this.session.runCredentialOperation(operation)
@@ -678,6 +684,11 @@ export class AuthClient {
   /** Retained proof can be retried even before its user loads; not authorization. */
   get hasRecoverableSession(): boolean {
     return this.session.hasRecoverableSession;
+  }
+
+  /** @internal Automatic refresh has stopped. Only explicit recovery may retry. */
+  get requiresRefreshRecovery(): boolean {
+    return this.session.requiresRefreshRecovery;
   }
 
   /** @internal Actual acknowledged page-cookie cleanup for the current anonymous revision. */

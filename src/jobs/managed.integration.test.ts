@@ -1,5 +1,6 @@
 /** Real managed routes, Guardian sessions, private Fabric subprocess and Torrent. Every byte is synthetic and owned. */
 import { expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { createApp } from '../frontend/server/app-factory';
@@ -72,6 +73,33 @@ async function eventually(check: () => boolean, tick: () => Promise<unknown>, ti
   const deadline = Date.now() + timeout;
   while (!check()) { if (Date.now() >= deadline) throw new Error('Synthetic job did not settle.'); await tick(); await Bun.sleep(5); }
 }
+
+test('file-backed managed Jobs and readiness follow an in-place Torrent replacement', async () => {
+  const f = await fixture(false, true);
+  try {
+    const command = { definition: 'synthetic.job', input: { kind: 'original' }, idempotencyKey: 'before-pause' };
+    const receipt = await f.request('POST', '/jobs/enqueue', command);
+    expect(receipt.status).toBe(202);
+    await eventually(() => f.calls.includes('original'), () => f.request('POST', '/api/synthetic-tick'));
+    expect(await f.request('GET', '/api/ready')).toEqual({ status: 200, body: { status: 'ready' } });
+    // Expire only this fixture's singleton. The readiness probe should notice
+    // immediately, without waiting for a cron tick or changing uptime health.
+    const db = new Database(join(f.root, 'system.sqlite'), { create: false });
+    try {
+      db.run('UPDATE _workflow_runtime_owner_lease SET expires_at = heartbeat_at + 1');
+    } finally { db.close(); }
+    await Bun.sleep(2);
+    expect(await f.request('GET', '/api/ready')).toEqual({ status: 503, body: { status: 'recovering' } });
+    expect(await f.request('GET', '/api/health')).toMatchObject({ status: 200, body: { status: 'ok' } });
+    let ready = false;
+    await eventually(() => ready, async () => { ready = (await f.request('GET', '/api/ready')).status === 200; });
+    expect(await f.request('POST', '/jobs/enqueue', command)).toEqual(receipt);
+    const next = await f.request('POST', '/jobs/enqueue', { ...command, input: { kind: 'next' }, idempotencyKey: 'after-pause' });
+    expect(next.status).toBe(202);
+    await eventually(() => f.calls.includes('next'), () => f.request('POST', '/api/synthetic-tick'));
+    expect(f.calls).toEqual(['original', 'next']);
+  } finally { await f.close(); }
+}, 120_000);
 
 test('operator discovery and actions follow real current Guardian ownership without leaking policy or invoking service eligibility', async () => {
   const f = await fixture(false, false, true);

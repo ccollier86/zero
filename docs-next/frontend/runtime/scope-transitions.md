@@ -79,7 +79,8 @@ below. Neither path skips the strict revision comparison.
 A generated SSR payload missing a trustworthy authorization boundary is not
 assumed to match. When browser credentials can be recovered, a mismatch performs
 credential restoration, current-user hydration and live authorization before a
-fresh document reload. The refresh route synchronizes the HttpOnly page cookie.
+fresh document reload. Refresh must also synchronize the HttpOnly page cookie
+before recovery can treat the document as repaired.
 If the server alone is signed in and no browser proof remains, the normal logout
 route clears that page session before reload. User-null after interrupted
 restoration is not equivalent to having no recoverable credential.
@@ -128,6 +129,38 @@ This page-session repair is separate from `reconcileAuthSession()`, which
 retries the local data barrier after credentials already committed. Do not
 replay login, invitation or other one-time proof issuance to repair a cookie
 or a local barrier.
+
+### Interrupted browser refresh (source checkout)
+
+Use matching Guardian and browser SDK builds from Zero 2.12 or newer.
+See [upgrade order and compatibility](../../guides/stupify-auth-recovery.md).
+Configure the managed app's public URL to match its external browser origin.
+
+Under the browser session lock, a WebCrypto + IndexedDB client stores a
+non-extractable P-256 signing key per normalized server namespace. Before
+dispatch it moves the refresh credential out of active use and verifies the
+pending record in browser storage. A peer or reloaded document can resume that
+exact attempt. A tenant list, create or switch must never send the pending token.
+Neither coordination signals nor application code need the key or proof.
+
+The cookie-free `POST /auth/refresh/v2` signs the exact URL, method, token
+digest, attempt ID, timestamp and fresh proof ID. A timeout, lost response,
+malformed body or unavailable server does not mean the rotation failed. One
+automatic retry is shared across tabs and reloads; further retries require
+explicit recovery. Within the 120-second receipt window, retries use the same
+predecessor, attempt ID and installation key, with a fresh signature. Loss of
+that key, expiry or an unresolved legacy `/auth/refresh` attempt requires a
+fresh sign-in. Do not clear storage, downgrade or resend an uncertain token.
+Clients without the browser capabilities use legacy rotation once, not its
+predecessor as a recovery mechanism.
+
+Only the owner of the exact journal, scope and revision can publish a
+successor. The SDK then renews the HttpOnly cookie using that successor at
+`POST /auth/refresh/page` under the same lock. If renewal stalls, Retry session
+repairs the page write first. A 409 indicates another live page session; the
+SDK does not automatically sign it out. The guard keeps protected data hidden
+and offers explicit recovery or sign-out. An initial bearer 401 followed by an
+indeterminate refresh is not a definitive session rejection.
 
 ## Async Work And Ownership
 

@@ -124,6 +124,7 @@ export interface AuthGenerationReceipt {
 const REGISTRATION_PROVISIONING_WAIT_MS = 30_000;
 
 export interface UserStoreOptions {
+  refreshReplayPolicy?: 'family' | 'account';
   /** Defaults to single mode for direct/legacy store consumers. */
   tenancyMode?: AuthTenancyMode;
   /** Official AuthRuntime audit boundary; omitted by isolated legacy stores. */
@@ -237,6 +238,7 @@ export class UserStore {
       getUserByUsername: (username) => this.getUserByUsername(username),
     });
     this.tokenStore = new UserTokenStore(db, this.authGenerations, {
+      refreshReplayPolicy: options.refreshReplayPolicy ?? 'family',
       mutation: (operation) => this.mutation(operation),
       assertCurrentProfile: () => this.assertRuntimeProfileCurrent(),
       getUserById: (userId) => this.getUserById(userId),
@@ -1150,7 +1152,12 @@ export class UserStore {
     );
   }
 
-  /** Apply family invalidation when a presented refresh token was already used. */
+  /** Adjudicate one consumed proof, independently of any ambient page session. */
+  rejectSpentRefresh(record: RefreshTokenRecord): void {
+    this.tokenStore.rejectSpentRefresh(record);
+  }
+
+  /** @deprecated Explicit account invalidation only. Never pass untrusted proof here. */
   invalidateRefreshTokenReplay(userId: string, now = Date.now()): void {
     this.tokenStore.invalidateRefreshTokenReplay(userId, now);
   }

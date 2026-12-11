@@ -218,9 +218,9 @@ export class WorkflowExecutor {
     return this.executions.isInstanceActive(instanceId);
   }
 
-  dispose(): Promise<void> {
+  dispose(requireDrain = false): Promise<void> {
     this.disposed = true;
-    return this.executions.dispose();
+    return this.executions.dispose(requireDrain);
   }
 
   private async executePrepared(

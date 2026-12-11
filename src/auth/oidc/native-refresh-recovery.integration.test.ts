@@ -29,6 +29,32 @@ afterEach(async () => {
   for (const instance of activeIssuers) await instance.stop();
 });
 
+test('web replay retires only the affected browser while paired TV access and renewal survive', async () => {
+  const instance = await startIssuer();
+  const users = instance.runtime.getStore()!;
+  const tokens = instance.runtime.getTokenService()!;
+  const initial = instance.issue();
+  const tv = await instance.refresh(initial.rawRefreshToken);
+  expect(tv.status).toBe(200);
+  const web = await tokens.issueTokenPair(users.getUserById(userId)!);
+  const other = await tokens.issueTokenPair(users.getUserById(userId)!);
+  const generation = users.getAuthGeneration(userId);
+  const rotated = await tokens.rotateRefreshToken(web.refreshToken);
+  expect(Boolean(rotated)).toBe(true);
+  for (let i = 0; i < 5; i++) {
+    expect(await tokens.rotateRefreshToken(web.refreshToken)).toBeNull();
+  }
+  expect(users.getAuthGeneration(userId)).toBe(generation);
+  expect(await tokens.resolveAuthContext(rotated!.accessToken)).toBeNull();
+  expect(Boolean(await tokens.resolveAuthContext(other.accessToken))).toBe(true);
+  expect((await tokens.resolveAuthContext(tv.body.access_token))?.sessionId).toBe(initial.session.familyId);
+  const renewed = await instance.refresh(tv.body.refresh_token);
+  expect(renewed.status).toBe(200);
+  users.revokeAllUserTokens(userId);
+  expect(await tokens.resolveAuthContext(renewed.body.access_token)).toBeNull();
+  expect((await instance.refresh(renewed.body.refresh_token)).status).toBe(400);
+});
+
 test('exact concurrent and restarted retries return one encrypted rotation and preserve bearer access', async () => {
   const instance = await startIssuer();
   const key = await createSigner();

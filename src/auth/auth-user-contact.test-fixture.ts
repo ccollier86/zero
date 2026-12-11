@@ -16,7 +16,8 @@ export function contactFixture(options: { profile?: AuthUserProfileConfig; schem
   adapter?: PhoneVerificationAdapter; provider?: MemoryEmailProvider; emailEnabled?: boolean; db?: ReactiveDB;
   completionSchemaAllowed?: boolean;
   disposeDbOnClose?: boolean;
-  auth?: Pick<AuthPluginConfig, 'tenancy' | 'authorization' | 'mfa' | 'registration' | 'account'> } = {}) {
+  auth?: Pick<AuthPluginConfig, 'tenancy' | 'authorization' | 'mfa' | 'registration' | 'account'
+    | 'webOrigin' | 'refreshReplayPolicy'> } = {}) {
   const db = options.db ?? createReactiveDB({ mode: 'memory' });
   const owner = new ZeroAppRuntime('contact-test');
   const events = new MemoryEventStore({ maxEvents: 500 });

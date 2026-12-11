@@ -1,5 +1,5 @@
 /** Real persisted Guardian restart with browser proof and actual AppProvider recovery. */
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { ownedWorkerFixture } from '../../workers/test-support/owned-fixture';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { createReactiveDB } from '../../sync/reactive-db';
@@ -12,32 +12,33 @@ import { acquirePlaywrightTestBrowser, playwrightTestBrowserAvailable, type Play
 import type { SessionRecoveryHarness } from './test-fixtures/session-recovery-app-provider';
 
 const browserTest = playwrightTestBrowserAvailable ? test : test.skip;
-const scratch = '/Volumes/code-bank/tmp/scratch/zero-platform';
-let lease: PlaywrightTestBrowserLease | undefined, buildDirectory: string | undefined, bundle = '';
+let build: Awaited<ReturnType<typeof ownedWorkerFixture>> | undefined;
+let lease: PlaywrightTestBrowserLease | undefined, bundle = '';
 
 beforeAll(async () => {
   if (!playwrightTestBrowserAvailable) return;
-  lease = await acquirePlaywrightTestBrowser(); await mkdir(scratch, { recursive: true });
-  buildDirectory = await mkdtemp(join(scratch, 'persisted-session-restart-build-'));
+  lease = await acquirePlaywrightTestBrowser();
+  build = await ownedWorkerFixture('persisted-session-restart-build');
+  const buildDirectory = build.root;
   const output = join(buildDirectory, 'fixture.js');
-  const build = Bun.spawn([process.execPath, '--no-env-file', 'build', join(import.meta.dir, 'test-fixtures/session-recovery-app-provider.tsx'),
+  const compiler = Bun.spawn([process.execPath, '--no-env-file', 'build', join(import.meta.dir, 'test-fixtures/session-recovery-app-provider.tsx'),
     '--target=browser', '--format=esm', '--outdir', buildDirectory, '--entry-naming', 'fixture.[ext]'], { cwd: process.cwd(), stdout: 'pipe', stderr: 'pipe' });
-  const [code, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
+  const [code, stdout, stderr] = await Promise.all([compiler.exited, new Response(compiler.stdout).text(), new Response(compiler.stderr).text()]);
   if (code !== 0) throw new Error(`Persisted restart fixture build failed (${code}): ${stderr || stdout}`);
   bundle = await Bun.file(output).text();
 }, 30_000);
 
 afterAll(async () => {
-  try { if (buildDirectory) await rm(buildDirectory, { recursive: true, force: true }); }
-  finally { lease?.release(); }
+  try { await lease?.releaseAndWait(); }
+  finally { await build?.cleanup(); }
 });
 
 for (const invalidated of [false, true]) browserTest(
   `same persisted SYSTEM restart ${invalidated ? 'definitively invalidates the family and reaches usable login' : 'retains the browser session and reconciles without a recovery loop'}`,
   async () => {
     if (!lease || !bundle) throw new Error('Persisted restart browser fixture is unavailable.');
-    await mkdir(scratch, { recursive: true });
-    const directory = await mkdtemp(join(scratch, 'persisted-session-restart-')), path = join(directory, 'system.sqlite');
+    const run = await ownedWorkerFixture('persisted-session-restart');
+    const path = join(run.root, 'system.sqlite');
     let db = createReactiveDB({ mode: 'file', path, observability: null });
     let fixture: ReturnType<typeof contactFixture> | null = contactFixture({ db, profile: {} });
     await fixture.getRuntime().start();
@@ -46,7 +47,7 @@ for (const invalidated of [false, true]) browserTest(
       const route = new URL(request.url).pathname;
       if (route === '/fixture.js') return new Response(bundle, { headers: { 'Content-Type': 'text/javascript' } });
       if (route.startsWith('/auth/')) {
-        if (route === '/auth/refresh') refreshes++; if (route === '/auth/logout') logouts++;
+        if (route === '/auth/refresh/v2') refreshes++; if (route === '/auth/logout') logouts++;
         return fixture!.app.handle(request);
       }
       if (route !== '/' && route !== '/login') return new Response('Not found', { status: 404 });
@@ -90,7 +91,16 @@ for (const invalidated of [false, true]) browserTest(
         await page.getByRole('form', { name: 'Sign in', exact: true }).waitFor();
         expect(new URL(page.url()).pathname).toBe('/login');
         expect(await page.evaluate(() => window.__sessionRecoveryHarness.snapshot())).toMatchObject({ userId: null, hasRecoverableSession: false, isLoading: false });
-        expect((await context.cookies()).some(cookie => cookie.name === name)).toBe(false);
+        // A cookie-free v2 denial never deletes an ambient cookie by name.
+        // If an old cookie remains, it must no longer authorize a document.
+        const stale = (await context.cookies()).find(cookie => cookie.name === name);
+        if (stale) {
+          const auth = await resolvePageSessionAuth(new Request(origin, {
+            headers: { Cookie: `${name}=${encodeURIComponent(stale.value)}` },
+          }), fixture.getRuntime().getTokenService()!);
+          expect(auth).toBeNull();
+        }
+        expect(logouts).toBe(0);
         expect(await page.evaluate(() => window.__sessionRecoveryHarness.recoveryPaintCount())).toBe(0);
       } else {
         await page.getByTestId('protected-loader').waitFor();
@@ -110,7 +120,7 @@ for (const invalidated of [false, true]) browserTest(
       expect(pageErrors).toEqual([]);
     } finally {
       await context.close(); await server.stop(true); if (fixture) await fixture.close(); db.dispose();
-      await rm(directory, { recursive: true, force: true });
+      await run.cleanup();
     }
   }, 40_000,
 );

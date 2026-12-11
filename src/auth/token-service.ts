@@ -24,6 +24,7 @@ import type {
 } from './oidc/native-access-session';
 import { AuthSessionService } from './auth-session-service';
 import { AuthSessionStore } from './auth-session-store';
+import { WebRefreshRecovery, type WebRefreshRequest } from './web-refresh-recovery';
 import type {
   AuthSessionRecord,
   WebSessionIssueOptions,
@@ -87,6 +88,7 @@ export class TokenService {
   private readonly codec: AuthTokenCodec;
   private readonly authSessionService: AuthSessionService;
   private readonly webSessions: AuthWebSessionTokenService;
+  private webRecovery?: WebRefreshRecovery;
   /**
    * Tokens issued before this process enabled the parent-session boundary may
    * finish their existing access-token lifetime in single-tenant mode. The
@@ -139,6 +141,10 @@ export class TokenService {
         config.emitCode,
       );
     this.webSessions = new AuthWebSessionTokenService({
+      recovery: () => {
+        if (!this.webRecovery) throw new AuthError('Auth not initialized', 'AUTH_NOT_READY', 503);
+        return this.webRecovery;
+      },
       runCommit: operation => withReactiveDBCommitAdmission(this.db, () => {
         this.assertRuntimeProfileCurrent();
         return operation();
@@ -163,6 +169,9 @@ export class TokenService {
    * Called by the auth plugin after both services are initialized.
    */
   setUserStore(store: UserStore): void {
+    // Resolve durable key material and prepare SQL at wiring time. First
+    // traffic must not perform setup writes outside Fabric commit admission.
+    this.webRecovery ??= new WebRefreshRecovery(this.db);
     this.userStore = store;
     store.setAuthSessionRevoker(this.authSessionService);
   }
@@ -739,7 +748,7 @@ export class TokenService {
   /**
    * Rotate a refresh token:
    * 1. Hash the incoming token, look up in DB
-   * 2. If revoked → replay attack → revoke ALL user tokens → null
+   * 2. If spent → adjudicate once against the proven family or account policy
    * 3. If expired → null
    * 4. Sign a generation-bound candidate access token
    * 5. Atomically consume the old token and insert its replacement
@@ -750,9 +759,23 @@ export class TokenService {
     return this.webSessions.rotateRefreshToken(rawToken);
   }
 
+  /** @internal Only the proof-verifying endpoint may recover committed rotations. */
+  rotateWebRefreshRequest(request: WebRefreshRequest, endpoint: string): Promise<TokenPair | null> {
+    return this.webSessions.rotateWebRefreshRequest(request, endpoint);
+  }
+
   /** Resolve a raw refresh credential into its live durable web authority. */
   resolveWebRefreshProof(rawToken: string): WebRefreshProof | null {
     return this.webSessions.resolveWebRefreshProof(rawToken);
+  }
+
+  /** @internal Only for decorating an already-issued result, never for incoming proof. */
+  issuedWebTenant(rawToken: string) {
+    const proof = this.webSessions.resolveWebRefreshProof(rawToken, 'issued');
+    const session = proof?.session;
+    return session?.scopeKind === 'tenant' && session.tenantId && session.membershipId
+      ? { userId: session.userId, tenantId: session.tenantId, membershipId: session.membershipId }
+      : null;
   }
 
   /**
