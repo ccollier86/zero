@@ -11,6 +11,8 @@ export interface NativeAuthClientConfig {
   name: string;
   redirectUris: readonly string[];
   scopes?: readonly NativeIdentityScope[];
+  /** Exact registered, same-origin callback for server-assisted device enrollment. Disabled by default. */
+  assistedDeviceRedirectUri?: string;
 }
 
 export interface NativeAuthConfig {
@@ -21,6 +23,13 @@ export interface NativeAuthConfig {
   refreshTokenTTL?: string;
   requestAdmission?: NativeAuthorizationRequestPolicyConfig;
   refreshRotation?: NativeRefreshRotationPolicyConfig;
+  /** A stable operator-managed AES-256 key and the clients allowed to enroll. */
+  refreshRecovery?: {
+    encryptionKey: string;
+    clientIds: readonly string[];
+    /** Read current app installation authority synchronously inside the issuer commit. */
+    authorizeFamily?: (input: Readonly<{ ownerUserId: string; familyId: string; clientId: string }>) => boolean;
+  };
   clients?: readonly NativeAuthClientConfig[];
 }
 
@@ -29,6 +38,7 @@ export interface ResolvedNativeAuthClientConfig {
   name: string;
   redirectUris: string[];
   scopes: NativeIdentityScope[];
+  assistedDeviceRedirectUri?: string;
 }
 
 export interface ResolvedNativeAuthConfig {
@@ -39,6 +49,7 @@ export interface ResolvedNativeAuthConfig {
   refreshTokenTTL: string;
   requestAdmission: ResolvedNativeAuthorizationRequestPolicy;
   refreshRotation: ResolvedNativeRefreshRotationPolicy;
+  refreshRecovery?: NativeAuthConfig['refreshRecovery'];
   clients: ResolvedNativeAuthClientConfig[];
 }
 

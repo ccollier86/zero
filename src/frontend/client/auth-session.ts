@@ -15,10 +15,9 @@ import {
   type BrowserAuthSignalKind,
 } from './auth-browser-coordination';
 import { resolveAuthRequestUrl } from './auth-errors';
-import {
-  parseAuthRefreshResponse,
-  parseAuthUser,
-} from './auth-completion-parser';
+import { parseAuthUser } from './auth-completion-parser';
+import { AuthRefreshExchange } from './auth-refresh-exchange';
+import type { RefreshKeyStore } from './auth-refresh-proof';
 import { createAuthStore, sendAuthStoreEvent } from './auth-store';
 import { AuthSessionRecoveryRequest } from './auth-session-recovery-request';
 import type { AuthStore, AuthStoreContext } from './auth-store';
@@ -88,6 +87,9 @@ export class AuthSessionController {
   readonly store: AuthStore;
 
   private readonly coordinator: BrowserAuthCoordinator;
+  private readonly refreshKeyStore?: RefreshKeyStore;
+  private pendingPageAccessRevision?: number;
+  private refreshRecoveryRequired = false;
   private readonly scopeLifecycle?: AuthSessionScopeLifecycle;
   private readonly unsubscribeSignals: () => void;
   private refreshPromise: Promise<boolean> | null = null;
@@ -111,6 +113,7 @@ export class AuthSessionController {
     this.scopeLifecycle = options.scopeLifecycle;
     this.recoveryRequestTimeoutMs = options.recoveryRequestTimeoutMs;
     this.coordinator = new BrowserAuthCoordinator(baseUrl, options.coordination);
+    this.refreshKeyStore = options.coordination?.refreshKeyStore;
     this.unsubscribeSignals = this.coordinator.subscribe((signal) => {
       this.queueExternalSignal(signal);
     });
@@ -155,12 +158,22 @@ export class AuthSessionController {
 
   /** Internal proof used only by refresh-family lifecycle transports. */
   get refreshToken(): string | null {
-    return this.context.refreshToken;
+    const current = this.coordinator.readCredential();
+    if (!current?.refreshToken || current.pendingPage || current.pendingRefresh
+      || current.revision !== this.credentialRevision || current.scopeId !== this.scopeId
+      || current.refreshToken !== this.context.refreshToken) return null;
+    this.coordinator.assertCredential(current);
+    return current.refreshToken;
+  }
+
+  get requiresRefreshRecovery(): boolean {
+    return this.refreshRecoveryRequired;
   }
 
   /** A retained credential can be retried; this is not authenticated authority. */
   get hasRecoverableSession(): boolean {
-    return this.context.refreshToken !== null;
+    return this.context.refreshToken !== null || this.refreshRecoveryRequired
+      || !!(this.scopeId && this.coordinator.readCredential()?.pendingRefresh);
   }
 
   /** @internal Actual server cleanup receipt for this exact anonymous revision. */
@@ -312,6 +325,7 @@ export class AuthSessionController {
           return await request.runCredentialExchange(async (ownedSignal, finishNetwork) => {
             const assertOwned = () => {
               ownedSignal.throwIfAborted();
+              this.coordinator.assertOwnership();
               if (!active || this.disposed) throw new DOMException('Credential exchange was retired', 'AbortError');
               if (!consumed) assertRequestCurrent();
             };
@@ -342,10 +356,11 @@ export class AuthSessionController {
                 assertOwned();
                 if (response.status !== 401) return response;
                 const consume = () => { assertOwned(); consumeStartingScope(); scopeConsumed = true; consumed = true; };
-                if (this.context.refreshToken) {
-                  const refreshed = await this.performRefreshLocked(0, consume, assertOwned, request);
+                if (this.hasRecoverableSession) {
+                  const refreshed = await this.performRefreshLocked(false, consume, assertOwned, request);
                   assertOwned();
                   if (refreshed && this.accessToken) response = await transport(this.accessToken);
+                  else if (this.hasRecoverableSession) throw new Error(SESSION_RECOVERY_UNAVAILABLE);
                 } else if (this.context.user) {
                   await this.commitLogoutWithScopeBarrier('logout', consume);
                 }
@@ -418,6 +433,7 @@ export class AuthSessionController {
       // adopt credentials or begin replacement-scope reconciliation later.
       assertAdmittedCurrent();
       if (adoptStoredCredential) await this.reconcileStoredCredentialBeforeOperation();
+      this.coordinator.assertOwnership();
       return operation();
     });
   }
@@ -438,7 +454,7 @@ export class AuthSessionController {
         // Adopt only its newer proof; replacement families remain fenced out.
         this.adoptStoredCredential();
         assertStartingScopeCurrent();
-        const refreshToken = this.context.refreshToken;
+        const refreshToken = this.refreshToken;
         // The HttpOnly page cookie must be cleared server-side even when local
         // token state is absent. Local logout still succeeds offline.
         const cleanup = await this.notifyServerLogout(request, refreshToken).catch(() => undefined);
@@ -493,7 +509,8 @@ export class AuthSessionController {
     };
     try {
       return await request.waitForAdmission((admit) => this.runCredentialOperation(async () => {
-        if (!ownsProof() || !this.hasAuthorizationScope()
+        if (!ownsProof() || !this.hasAuthorizationScope() || this.refreshRecoveryRequired
+          || this.coordinator.readCredential()?.pendingRefresh
           || this.context.isLoading || this.context.isRestoring
           || this.context.sessionTransition !== originatingTransition) return null;
         // A definite denial fences reads, writes and cached data before the
@@ -504,7 +521,7 @@ export class AuthSessionController {
         try {
           let cleanupConfirmed = false;
           try {
-            cleanupConfirmed = (await this.notifyServerLogout(request, this.context.refreshToken)).ok;
+            cleanupConfirmed = (await this.notifyServerLogout(request, this.refreshToken)).ok;
           } catch {
             // A rejected session must still retire locally during an outage.
             // The false result reports that remote cookie cleanup is unconfirmed.
@@ -556,7 +573,7 @@ export class AuthSessionController {
     this.recoveryRequests.add(request);
     this.refreshPromise = request.waitForAdmission((admit) => this.runCredentialOperation(() => {
       assertRequestCurrent();
-      return this.performRefreshLocked(0, consumeCurrentStartingScope, assertRequestCurrent, request);
+      return this.performRefreshLocked(false, consumeCurrentStartingScope, assertRequestCurrent, request);
     }, true, () => { admit(); assertRequestCurrent(); })).catch((cause) => {
       if (!startingScopeConsumed) assertRequestCurrent();
       if (cause instanceof BrowserAuthCoordinationError
@@ -604,7 +621,7 @@ export class AuthSessionController {
         let retiredScope: string | null | undefined;
         let retiredRevision: number | undefined;
         try {
-          const refreshed = await this.performRefreshLocked(0, () => {}, assertCurrent, recoveryRequest);
+          const refreshed = await this.performRefreshLocked(true, () => {}, assertCurrent, recoveryRequest);
           if (!this.hasRecoverableSession) {
             // A definitive refresh denial may have retired the scope itself.
             // Clear any legacy identity-only state as well, without reusing
@@ -633,6 +650,7 @@ export class AuthSessionController {
             assertCurrent();
             if (hydrationRevision !== this.credentialRevision
               || hydrationToken !== this.accessToken
+              || !this.refreshToken
               || this.coordinator.readCredential()?.revision !== hydrationRevision) {
               throw new Error('[client] Discarded a response from a previous authorization scope.');
             }
@@ -726,12 +744,16 @@ export class AuthSessionController {
 
     // A late 401 from an older scope must never clear or rotate the newer one.
     if (requestRevision !== this.credentialRevision || requestToken !== this.accessToken) {
+      if (this.refreshRecoveryRequired || (!this.accessToken && this.hasRecoverableSession)) {
+        throw new Error(SESSION_RECOVERY_UNAVAILABLE);
+      }
       return this.accessToken ? request(this.accessToken) : response;
     }
 
-    if (this.context.refreshToken) {
+    if (this.hasRecoverableSession) {
       const refreshed = await this.refresh(() => {}, consumeStartingScope);
       if (refreshed && this.accessToken) return request(this.accessToken);
+      if (this.hasRecoverableSession) throw new Error(SESSION_RECOVERY_UNAVAILABLE);
       return response;
     }
 
@@ -759,7 +781,7 @@ export class AuthSessionController {
    */
   async waitForActiveRestore(): Promise<void> {
     const restore = this.restorePromise;
-    if (!this.accessToken && this.context.refreshToken && restore) await restore;
+    if (!this.accessToken && this.hasRecoverableSession && restore) await restore;
   }
 
   /** Attach the current bearer token when present, without requiring one. */
@@ -877,7 +899,7 @@ export class AuthSessionController {
     const stored = this.coordinator.readCredential();
     if (!stored) return;
     this.adoptRecord(stored);
-    if (!stored.refreshToken) return;
+    if (!stored.scopeId) return;
 
     this.send('auth.restoring');
     this.send('auth.refresh', { accessToken: '', refreshToken: stored.refreshToken });
@@ -904,11 +926,11 @@ export class AuthSessionController {
       // proof fences and bounded reads; do not accept an older hydration result.
       await request.waitForAdmission((admit) => this.runCredentialOperation(async () => {
         assertCurrent();
-        const refreshed = await this.performRefreshLocked(0, () => {}, assertCurrent, request);
+        const refreshed = await this.performRefreshLocked(false, () => {}, assertCurrent, request);
         if (!refreshed || !this.accessToken) {
           // Definitively rejected refresh proof already committed logout.
           // Temporary failures leave the persisted proof for explicit retry.
-          if (this.context.refreshToken) {
+          if (this.hasRecoverableSession) {
             assertCurrent();
             this.send('auth.error', { error: 'Unable to restore the browser session' });
           }
@@ -918,6 +940,7 @@ export class AuthSessionController {
         const assertHydrationCurrent = () => {
           assertCurrent();
           if (revision !== this.credentialRevision
+            || !this.refreshToken
             || this.coordinator.readCredential()?.revision !== revision) {
             throw new Error('[client] Discarded a response from a previous authorization scope.');
           }
@@ -931,7 +954,7 @@ export class AuthSessionController {
             // The startup operation already owns the non-reentrant tab lock.
             // Clear its newly minted page cookie here before publishing logout;
             // acquiring another credential operation would deadlock admission.
-            const cleared = await this.notifyServerLogout(request, this.context.refreshToken);
+            const cleared = await this.notifyServerLogout(request, this.refreshToken);
             assertHydrationCurrent();
             if (!cleared.ok) throw new Error('Unable to clear the restored page session');
             await this.commitLogoutWithScopeBarrier('logout', () => {});
@@ -951,7 +974,7 @@ export class AuthSessionController {
       // An outage, malformed body or unconfirmed page-cookie cleanup must not
       // discard the rotating proof or falsely claim a settled sign-out.
       try { assertCurrent(); } catch { return; }
-      if (this.context.refreshToken && !this.context.user) {
+      if (this.hasRecoverableSession && !this.context.user) {
         this.send('auth.error', { error: 'Unable to restore the browser session' });
       }
     } finally {
@@ -980,81 +1003,64 @@ export class AuthSessionController {
   }
 
   private async performRefreshLocked(
-    attempt: number,
+    explicit: boolean,
     consumeStartingScope: () => void,
     assertRequestCurrent: () => void,
     recoveryRequest: AuthSessionRecoveryRequest,
   ): Promise<boolean> {
     assertRequestCurrent();
     this.adoptStoredCredential();
-    const refreshToken = this.context.refreshToken;
-    const attemptRevision = this.credentialRevision;
-    if (!refreshToken) return false;
-
-    try {
-      const init: RequestInit = {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken }),
-      };
-      const recovered = await recoveryRequest.request(`${this.baseUrl}/auth/refresh`, init);
-      const { response } = recovered;
+    if (!explicit && this.refreshRecoveryRequired) return false;
+    let current = this.coordinator.readCredential();
+    if (!current?.scopeId || current.scopeId !== this.scopeId || current.revision !== this.credentialRevision) {
+      return false;
+    }
+    const scope = this.scopeId;
+    const assertCurrent = () => {
       assertRequestCurrent();
-
-      const latest = this.coordinator.readCredential();
-      if ((latest?.revision ?? 0) !== attemptRevision
-        || latest?.refreshToken !== refreshToken) {
-        this.adoptStoredCredential();
-        return attempt < 1 && this.context.refreshToken
-          ? this.performRefreshLocked(attempt + 1, consumeStartingScope, assertRequestCurrent, recoveryRequest)
-          : Boolean(this.accessToken);
-      }
-
-      if (!response.ok) {
-        if (!isRejectedSessionResponse(response)) {
-          this.send('auth.error', { error: 'Unable to refresh the browser session' });
-          return false;
+      this.assertAuthorizationScopeCurrent(scope);
+    };
+    const exchange = new AuthRefreshExchange(this.coordinator, recoveryRequest, assertCurrent, this.refreshKeyStore);
+    const unavailable = () => {
+      assertCurrent();
+      this.refreshRecoveryRequired = true;
+      this.send('auth.error', { error: SESSION_RECOVERY_UNAVAILABLE });
+      return false;
+    };
+    try {
+      if (current.pendingPage) {
+        // A usable successor already committed. Retry only its page write;
+        // another document needs a bearer only after that write succeeds.
+        if (!await exchange.renewPage(current)) return unavailable();
+        if (this.pendingPageAccessRevision === current.revision && this.accessToken) {
+          this.refreshRecoveryRequired = false;
+          this.send('auth.clearError');
+          return true;
         }
-        // The rejected proof belongs to the request's own starting scope.
-        // Let its caller consume that scope before this intentional logout so
-        // a final stale-response assertion does not reject the useful 401.
+        current = this.coordinator.readCredential()!;
+      }
+      const result = await exchange.rotate(current, explicit, () => {
+        this.send('auth.refresh', { accessToken: this.accessToken ?? '', refreshToken: null });
+      });
+      if (!result) return unavailable();
+      recoveryRequest.signal.throwIfAborted();
+      assertCurrent();
+      this.coordinator.assertCredential(result.record);
+      if (!result.data) {
         await this.commitLogoutWithScopeBarrier('logout', consumeStartingScope);
         return false;
       }
-
-      let data;
-      try {
-        data = parseAuthRefreshResponse(recovered.body);
-        assertRequestCurrent();
-      } catch {
-        assertRequestCurrent();
-        this.send('auth.error', { error: 'Invalid refresh response' });
-        return false;
-      }
-
-      // Parsing a streaming body can outlive a same-family rotation from a
-      // peer. Do not replace its newer proof with this older response.
-      const latestAfterBody = this.coordinator.readCredential();
-      if ((latestAfterBody?.revision ?? 0) !== attemptRevision
-        || latestAfterBody?.refreshToken !== refreshToken) {
-        this.adoptStoredCredential();
-        return attempt < 1 && this.context.refreshToken
-          ? this.performRefreshLocked(attempt + 1, consumeStartingScope, assertRequestCurrent, recoveryRequest)
-          : Boolean(this.accessToken);
-      }
-
-      const scopeId = this.scopeId ?? this.coordinator.createScopeId();
-      const record = this.coordinator.commitSession(data.refreshToken, scopeId, 'refresh');
+      const { record, data } = result;
       this.adoptRecord(record);
-      this.send('auth.refresh', {
-        accessToken: data.accessToken,
-        refreshToken: data.refreshToken,
-        activeTenant: data.activeTenant,
-      });
+      this.pendingPageAccessRevision = record.pendingPage ? record.revision : undefined;
+      this.send('auth.refresh', { ...data });
+      if (record.pendingPage && !await exchange.renewPage(record)) return unavailable();
+      this.refreshRecoveryRequired = false;
+      this.send('auth.clearError');
       return true;
-    } catch {
-      assertRequestCurrent();
-      return false;
+    } catch (cause) {
+      if (cause instanceof AuthSessionSynchronizationError) throw cause;
+      return unavailable();
     }
   }
 
@@ -1143,6 +1149,8 @@ export class AuthSessionController {
   }
 
   private adoptRecord(record: BrowserAuthCredentialRecord): void {
+    this.refreshRecoveryRequired = false;
+    this.pendingPageAccessRevision = undefined;
     this.credentialRevision = record.revision;
     this.scopeId = record.scopeId;
   }
@@ -1169,7 +1177,7 @@ export class AuthSessionController {
   private async reconcileStoredCredentialBeforeOperation(): Promise<void> {
     const stored = this.coordinator.readCredential();
     if (!stored || stored.revision <= this.credentialRevision) return;
-    const kind: BrowserAuthSignalKind = !stored.refreshToken
+    const kind: BrowserAuthSignalKind = !stored.scopeId
       ? 'logout'
       : stored.scopeId === this.scopeId
         ? 'refresh'
@@ -1181,7 +1189,7 @@ export class AuthSessionController {
     stored: BrowserAuthCredentialRecord,
     kind: BrowserAuthSignalKind,
   ): Promise<void> {
-    if (!stored.refreshToken) {
+    if (!stored.scopeId) {
       this.beginScopeTransition('external-session');
       this.adoptRecord(stored);
       this.send('auth.logout');
@@ -1222,13 +1230,13 @@ export class AuthSessionController {
       }
     };
     try {
-      const refreshed = await this.performRefreshLocked(0, () => {}, assertCurrent, request);
+      const refreshed = await this.performRefreshLocked(false, () => {}, assertCurrent, request);
       if (!refreshed || !this.accessToken) {
         // Definitive denial already settled the intentional logout barrier.
         if (!this.hasRecoverableSession && this.sessionTransition.phase === 'idle') return;
         assertCurrent();
         this.markScopeTransitionCommitted();
-        if (this.context.refreshToken) {
+        if (this.hasRecoverableSession) {
           await this.failCommittedScopeTransition(
             new Error('Unable to restore the replacement browser session'),
           );
@@ -1243,6 +1251,7 @@ export class AuthSessionController {
       const assertHydrationCurrent = () => {
         assertCurrent();
         if (revision !== this.credentialRevision || token !== this.accessToken
+          || !this.refreshToken
           || this.coordinator.readCredential()?.revision !== revision) {
           throw new DOMException('The replacement browser session was retired', 'AbortError');
         }

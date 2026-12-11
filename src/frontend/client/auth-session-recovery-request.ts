@@ -69,8 +69,9 @@ export class AuthSessionRecoveryRequest {
     }
   }
 
-  request(url: string, init?: RequestInit): Promise<{ response: Response; body: unknown }> {
+  request(url: string, init?: RequestInit, beforeDispatch?: () => void): Promise<{ response: Response; body: unknown }> {
     return this.run(async (signal) => {
+      beforeDispatch?.();
       const response = await fetch(url, { ...init, signal, cache: 'no-store' });
       if (signal.aborted) throw signal.reason;
       const body: unknown = response.ok ? await response.json() : undefined;

@@ -7,7 +7,8 @@ import type {
 import { resolveNativeAuthConfig } from './config';
 import { signOutNativeClient } from './client-sign-out';
 import { NativeRuntimeLoader } from './runtime-loader';
-import { NativeLifecycle } from './lifecycle';
+import { NativeLifecycle, supersededOperation } from './lifecycle';
+import type { NativeAuthRuntime } from './runtime';
 import { NativeAuthStateStore } from './state-store';
 import { NativeVaultStore } from './vault-store';
 
@@ -21,6 +22,7 @@ class NativeAuthClientImpl implements NativeAuthClient {
   private readonly vault;
   private readonly loader;
   private readonly lifecycle;
+  private signingOut?: Promise<void>;
 
   constructor(options: NativeAuthClientOptions) {
     this.config = resolveNativeAuthConfig(options);
@@ -41,11 +43,13 @@ class NativeAuthClientImpl implements NativeAuthClient {
   }
 
   async initialize(): Promise<NativeAuthState> {
+    this.assertNotSigningOut();
     await this.loader.initialize();
     return this.state;
   }
 
   async signIn(options?: NativeSignInOptions): Promise<NativeAuthState> {
+    this.assertNotSigningOut();
     const generation = this.lifecycle.capture();
     const runtime = await this.loader.runtime();
     this.lifecycle.assertCurrent(generation);
@@ -55,6 +59,7 @@ class NativeAuthClientImpl implements NativeAuthClient {
   }
 
   async signUp(options?: NativeSignUpOptions): Promise<NativeAuthState> {
+    this.assertNotSigningOut();
     const generation = this.lifecycle.capture();
     const runtime = await this.loader.runtime();
     this.lifecycle.assertCurrent(generation);
@@ -64,6 +69,7 @@ class NativeAuthClientImpl implements NativeAuthClient {
   }
 
   async completeAuthorization(callbackUrl: string, signal?: AbortSignal): Promise<NativeAuthState> {
+    this.assertNotSigningOut();
     const generation = this.lifecycle.capture();
     const runtime = await this.loader.runtime();
     this.lifecycle.assertCurrent(generation);
@@ -74,18 +80,21 @@ class NativeAuthClientImpl implements NativeAuthClient {
 
   async refresh(): Promise<NativeAuthState> {
     const wasInitialized = this.loader.initialized;
-    const runtime = await this.loader.initializedRuntime();
-    if (wasInitialized) await runtime.sessions.refresh(true);
-    return this.state;
+    return this.useInitializedRuntime(async (runtime) => {
+      if (wasInitialized) await runtime.sessions.refresh(true);
+      return this.state;
+    });
   }
 
   async listTenants() {
-    return (await this.loader.initializedRuntime()).sessions.listTenants();
+    return this.useInitializedRuntime(({ sessions }) => sessions.listTenants());
   }
 
   async switchTenant(tenantId: string): Promise<NativeAuthState> {
-    await (await this.loader.initializedRuntime()).sessions.switchTenant(tenantId);
-    return this.state;
+    return this.useInitializedRuntime(async ({ sessions }) => {
+      await sessions.switchTenant(tenantId);
+      return this.state;
+    });
   }
 
   getUser() {
@@ -93,17 +102,33 @@ class NativeAuthClientImpl implements NativeAuthClient {
   }
 
   async getAccessToken(): Promise<string | null> {
-    return (await this.loader.initializedRuntime()).sessions.accessToken();
+    return this.useInitializedRuntime(({ sessions }) => sessions.accessToken());
   }
 
-  async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-    return (await this.loader.initializedRuntime()).fetch(input, init);
-  }
+  fetch: NativeAuthClient['fetch'] = async (input, init, options) =>
+    this.useInitializedRuntime((runtime) => runtime.fetch(input, init, options));
 
-  async signOut(): Promise<void> {
-    await signOutNativeClient({
+  signOut(): Promise<void> {
+    if (this.signingOut) return this.signingOut;
+    const pending = signOutNativeClient({
       config: this.config, vault: this.vault, lifecycle: this.lifecycle,
       loader: this.loader, state: this.stateStore,
+    }).finally(() => {
+      if (this.signingOut === pending) this.signingOut = undefined;
     });
+    this.signingOut = pending;
+    return pending;
+  }
+
+  private assertNotSigningOut(): void {
+    if (this.signingOut) throw supersededOperation();
+  }
+
+  private async useInitializedRuntime<T>(action: (runtime: NativeAuthRuntime) => Promise<T>): Promise<T> {
+    this.assertNotSigningOut();
+    const generation = this.lifecycle.capture();
+    const runtime = await this.loader.initializedRuntime();
+    this.lifecycle.assertCurrent(generation);
+    return action(runtime);
   }
 }

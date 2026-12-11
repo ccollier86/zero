@@ -61,7 +61,7 @@ server code, not arbitrary JavaScript stored in a database.
 - [Authority](./authority.md): owner/manager access, tenant boundaries and sealed
   actor/system execution.
 - [Lifecycle](./lifecycle.md): pause/resume/cancel and awaited shutdown.
-- [Recovery](./recovery.md): single-owner lease, restart and stale attempts.
+- [Recovery](./recovery.md): single-owner lease, in-place recovery, readiness and stale attempts.
 - [HTTP API](./http-api.md): authenticated run and definition administration.
 - [Realtime](./realtime.md): read-only payload-safe Sync projection.
 - [Legacy workflows](./legacy-workflows.md): sequential compatibility and upgrade.

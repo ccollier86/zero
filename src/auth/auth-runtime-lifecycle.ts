@@ -10,6 +10,8 @@ import {
   ZERO_AUTHORIZATION_ROLE_SERVICE,
   ZERO_AUTH_SESSION_SERVICE,
   ZERO_AUTH_TENANCY_SERVICE,
+  ZERO_ASSISTED_DEVICE_ISSUER,
+  ZERO_NATIVE_SESSION_ADMINISTRATION,
   ZERO_AUTH_TOKEN_SERVICE,
 } from '../runtime/service-keys';
 import type { ZeroAppRuntime } from '../runtime/zero-app-runtime';
@@ -43,6 +45,7 @@ export function activateAuthRuntimeServices(input: AuthRuntimeLifecycleInput): v
   services.verifiedDomainOnboardingService?.start();
   services.userContactService?.start();
   services.auditService!.start();
+  services.nativeAuthorizationService?.startRefreshRecoveryCleanup();
 
   publishRuntimeServices(input);
   input.emitCode(OBS_CODES.AUTH_STARTED, {
@@ -66,6 +69,7 @@ export async function clearAuthRuntimeServices(
   // Restricted completion can be awaiting token signing. Retire its final
   // writer admission immediately, before asynchronous worker drain yields.
   services.userProfileCompletionService?.stop();
+  services.nativeAuthorizationService?.stopRefreshRecoveryCleanup();
   services.userProfileService?.stop();
   userContacts?.retire();
   let failure: unknown;
@@ -117,6 +121,10 @@ function publishRuntimeServices(input: AuthRuntimeLifecycleInput): void {
     }
     runtime.set(ZERO_AUTH_STORE, services.userStore);
     runtime.set(ZERO_AUTH_TOKEN_SERVICE, services.tokenService);
+    if (services.nativeAuthorizationService) {
+      runtime.set(ZERO_ASSISTED_DEVICE_ISSUER, services.nativeAuthorizationService.assistedDeviceIssuer);
+      runtime.set(ZERO_NATIVE_SESSION_ADMINISTRATION, services.nativeAuthorizationService.nativeSessions);
+    }
     if (services.apiKeyService) {
       runtime.set(ZERO_AUTH_API_KEY_SERVICE, services.apiKeyService);
     }
@@ -154,6 +162,10 @@ function unpublishRuntimeServices(input: AuthRuntimeLifecycleInput): void {
   if (services.userStore) runtime.clear(ZERO_AUTH_STORE, services.userStore);
   if (services.tokenService) {
     runtime.clear(ZERO_AUTH_TOKEN_SERVICE, services.tokenService);
+    if (services.nativeAuthorizationService) {
+      runtime.clear(ZERO_ASSISTED_DEVICE_ISSUER, services.nativeAuthorizationService.assistedDeviceIssuer);
+      runtime.clear(ZERO_NATIVE_SESSION_ADMINISTRATION, services.nativeAuthorizationService.nativeSessions);
+    }
   }
   if (services.apiKeyService) {
     runtime.clear(ZERO_AUTH_API_KEY_SERVICE, services.apiKeyService);

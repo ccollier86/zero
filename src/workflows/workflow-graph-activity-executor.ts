@@ -211,9 +211,9 @@ export class WorkflowGraphActivityExecutor {
     return this.tracker.isInstanceActive(instanceId);
   }
 
-  dispose(): Promise<void> {
+  dispose(requireDrain = false): Promise<void> {
     this.disposed = true;
-    return this.tracker.dispose();
+    return this.tracker.dispose(requireDrain);
   }
 
   /** @internal Raw authored activity settlement, not its abort race. */

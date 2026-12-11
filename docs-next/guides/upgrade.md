@@ -27,6 +27,10 @@ An installed package update and an application migration are different
 operations. The normal updater does not rewrite app source, move data, change
 secrets or migrate tenants.
 
+Moving from 2.11.1 or the Stupify native-recovery build to 2.12?
+Read [the Guardian and Torrent upgrade checklist](./stupify-auth-recovery.md)
+before migrating SYSTEM or rolling out the new browser bundle.
+
 For PracticeIQ's custom v1.3 pin, use the
 [application-specific handoff](./practiceiq-upgrade/index.md): preserve single
 tenancy and the main website while planning separate system/logging storage,

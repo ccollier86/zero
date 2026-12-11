@@ -7,6 +7,7 @@ import type { ResolvedNativeAuthConfig } from './config';
 import { discoverNativeOidc } from './discovery';
 import { NativeIdTokenValidator } from './id-token';
 import type { NativeLifecycle } from './lifecycle';
+import { NativeRefreshProof } from './refresh-proof';
 import { NativeSessionManager } from './session-manager';
 import type { NativeAuthStateStore } from './state-store';
 import type { NativeVaultStore } from './vault-store';
@@ -42,6 +43,8 @@ export async function createNativeAuthRuntime(
     metadata, issuer: config.issuer, clientId: config.clientId,
     fetch: config.fetch, vault, state, validator, lifecycle,
     networkTimeoutMs: config.networkTimeoutMs,
+    refreshProof: config.refreshProofSigner
+      && new NativeRefreshProof(config.refreshProofSigner, config.crypto, config.now),
   });
   const flow = new NativeAuthorizationFlow({
     config, metadata, vault, state, sessions, validator, lifecycle,
@@ -50,6 +53,6 @@ export async function createNativeAuthRuntime(
     metadata,
     flow,
     sessions,
-    fetch: createAuthenticatedFetch(config.issuer, config.fetch, sessions),
+    fetch: createAuthenticatedFetch(config.issuer, config.fetch, sessions, lifecycle),
   };
 }

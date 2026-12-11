@@ -1,6 +1,7 @@
 /** Tracks physical handler invocations independently from logical attempts. */
 
 import { OBS_CODES } from '../observability/codes';
+import { WorkflowError } from './workflow-error';
 import {
   createWorkflowObservability,
   type WorkflowObservability,
@@ -97,16 +98,16 @@ export class WorkflowExecutionTracker {
     if (active) this.abort(active, reason);
   }
 
-  dispose(): Promise<void> {
+  dispose(requireDrain = false): Promise<void> {
     if (this.disposalPromise) return this.disposalPromise;
     this.disposed = true;
     const snapshot = [...this.activeByStep.values()];
     for (const active of snapshot) this.abort(active, 'Workflow executor stopped');
-    this.disposalPromise = this.drainWithinGrace(snapshot);
+    this.disposalPromise = this.drainWithinGrace(snapshot, requireDrain);
     return this.disposalPromise;
   }
 
-  private async drainWithinGrace(snapshot: readonly ActiveExecution[]): Promise<void> {
+  private async drainWithinGrace(snapshot: readonly ActiveExecution[], requireDrain: boolean): Promise<void> {
     if (snapshot.length === 0) return;
     const allSettled = Promise.all(snapshot.map((active) => active.physicalSettled));
     const drained = await settleWithin(allSettled, this.shutdownGraceMs);
@@ -130,6 +131,11 @@ export class WorkflowExecutionTracker {
         sampleTruncated: remaining.length > 10,
       },
     });
+    // Final process teardown may leave a fenced promise behind. An in-process
+    // replacement must never replay that attempt alongside live physical work.
+    if (requireDrain && remaining.length) {
+      throw new WorkflowError('Workflow attempts did not drain', 'WORKFLOW_DRAINING', 503);
+    }
   }
 
   private abort(active: ActiveExecution, reason: string | Error): void {

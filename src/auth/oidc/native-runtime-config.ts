@@ -13,6 +13,7 @@ export interface NativeRuntimeConfig {
   requestTtlMs: number;
   codeTtlMs: number;
   refreshTtlMs: number;
+  refreshRecoveryClientIds: readonly string[];
 }
 
 export function resolveNativeRuntimeConfig(
@@ -43,6 +44,7 @@ export function resolveNativeRuntimeConfig(
     requestTtlMs: parseTokenTTL(auth.nativeApps.requestTTL, 'native request TTL'),
     codeTtlMs: parseTokenTTL(auth.nativeApps.codeTTL, 'native code TTL'),
     refreshTtlMs: parseTokenTTL(auth.nativeApps.refreshTokenTTL, 'native refresh TTL'),
+    refreshRecoveryClientIds: issuer.startsWith('https://') ? auth.nativeApps.refreshRecovery?.clientIds ?? [] : [],
   };
 }
 

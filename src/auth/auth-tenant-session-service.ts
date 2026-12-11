@@ -245,6 +245,13 @@ export class AuthTenantSessionService {
       : this.createTenantFromRefresh(input.refreshToken!, fields, auditRequest);
   }
 
+  /** Never turn a late response into a second presentation of its already-rotated child. */
+  issuedTenant(rawRefreshToken: string): AuthTenantSummary {
+    const binding = this.tokens.issuedWebTenant(rawRefreshToken);
+    if (!binding) throw invalidRefreshProof();
+    return toTenantSummary(this.requireActiveBinding(binding.userId, binding));
+  }
+
   /** List live tenant choices only after proving the current refresh family. */
   resolveTenantList(rawRefreshToken: string): AuthTenantListResult {
     const proof = this.tokens.resolveWebRefreshProof(rawRefreshToken);

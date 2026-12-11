@@ -33,7 +33,6 @@ import {
   ZERO_AI_SERVICE,
   ZERO_OBSERVABILITY_RUNTIME,
   ZERO_LOGGING_RUNTIME,
-  ZERO_WORKFLOW_SERVICE,
 } from '../../runtime/service-keys';
 import type { ZeroAppRuntime } from '../../runtime/zero-app-runtime';
 import { createSchedulerPlugin } from '../../scheduler';
@@ -55,8 +54,7 @@ import { createPresencePlugin } from '../../presence/presence.plugin';
 import { composeManagedUserAvatars } from './app-user-avatars';
 import { mountManagedBlog } from './app-blog';
 import { mountManagedMessaging } from './app-messaging';
-import { prepareManagedJobs, type ManagedJobsOwner } from './app-jobs';
-import { JobsError } from '../../jobs/error';
+import { mountManagedJobs, type ManagedJobsBinding } from './app-jobs';
 import type { WorkflowService } from '../../workflows/workflow-service';
 import { mountManagedCalendar } from './app-calendar';
 import { ZERO_MESSAGING_JOBS } from '../../messaging/jobs';
@@ -104,7 +102,7 @@ export async function mountPlatformServices({
   const managedInitializers: Array<() => Promise<void>> = [];
   const workflowInitializers: Array<() => Promise<void>> = [];
   const workflowLifecycle: { stop?: () => Promise<void> } = {};
-  const preparedJobs: { owner: ManagedJobsOwner | null } = { owner: null };
+  let jobs: ManagedJobsBinding | null = null;
 
   app.use(createPlatformTokenPlugin({ db: systemDB, runtime }));
 
@@ -122,6 +120,7 @@ export async function mountPlatformServices({
         bootstrap: config.auth.bootstrap,
         registration: config.auth.registration,
         requestAdmission: config.auth.requestAdmission,
+        refreshReplayPolicy: config.auth.refreshReplayPolicy,
         account: config.auth.account,
         mfa: config.auth.mfa,
         accountEmails: config.auth.accountEmails,
@@ -145,6 +144,7 @@ export async function mountPlatformServices({
         nativeIssuer: resourceAuthConfig.nativeApps.issuer
           ?? nativeIssuerFromPublicUrl(config.app.publicUrl),
         nativeAudience: config.app.publicUrl?.replace(/\/+$/, ''),
+        webOrigin: config.app.publicUrl,
         onRuntimeCreated(created) {
           managedStartup.auth = created;
         },
@@ -302,11 +302,12 @@ export async function mountPlatformServices({
         registerManaged: config.messaging
           ? registry => registerMessagingJobWorkflow(registry, () => runtime.require(ZERO_MESSAGING_JOBS)) : undefined,
         onStopCreated: stop => { workflowLifecycle.stop = stop; },
-        async beforeRecovery(workflows, { signal }) {
-          signal.throwIfAborted();
-          preparedJobs.owner = await prepareManagedJobs(app, runtime, config, workflows, async () => { await workflowLifecycle.stop?.(); });
-          preparedJobs.owner?.sealDependencies();
-          signal.throwIfAborted();
+        onServiceCreated: service => {
+          runtime.get(ZERO_MESSAGING_JOBS)?.start(service);
+          jobs?.bind(service);
+        },
+        onServiceRetired: async service => {
+          await Promise.all([runtime.get(ZERO_MESSAGING_JOBS)?.retire(service), jobs?.retire(service)]);
         },
       });
     }
@@ -324,9 +325,7 @@ export async function mountPlatformServices({
   // Register a distinct dependant teardown before recovery can start work.
   if (workflowLifecycle.stop) runtime.addCleanup(async () => { await workflowLifecycle.stop?.(); });
   await Promise.all(workflowInitializers.map(initialize => initialize()));
-  runtime.get(ZERO_MESSAGING_JOBS)?.start(runtime.require(ZERO_WORKFLOW_SERVICE));
-  if (config.jobs && !preparedJobs.owner) throw new JobsError('JOBS_NOT_READY');
-  preparedJobs.owner?.start(scheduler);
+  jobs = await mountManagedJobs(app, runtime, config, scheduler);
 }
 
 interface WorkflowMountInput {
@@ -341,6 +340,8 @@ interface WorkflowMountInput {
   readonly registerManaged?: (registry: import('../../workflows/workflow-registry').WorkflowRegistry) => void;
   readonly onStopCreated: (stop: () => Promise<void>) => void;
   readonly beforeRecovery?: (service: WorkflowService, context: { readonly signal: AbortSignal }) => Promise<void>;
+  readonly onServiceCreated: (service: WorkflowService) => void;
+  readonly onServiceRetired: (service: WorkflowService) => Promise<void>;
   readonly managedStartup: {
     auth: AuthRuntime | null;
   };
@@ -359,6 +360,8 @@ function mountWorkflowService({
   registerManaged,
   onStopCreated,
   beforeRecovery,
+  onServiceCreated,
+  onServiceRetired,
 }: WorkflowMountInput): void {
   app.use(createWorkflowPlugin({
     db: systemDB,
@@ -382,6 +385,8 @@ function mountWorkflowService({
     managedStartup: true,
     onStopCreated,
     beforeRecovery,
+    onServiceCreated,
+    onServiceRetired,
     onInitializerCreated(initialize) {
       managedInitializers.push(initialize);
     },

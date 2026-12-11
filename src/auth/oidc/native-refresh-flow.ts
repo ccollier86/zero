@@ -1,5 +1,6 @@
 /** Native refresh-family rotation, replay handling, and revocation. */
 
+import { decodeJwt } from 'jose';
 import { OBS_CODES } from '../../observability/codes';
 import { withAuthCommitAdmission } from '../auth-commit-admission';
 import type { NativeRefreshInput, NativeTokenResult } from './native-auth-service-types';
@@ -8,102 +9,165 @@ import type { NativeServiceContext } from './native-service-context';
 import type { AuthAuditRequestContext } from '../auth-audit-types';
 import { prepareNativeSession } from './native-session-factory';
 import { canReceiveTokens, invalidGrant, tokenClient } from './native-service-policy';
+import { invalidRefreshProof, type NativeRefreshProof } from './native-refresh-proof';
+import { accessSecondsRemaining } from './native-refresh-recovery-store';
 import { NativeTokenError } from './native-token-error';
+import type { NativeSessionRecord } from './native-auth-records';
 import { sameNativeAuthority } from './native-tenant-authority';
 import { assertNativeProfileCompletion, nativeProfileCompletionError } from './native-profile-completion-admission';
 
 export async function rotateNativeRefresh(
   context: NativeServiceContext,
-  input: NativeRefreshInput
+  input: NativeRefreshInput,
 ): Promise<NativeTokenResult> {
   const current = context.sessions.get(input.refreshToken);
   if (!current || current.clientId !== input.clientId) invalidGrant();
-  if (current.consumedAt !== null || current.revokedAt !== null) {
+  const proof = input.refreshProof;
+  const recovery = context.config.native.refreshRecovery;
+  if (current.refreshProofRequired) {
+    if (!proof?.attemptHash || proof.thumbprint !== current.refreshKeyThumbprint) invalidRefreshProof();
+  } else if (proof && (!proof.attemptHash || !recovery?.clientIds.includes(input.clientId)
+    || !context.config.issuer.startsWith('https://'))) {
+    invalidRefreshProof();
+  }
+  if (!proof && (current.consumedAt !== null || current.revokedAt !== null)) {
     await withAuthCommitAdmission(context.users, () => context.sessions.revokeFamily(current.familyId));
-    context.emitCode(OBS_CODES.AUTH_NATIVE_REFRESH_REUSE, {
-      userId: current.userId,
-      metadata: { clientId: current.clientId, familyId: current.familyId },
-    });
+    emitRotation(context, current, 'reused');
     invalidGrant();
   }
-  if (current.expiresAt <= Date.now()) return terminalInvalidGrant(context, current.familyId);
+  if (current.expiresAt <= Date.now() || current.revokedAt !== null) {
+    return rejectAuthority();
+  }
+  // A proof sent after an ordinary legacy rotation cannot enroll that spent credential.
+  if (proof && current.consumedAt !== null && !current.refreshProofRequired) invalidGrant();
+  if (proof && !recovery) {
+    throw new NativeTokenError('temporarily_unavailable', 'Refresh recovery is temporarily unavailable.', 503);
+  }
+
   try {
     tokenClient(context, input.clientId);
   } catch {
-    return terminalInvalidGrant(context, current.familyId);
+    return rejectAuthority();
   }
   const user = context.users.getUserById(current.userId);
-  if (!user || !canReceiveTokens(user)) return terminalInvalidGrant(context, current.familyId);
+  if (!user || !canReceiveTokens(user)) return rejectAuthority();
   assertNativeProfileCompletion(context.tokens, user.userId);
   if (context.requiresMfaAssurance(user.userId) && current.mfaVerifiedAt === null) {
-    return terminalInvalidGrant(context, current.familyId);
+    return rejectAuthority();
   }
   if (context.users.getAuthGeneration(user.userId) !== current.authGeneration) {
-    return terminalInvalidGrant(context, current.familyId);
+    return rejectAuthority();
   }
   const authority = context.authority.resolve(user.userId, current);
-  if (!authority) return terminalInvalidGrant(context, current.familyId);
-  const readiness = context.sessions.rotationReadiness(current);
-  if (readiness === 'throttled') {
-    throw new NativeTokenError(
-      'temporarily_unavailable', 'Refresh was requested too soon. Retry shortly.',
-    );
-  }
-  if (readiness === 'exhausted') {
-    return terminalInvalidGrant(context, current.familyId);
-  }
-  const prepared = prepareNativeSession({
-    userId: current.userId, clientId: current.clientId, scope: current.scope,
-    authGeneration: current.authGeneration, ttlMs: context.config.refreshTtlMs,
-    mfaVerifiedAt: current.mfaVerifiedAt,
-    familyId: current.familyId, expiresAt: current.expiresAt,
-    rotationCount: current.rotationCount + 1,
-    authority: authority.snapshot,
-  });
-  const [accessToken, idToken] = await Promise.all([
-    context.tokens.signNativeAccessToken(
-      user, current.clientId, current.scope, current.authGeneration, current.familyId,
-    ),
-    context.tokens.signNativeIdToken(user, current.clientId, undefined, current.scope),
-  ]).catch(error => { throw nativeProfileCompletionError(error); });
-  if (context.users.getAuthGeneration(user.userId) !== current.authGeneration) {
-    return terminalInvalidGrant(context, current.familyId);
-  }
-  const stillCurrent = context.authority.resolve(user.userId, current);
-  if (!stillCurrent
-    || !sameNativeAuthority(authority.snapshot, stillCurrent.snapshot)) {
-    return terminalInvalidGrant(context, current.familyId);
-  }
-  const rotated = await withAuthCommitAdmission(context.users, () => context.sessions.rotate(current, prepared.session, () => {
-    tokenClient(context, current.clientId);
+  if (!authority) return rejectAuthority();
+
+  const admit = (record: NativeSessionRecord) => {
+    tokenClient(context, record.clientId);
     assertNativeProfileCompletion(context.tokens, user.userId);
     const liveUser = context.users.getUserById(user.userId);
-    const live = context.authority.resolve(user.userId, current);
-    return Boolean(liveUser && canReceiveTokens(liveUser))
-      && current.expiresAt > Date.now()
-      && context.users.getAuthGeneration(user.userId) === current.authGeneration
-      && (!context.requiresMfaAssurance(user.userId)
-        || current.mfaVerifiedAt !== null)
+    const live = context.authority.resolve(user.userId, record);
+    return record.familyId === current.familyId && record.userId === current.userId
+      && record.clientId === current.clientId && record.scope === current.scope
+      && record.authGeneration === current.authGeneration
+      && Boolean(liveUser && canReceiveTokens(liveUser))
+      && record.expiresAt > Date.now()
+      && context.users.getAuthGeneration(user.userId) === record.authGeneration
+      && (!context.requiresMfaAssurance(user.userId) || record.mfaVerifiedAt !== null)
       && Boolean(live && sameNativeAuthority(authority.snapshot, live.snapshot));
-  }));
-  if (rotated === 'throttled') {
-    throw new NativeTokenError(
-      'temporarily_unavailable', 'Refresh was requested too soon. Retry shortly.',
-    );
+  };
+
+  // A consumed predecessor can only return the result of its own rotation.
+  // For an unconsumed predecessor, another request may win while we sign.
+  const successor = current.consumedAt === null ? await prepareSuccessor() : undefined;
+  if (proof && recovery) {
+    const authorizeFamily = recovery.authorizeFamily;
+    const result = await withAuthCommitAdmission(context.users, () => context.sessions.rotateRecoverable({
+      current, rawToken: input.refreshToken, proof, encryptionKey: recovery.encryptionKey, admit, successor,
+      admitFamily: authorizeFamily && (record => authorizeFamily({
+        ownerUserId: record.userId, familyId: record.familyId, clientId: record.clientId,
+      })),
+    }));
+    switch (result.status) {
+      case 'proof-required': return invalidRefreshProof();
+      case 'throttled': return refreshThrottled();
+      case 'reused': emitRotation(context, current, 'reused'); return invalidGrant();
+      case 'invalid': return invalidGrant();
+      case 'rotated':
+      case 'recovered':
+        emitRotation(context, current, result.status);
+        return result.reply;
+    }
   }
+
+  if (!successor) invalidGrant();
+  const rotated = await withAuthCommitAdmission(context.users, () =>
+    context.sessions.rotate(current, successor.session, () => admit(current)));
+  if (rotated === 'proof-required') invalidRefreshProof();
+  if (rotated === 'throttled') refreshThrottled();
   if (rotated !== 'rotated') invalidGrant();
-  context.emitCode(OBS_CODES.AUTH_NATIVE_REFRESH_ROTATED, {
-    userId: current.userId,
-    metadata: { clientId: current.clientId, familyId: current.familyId },
-  });
-  return tokenResult(
-    context,
-    accessToken,
-    prepared.rawRefreshToken,
-    current.scope,
-    idToken,
-    authority.activeTenant ?? undefined,
+  emitRotation(context, current, 'rotated');
+  return successor.reply;
+
+  function rejectAuthority(): Promise<never> {
+    if (proof) invalidGrant();
+    return terminalInvalidGrant(context, current!.familyId);
+  }
+
+  async function prepareSuccessor() {
+    const record = current!;
+    const owner = user!;
+    const initialAuthority = authority!;
+    if (!proof) {
+      const readiness = context.sessions.rotationReadiness(record);
+      if (readiness === 'throttled') refreshThrottled();
+      if (readiness === 'exhausted') return terminalInvalidGrant(context, record.familyId);
+    }
+    const { session, rawRefreshToken } = prepareNativeSession({
+      userId: record.userId, clientId: record.clientId, scope: record.scope,
+      authGeneration: record.authGeneration, ttlMs: context.config.refreshTtlMs,
+      mfaVerifiedAt: record.mfaVerifiedAt, familyId: record.familyId, expiresAt: record.expiresAt,
+      rotationCount: record.rotationCount + 1, authority: initialAuthority.snapshot,
+      refreshKeyThumbprint: proof?.thumbprint,
+    });
+    const [accessToken, idToken] = await Promise.all([
+      context.tokens.signNativeAccessToken(
+        owner, record.clientId, record.scope, record.authGeneration, record.familyId,
+      ),
+      context.tokens.signNativeIdToken(owner, record.clientId, undefined, record.scope),
+    ]).catch(error => { throw nativeProfileCompletionError(error); });
+    const reply = tokenResult(
+      context, accessToken, rawRefreshToken, record.scope, idToken, initialAuthority.activeTenant ?? undefined,
+    );
+    const accessExpiresAt = proof ? Number(decodeJwt(accessToken).exp) * 1_000 : 0;
+    const identityExpiresAt = proof ? Number(decodeJwt(idToken).exp) * 1_000 : 0;
+    if (proof) {
+      if (![accessExpiresAt, identityExpiresAt].every(value => Number.isSafeInteger(value) && value > Date.now())) {
+        throw new Error('Native credentials have no usable expiry.');
+      }
+      reply.refresh_token_binding = 'dpop-v1';
+      reply.expires_in = accessSecondsRemaining(accessExpiresAt, Date.now());
+    }
+    return { session, reply, accessExpiresAt, identityExpiresAt };
+  }
+}
+
+function refreshThrottled(): never {
+  throw new NativeTokenError(
+    'temporarily_unavailable', 'Refresh was requested too soon. Retry shortly.',
   );
+}
+
+function emitRotation(context: NativeServiceContext, session: NativeSessionRecord,
+  outcome: 'rotated' | 'reused' | 'recovered'): void {
+  const codes = {
+    rotated: OBS_CODES.AUTH_NATIVE_REFRESH_ROTATED,
+    reused: OBS_CODES.AUTH_NATIVE_REFRESH_REUSE,
+    recovered: OBS_CODES.AUTH_NATIVE_REFRESH_RECOVERED,
+  };
+  context.emitCode(codes[outcome], {
+    userId: session.userId,
+    metadata: { clientId: session.clientId, familyId: session.familyId },
+  });
 }
 
 async function terminalInvalidGrant(context: NativeServiceContext, familyId: string): Promise<never> {
@@ -116,9 +180,11 @@ export function revokeNativeSession(
   rawToken: string,
   clientId: string,
   auditRequest?: AuthAuditRequestContext,
+  proof?: NativeRefreshProof,
 ): void {
   const session = context.sessions.get(rawToken);
   if (session?.clientId !== clientId) return;
+  if (!context.sessions.authorizeRefreshProof(session, proof)) invalidRefreshProof();
   context.sessions.revokeFamily(session.familyId, (deleted) => {
     context.audit?.append({
       action: 'session.revoked',

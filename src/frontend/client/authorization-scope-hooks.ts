@@ -66,6 +66,7 @@ export function readAuthorizationScopeBoundaryKey(
     auth.user?.userId ?? null,
     auth.activeTenant?.tenantId ?? null,
     auth.isLoading,
+    auth.requiresRefreshRecovery === true,
     transition.phase,
     transition.revision,
     dataRevision,
@@ -129,7 +130,7 @@ export function useAuthorizationScopeBoundary(
   const stable = auth ? isAuthorizationScopeStable(auth.sessionTransition) : true;
   const dataRevision = dataBoundary?.revision ?? 0;
   const ready = auth
-    ? isAuthorizationScopeReady(auth.sessionTransition, auth.isRestoring)
+    ? !auth.requiresRefreshRecovery && isAuthorizationScopeReady(auth.sessionTransition, auth.isRestoring)
       && isAuthorizationDataReady(
         dataRevision,
         auth.authorizationState.status,

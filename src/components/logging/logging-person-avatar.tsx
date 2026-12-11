@@ -1,6 +1,7 @@
 'use client';
 /** Share private photo reads across repeated rows; no permanent URL or cross-account image cache. */
 import { useEffect, useState } from 'react';
+import { useAuthConfig } from '../../frontend/client/auth-hooks';
 import { useClientMaybe } from '../../frontend/client/client-context';
 import { useAuthorizationScopeBoundary } from '../../frontend/client/authorization-scope-hooks';
 import type { Client } from '../../frontend/client/sdk';
@@ -40,14 +41,17 @@ function acquire(client: Client, key: string, userId: string) {
 }
 export function LoggingPersonAvatar({ userId, name, revision, className }: { userId?: string | null; name: string; revision?: number; className?: string }) {
   const client = useClientMaybe(), boundary = useAuthorizationScopeBoundary(client);
+  const config = useAuthConfig();
+  const avatars = config.status === 'ready' ? config.config?.userProfile?.avatars : undefined;
+  const enabled = boundary.ready && avatars?.enabled === true && avatars.state !== 'disabled';
   const key = JSON.stringify([boundary.key, userId, revision]), [image, setImage] = useState<{ key: string; url: string | null } | null>(null);
   useEffect(() => {
-    if (!client || !userId || !boundary.ready) return;
+    if (!client || !userId || !enabled) return;
     let active = true; const lease = acquire(client, key, userId);
     void lease.promise.then(url => { if (active) setImage({ key, url }); });
     return () => { active = false; lease.release(); };
-  }, [client, key, userId, boundary.ready]);
+  }, [client, key, userId, enabled]);
   const initials = name.trim().split(/\s+/u).slice(0, 2).map(part => [...part][0]).join('').toUpperCase() || '?';
-  return <Avatar aria-hidden="true" className={className}><AvatarImage src={boundary.ready && image?.key === key ? image.url ?? undefined : undefined} alt="" />
+  return <Avatar aria-hidden="true" className={className}><AvatarImage src={enabled && image?.key === key ? image.url ?? undefined : undefined} alt="" />
     <AvatarFallback className="text-[11px]">{userId ? initials : <User className="size-4" />}</AvatarFallback></Avatar>;
 }

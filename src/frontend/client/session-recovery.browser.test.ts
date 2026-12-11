@@ -1,6 +1,6 @@
 /** Synthetic HTTP/cookie regressions for real AppProvider session recovery. */
 
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { ownedWorkerFixture } from '../../workers/test-support/owned-fixture';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { Browser, Page } from 'playwright';
@@ -19,16 +19,15 @@ const TEST_TIMEOUT_MS = 60_000;
 const COOKIE = 'zero_test_page_session';
 let browser: Browser | undefined;
 let lease: PlaywrightTestBrowserLease | undefined;
-let buildDir: string | undefined;
+let buildOwner: Awaited<ReturnType<typeof ownedWorkerFixture>> | undefined;
 let bundle = '';
 
 beforeAll(async () => {
   if (!playwrightTestBrowserAvailable) return;
   lease = await acquirePlaywrightTestBrowser();
   browser = lease.browser;
-  const scratchRoot = '/Volumes/code-bank/tmp/scratch/zero-platform';
-  await mkdir(scratchRoot, { recursive: true });
-  buildDir = await mkdtemp(join(scratchRoot, 'session-recovery-browser-'));
+  buildOwner = await ownedWorkerFixture('session-recovery-browser');
+  const buildDir = buildOwner.root;
   const output = join(buildDir, 'fixture.js');
   const build = Bun.spawn([process.execPath, '--no-env-file', 'build', join(import.meta.dir, 'test-fixtures/session-recovery-app-provider.tsx'),
     '--target=browser', '--format=esm', '--outdir', buildDir, '--entry-naming', 'fixture.[ext]'], { cwd: process.cwd(), stdout: 'pipe', stderr: 'pipe' });
@@ -39,9 +38,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   try {
-    if (buildDir) await rm(buildDir, { recursive: true, force: true });
+    await lease?.releaseAndWait();
   } finally {
-    lease?.release();
+    await buildOwner?.cleanup();
   }
 }, TEST_TIMEOUT_MS);
 
@@ -308,7 +307,7 @@ describe('hydrated session recovery with real HTTP and page cookies', () => {
         expect(harness.state.documents).toBe(1);
         expect(await paints(harness.page)).toEqual([]);
         const failedRequests = harness.state.refreshes;
-        if (failure === 'network') await harness.page.unroute('**/auth/refresh');
+        if (failure === 'network') await harness.page.unroute('**/auth/refresh/v2');
         harness.state.refreshUnavailable = false;
         await retry.click();
         await expectProtected(harness.page, 'user-a', 'application', 'revision-1');
@@ -396,7 +395,7 @@ describe('hydrated session recovery with real HTTP and page cookies', () => {
       expect(await paints(harness.page)).toEqual([]);
 
       await Promise.all([
-        harness.page.waitForResponse('**/auth/refresh'),
+        harness.page.waitForResponse('**/auth/refresh/v2'),
         harness.page.getByRole('button', { name: 'Retry session', exact: true }).click(),
       ]);
       await harness.page.waitForFunction(() => Boolean(document.querySelector('[data-zero-auth-recovery]')));
@@ -511,7 +510,12 @@ async function openHarness(options: Partial<AuthorityState> & { cookie?: string 
         if (state.holdAuthorization) await state.holdAuthorization;
       }
       if (path === '/fixture.js') return new Response(bundle, { headers: { 'Content-Type': 'text/javascript' } });
-      if (path === '/auth/refresh') {
+      if (path === '/auth/refresh/page') {
+        const body = await request.json() as { refreshToken?: string };
+        if (body.refreshToken !== state.credential) return Response.json({}, { status: 401 });
+        return Response.json({ ok: true }, { headers: { 'Set-Cookie': `${COOKIE}=${state.sessionUser}; Path=/; HttpOnly; SameSite=Lax` } });
+      }
+      if (path === '/auth/refresh/v2') {
         state.refreshes += 1;
         const body = await request.json() as { refreshToken?: string };
         if (state.refreshUnavailable) return Response.json({ error: 'Temporarily unavailable', code: 'AUTH_NOT_READY' }, { status: 503 });
@@ -585,7 +589,7 @@ async function openHarness(options: Partial<AuthorityState> & { cookie?: string 
     }
   }, { key: getBrowserAuthStorageKeys(origin).credential, credential: state.credential, origin });
   const page = await context.newPage();
-  if (abortRefresh) await page.route('**/auth/refresh', (route) => route.abort('failed'));
+  if (abortRefresh) await page.route('**/auth/refresh/v2', (route) => route.abort('failed'));
   await page.goto(origin);
   return {
     page, context, state,
@@ -601,7 +605,7 @@ function sessionResponse(state: AuthorityState, includeUser: boolean): Response 
     refreshToken: state.credential,
     ...(state.tenant ? { activeTenant: tenant(state.tenant) } : {}),
     ...(includeUser ? { user: user(state) } : {}),
-  }, { headers: { 'Set-Cookie': `${COOKIE}=${state.sessionUser}; Path=/; HttpOnly; SameSite=Lax` } });
+  }, includeUser ? { headers: { 'Set-Cookie': `${COOKIE}=${state.sessionUser}; Path=/; HttpOnly; SameSite=Lax` } } : undefined);
 }
 
 function user(state: AuthorityState): AuthUser {

@@ -350,15 +350,15 @@ export class WorkflowGraphRuntime {
       || this.interactions.isInstanceDraining(instanceId);
   }
 
-  async dispose(): Promise<void> {
+  async dispose(requireDrain = false): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
     this.driver.stop();
     this.wakes.dispose();
     this.instanceObserver.dispose();
-    const executor = this.activityExecutor.dispose();
-    const validators = this.interactionValidator.dispose();
-    const interactions = this.interactions.dispose();
+    const executor = this.activityExecutor.dispose(requireDrain);
+    const validators = this.interactionValidator.dispose(requireDrain);
+    const interactions = this.interactions.dispose(requireDrain);
     const settlements = await Promise.allSettled([
       this.driver.drain(),
       executor,

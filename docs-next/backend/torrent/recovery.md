@@ -40,6 +40,39 @@ seams and policy options. These are not public AppWorkflowsConfig keys.
 Disable heartbeats only for a deliberate deterministic crash simulation, not
 an ordinary production scaling strategy.
 
+## In-place recovery (source update, not an installed-package guarantee)
+
+After a process pause, the next heartbeat, ownership check or managed
+readiness probe may discover expiry. The plugin immediately withdraws the
+old service and its scheduler callbacks. The lost generation never renews
+or resumes writing. Work is aborted, and physical handler, validator,
+interaction and managed dispatch drains must settle within shutdownGraceMs
+(30 seconds by default). Final shutdown may leave a fenced promise behind;
+automatic replay in the same process may not.
+
+After a safe drain the plugin checks Guardian readiness again and builds a
+fresh authority provider and service against the same registry. The ordinary
+exclusive lease acquisition increments the generation; no live owner can be
+preempted. Contention before recovery gets at most five jittered attempts
+(first delay 100–200 ms, doubling each time). There is no new idle poll.
+Shutdown cancels retries. A raw WorkflowService is still a single generation:
+its caller owns replacement if using it without the plugin.
+
+The replacement validates and prepares retained state through normal startup
+recovery. At the ready boundary, before dispatching recovered handlers, the
+plugin restores scheduler callbacks, managed messaging and Jobs bindings and
+calls onServiceCreated again. Registration does not rerun. Never retry an
+ambiguous payment or fulfillment with a new business key: retain external
+idempotency even when a committed Torrent start receipt is replayed.
+
+Managed GET /api/health remains process uptime only. GET /api/ready returns
+only a status, with no owner, run, tenant or error details. It returns 200
+ready when Torrent is current or disabled, and 503 not-ready, recovering or
+restart-required otherwise. A failed drain, exhausted contention, invalid
+recovery or failed rebinding leaves the app unready. Check for a live owner,
+unsettled external effects and recovery errors before a controlled restart.
+Never clear a lease row to force another writer.
+
 ## Startup Ordering
 
 Managed startup completes Guardian readiness and workflow activity/definition

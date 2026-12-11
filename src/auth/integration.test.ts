@@ -656,7 +656,7 @@ describe('Auth Plugin — Page Session Cookie', () => {
     expect(await authRuntime.getTokenService()!.resolvePageSessionToken(refreshedPageToken)).toBeNull();
   });
 
-  test('a rejected refresh clears and revokes the cookie-bound session', async () => {
+  test('a rejected refresh cannot clear or revoke the cookie-bound session', async () => {
     const loginResponse = await fetch(`${baseUrl}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -678,8 +678,8 @@ describe('Auth Plugin — Page Session Cookie', () => {
     });
 
     expect(refreshResponse.status).toBe(401);
-    expect(refreshResponse.headers.get('set-cookie')).toContain('Max-Age=0');
-    expect(await authRuntime.getTokenService()!.resolvePageSessionToken(pageToken)).toBeNull();
+    expect(refreshResponse.headers.get('set-cookie')).toBeNull();
+    expect(await authRuntime.getTokenService()!.resolvePageSessionToken(pageToken)).not.toBeNull();
   });
 
   test('generic admin eligibility updates revoke rather than temporarily gate page sessions', async () => {

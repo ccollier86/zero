@@ -31,6 +31,7 @@ import {
   ZERO_LOGGING_RUNTIME,
 } from '../../runtime/service-keys';
 import type { ZeroAppRuntime } from '../../runtime/zero-app-runtime';
+import { ZERO_WORKFLOW_READINESS } from '../../workflows/workflow-owner-recovery';
 import { createDataQueryPlugin } from '../../sync/data-query.plugin';
 import type { ReactiveDB } from '../../sync/reactive-db';
 import type { SyncPolicy } from '../../sync/sync-policy';
@@ -224,6 +225,12 @@ export async function mountPlatformRoutes({
   );
 
   app.get('/api/health', () => ({ status: 'ok', uptime: process.uptime() }));
+  app.get('/api/ready', ({ set }) => {
+    set.headers['cache-control'] = 'no-store';
+    const status = config.workflows === false ? 'ready' : runtime.get(ZERO_WORKFLOW_READINESS)?.() ?? 'not-ready';
+    if (status !== 'ready') set.status = 503;
+    return { status };
+  });
 
   // The file router is the final catch-all. Request URLs remain derived at
   // runtime so this composition is independent of its eventual listener.

@@ -55,6 +55,7 @@ needs them. They do not replace each system's exact reference.
 - [Present code examples](../frontend/components/public-pages/code-block.md): reuse
   the shared CodeBlock family for files, copy controls and prepared highlights.
 - [Upgrade safely](./upgrade.md): dependency updates versus real data/model changes.
+- [Guardian and Torrent 2.12](./stupify-auth-recovery.md): browser/TV session isolation, SYSTEM migrations and owner recovery.
 - [PracticeIQ upgrade preparation](./practiceiq-upgrade/index.md): pinned v1.3
   handoff, tested verification scripts, independent system/logging files and a
   public-design-preserving feature-branch runbook; no live conversion.

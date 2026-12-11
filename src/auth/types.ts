@@ -673,6 +673,8 @@ export interface ResolvedUserPropertyFieldConfig {
 
 /** Developer-authored auth behavior config. */
 export interface AuthBehaviorConfig {
+  /** Contain spent browser proofs to a proven grant by default. */
+  refreshReplayPolicy?: 'family' | 'account';
   /** Global identity profile fields and regional preferences. */
   userProfile?: AuthUserProfileConfig;
   /** Optional lease-based, scoped presence; never an authorization signal. */
@@ -711,6 +713,7 @@ export interface AuthBehaviorConfig {
 
 /** Normalized auth behavior config used by backend services and routes. */
 export interface ResolvedAuthBehaviorConfig {
+  refreshReplayPolicy?: 'family' | 'account';
   /** Present on normalized config; optional for legacy hand-built service doubles. */
   userProfile?: ResolvedAuthUserProfileConfig;
   presence?: ResolvedAuthPresenceConfig;
@@ -805,6 +808,9 @@ export interface AuthPluginConfig extends AuthBehaviorConfig {
 
   /** Audience required by native JWT access tokens. */
   nativeAudience?: string;
+
+  /** Public browser origin for signed refresh requests behind a reverse proxy. */
+  webOrigin?: string;
 
   /** App login route used by the external-browser authorization flow. */
   loginPath?: string;

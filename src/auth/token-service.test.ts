@@ -716,7 +716,7 @@ describe('TokenService — Refresh Rotation', () => {
     expect(result).toBeNull();
   });
 
-  test('replay detection — reusing revoked token revokes ALL user tokens', async () => {
+  test('replay detection — reusing revoked token revokes its replacement', async () => {
     const pair1 = await tokenService.issueTokenPair(user);
     const pair2 = await tokenService.rotateRefreshToken(pair1.refreshToken);
     expect(pair2).not.toBeNull();
@@ -727,7 +727,7 @@ describe('TokenService — Refresh Rotation', () => {
     );
     expect(replayResult).toBeNull();
 
-    // pair2's refresh token should now also be revoked (all tokens nuked)
+    // pair2 belongs to the same family.
     const hasher = new Bun.CryptoHasher('sha256');
     hasher.update(pair2!.refreshToken);
     const pair2Hash = hasher.digest('hex');

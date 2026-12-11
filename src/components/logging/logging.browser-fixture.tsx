@@ -1,6 +1,7 @@
 /** Local synthetic UI only; no account/session/provider data or external network. */
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
+import { avatarDirectoryConfig } from '../../frontend/client/test-fixtures/avatar-directory-config';
 import { ClientProvider } from '../../frontend/client/client-context';
 import { AuthorizationDataBoundaryController } from '../../frontend/client/authorization-data-boundary';
 import { configureFrontendObservability } from '../../frontend/client/observability';
@@ -23,7 +24,9 @@ const photos = { directoryCalls: 0, deliveries: 0, revoked: 0, created: 0, compl
 const revoke = URL.revokeObjectURL.bind(URL); URL.revokeObjectURL = url => { photos.revoked++; revoke(url); };
 const create = URL.createObjectURL.bind(URL); URL.createObjectURL = blob => { photos.created++; return create(blob); };
 const held: (() => void)[] = []; (window as any).__releaseLoggingPhotos = () => { for (const release of held.splice(0)) release(); };
-const auth = { user: { userId: 'fixture-user' }, activeTenant: { tenantId: tenant }, isAuthenticated: true, isLoading: false, isRestoring: false,
+const auth = {
+  async getConfig() { return avatarDirectoryConfig(!new URLSearchParams(location.search).has('avatars-disabled')); },
+  user: { userId: 'fixture-user' }, activeTenant: { tenantId: tenant }, isAuthenticated: true, isLoading: false, isRestoring: false,
   authorizationState: { status: 'ready' }, get authorizationScopeKey() { return tenant; }, sessionTransition: { phase: 'idle', operation: null, revision: 0, recoverable: false, error: null },
   subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }, subscribeAuthorization(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; } };
 function row(n: number): StoredLoggingEvent { const automated = varied && n % 11 === 0; const result: StoredLoggingEvent = { ordinal: n, ingestedAt: Date.now(), event: { version: 1, id: 'event-' + n, sourceId: 'fixture-source', origin: 'backend', policyVersion: 'fixture-v1',

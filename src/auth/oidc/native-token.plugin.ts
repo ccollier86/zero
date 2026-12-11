@@ -6,6 +6,7 @@ import { NativeAuthorizationError } from '../native';
 import type { NativeAuthorizationService } from './native-authorization-service';
 import { rejectNativeClientAuthorization } from './native-client-auth';
 import {
+  optionalFormField,
   readNativeForm,
   rejectClientSecret,
   requiredFormField,
@@ -17,6 +18,7 @@ import {
   nativeRuntimeUnavailableError,
 } from './native-request-failure';
 import { NativeTokenError, nativeTokenErrorResponse } from './native-token-error';
+import { readRefreshProof } from './native-refresh-proof';
 import { authAuditRequestFromRequest } from '../auth-audit-service';
 
 export function createNativeTokenPlugin(config: NativeAuthHttpConfig) {
@@ -43,9 +45,13 @@ async function tokenRequest(config: NativeAuthHttpConfig, request: Request): Pro
       return oauthJson(result);
     }
     if (grantType === 'refresh_token') {
+      const refreshToken = requiredFormField(form, 'refresh_token');
+      const attempt = optionalFormField(form, 'refresh_attempt_id');
+      const refreshProof = await readRefreshProof(
+        request, config.issuer, '/oauth/token', refreshToken, form.has('refresh_attempt_id') ? attempt ?? '' : undefined,
+      );
       const result = await service.refresh({
-        refreshToken: requiredFormField(form, 'refresh_token'),
-        clientId: requiredFormField(form, 'client_id'),
+        refreshToken, clientId: requiredFormField(form, 'client_id'), refreshProof,
       });
       return oauthJson(result);
     }
@@ -61,10 +67,10 @@ async function revokeRequest(config: NativeAuthHttpConfig, request: Request): Pr
     rejectNativeClientAuthorization(request);
     const form = await readNativeForm(request);
     rejectClientSecret(form);
+    const rawToken = requiredFormField(form, 'token');
+    const proof = await readRefreshProof(request, config.issuer, '/oauth/revoke', rawToken);
     await withAuthCommitAdmission(config, () => requireService(config).revoke(
-      requiredFormField(form, 'token'),
-      requiredFormField(form, 'client_id'),
-      authAuditRequestFromRequest(request),
+      rawToken, requiredFormField(form, 'client_id'), authAuditRequestFromRequest(request), proof,
     ), request.signal);
   } catch (error) {
     emitUnexpectedNativeRequestFailure(config, 'token.revoke', error);

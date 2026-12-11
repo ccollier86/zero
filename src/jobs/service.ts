@@ -24,6 +24,8 @@ import { sourceGateMutation as jobGateMutation } from './source-gate';
 interface ServiceOptions {
   readonly config: ResolvedJobsConfig;
   readonly runtime: JobsRuntime;
+  /** Managed composition retains persistence across Torrent generations. */
+  readonly sharedRuntime?: boolean;
   readonly bridge: WorkflowDeferredStartBridge;
   readonly now?: () => number;
   readonly onFailure?: (stage: 'scope' | 'dispatch' | 'completion', code: string) => void;
@@ -103,7 +105,7 @@ export class JobsService {
           // running before they enter the shared gate. Final closure seals new
           // source admission; only their actual settlement permits SQL teardown.
           await this.gate.drain(); await this.sourceGate.drain(); await this.sources.drainPhysical();
-          await this.options.runtime.close();
+          if (!this.options.sharedRuntime) await this.options.runtime.close();
         } } }
       }
     })();

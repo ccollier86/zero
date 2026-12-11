@@ -133,10 +133,40 @@ cookie-repair implementation.
 
 `POST /auth/refresh` accepts `{ refreshToken }` and returns a new access/refresh
 pair, plus the active tenant in multi mode. Rotation consumes the old child
-once. Replay of a revoked refresh token invalidates the user's refresh/session
-families and bumps its security generation, rather than just rejecting that
-single token. Concurrent rotation is not a supported way to obtain two independent
-replacement children.
+once. Never resend a bearer-only rotation after an ambiguous response.
+
+As of 2.12, `auth.refreshReplayPolicy` defaults to `'family'`. A spent child
+denies access and retires its proven browser parent, including the current
+head of a recorded tenant-switch chain. This invalidates that browser's
+bearer, page cookie and Sync authority. It does not revoke an unrelated
+browser, bump the user generation or unpair a TV. Guardian records
+`session.revoked` with reason `refresh-replay`. Repeating a decided proof
+does not keep invalidating newer logins. Logout and already-closed parents
+are not links to a new login.
+
+Choose `'account'` to apply the stricter account-wide response for a live
+family. Unlinked legacy evidence or an unprovable historical replacement
+also triggers the account-wide response. Password changes, administrative
+resets, account disablement and global sign-out retain their security reach
+under both policies. A genuinely revoked session needs fresh sign-in.
+
+The updated SDK uses a separate, cookie-neutral `POST /auth/refresh/v2`
+when Web Crypto and IndexedDB are available. The first exchange binds an
+operation to its signing key; this does **not** convert all browser tokens
+into device-bound credentials. A new signature for the same operation,
+endpoint and predecessor may recover exactly the same result for up to
+120 seconds, never beyond credential expiry. A duplicate signature cannot.
+The original operation, encrypted reply and rotation commit atomically.
+Guardian rechecks live account, parent, tenant and successor authority.
+Outside that window ordinary replay rules apply. After saving the result,
+the SDK renews the page cookie through `POST /auth/refresh/page`; a conflicting
+live parent returns 409 without clearing or revoking it. Keep `app.publicUrl`
+equal to the external browser origin behind a proxy. Standalone auth plugins
+can set `webOrigin`; otherwise the incoming request URL is used.
+
+See [bounded browser recovery](../../frontend/runtime/scope-transitions.md#bounded-recovery)
+for the cross-tab send budget and explicit recovery behavior, and
+[the upgrade checklist](../../guides/stupify-auth-recovery.md) for deployment order.
 
 In the supported browser SDK, cookie-changing credential exchanges share a
 per-server cross-tab critical section covering HTTP, response consumption and
@@ -156,7 +186,8 @@ Dropping browser state without server revocation leaves server-owned credentials
 alive. Conversely, a logout success should retire protected client caches and
 subscriptions, not merely redirect while retaining rows.
 
-Invalid refresh returns `INVALID_REFRESH_TOKEN` (401), with page-session clearing.
+Invalid refresh returns `INVALID_REFRESH_TOKEN` (401) without setting or
+clearing the ambient cookie. A cookie still present is not proof of access.
 Multi refresh with no longer available active membership fails closed.
 
 ## Fabric Commit Admission

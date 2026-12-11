@@ -227,9 +227,9 @@ export class WorkflowLifecycleCoordinator {
   }
 
   /** Drain local execution after ownership loss without touching durable rows. */
-  async disposeWithoutPersistence(): Promise<void> {
+  async disposeWithoutPersistence(requireDrain = false): Promise<void> {
     this.wakes.dispose();
-    await this.executor.dispose();
+    await this.executor.dispose(requireDrain);
   }
 
   failTimedOutStep(

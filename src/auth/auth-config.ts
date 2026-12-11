@@ -46,6 +46,7 @@ import type {
 } from './types';
 
 const AUTH_BEHAVIOR_FIELDS = [
+  'refreshReplayPolicy',
   'audit',
   'tenancy',
   'authorization',
@@ -88,6 +89,10 @@ export function resolveAuthBehaviorConfig(
 ): NormalizedAuthBehaviorConfig {
   assertPlainRecord(config, 'Auth config');
   assertOnlyKeys(config, AUTH_BEHAVIOR_FIELDS, 'Auth config');
+  if (config.refreshReplayPolicy !== undefined && config.refreshReplayPolicy !== 'family'
+    && config.refreshReplayPolicy !== 'account') {
+    throw new Error('[auth] refreshReplayPolicy must be family or account.');
+  }
   if (config.strictUserProperties !== undefined
     && typeof config.strictUserProperties !== 'boolean') {
     throw new Error('[auth] Auth config strictUserProperties must be a boolean.');
@@ -101,6 +106,7 @@ export function resolveAuthBehaviorConfig(
 
   return {
     audit: resolveAuthAuditConfig(config.audit),
+    refreshReplayPolicy: config.refreshReplayPolicy ?? 'family',
     tenancy,
     authorization,
     bootstrap: normalizeAuthBootstrap(config.bootstrap),

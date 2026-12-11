@@ -77,9 +77,11 @@ export class AuthSessionStore {
         AND revoked_at IS NULL AND expires_at > ?
       RETURNING token_id
     `);
+    // Keep retired heads until expiry. Cascading them earlier destroys
+    // evidence that a switched browser family was already contained.
     this.deleteExpiredSessions = db.prepare(`
       DELETE FROM _auth_sessions
-      WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)
+      WHERE expires_at < ?
       RETURNING session_id
     `);
   }
@@ -172,7 +174,7 @@ export class AuthSessionStore {
 
   deleteExpired(now = Date.now()): number {
     return this.transaction(
-      () => this.deleteExpiredSessions.all(now, now).length,
+      () => this.deleteExpiredSessions.all(now).length,
     );
   }
 }

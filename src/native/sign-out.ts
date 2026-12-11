@@ -5,6 +5,7 @@ import { revokeNativeRefreshToken } from './revocation';
 import type { NativeAuthRuntime } from './runtime';
 import { createOperationSignal, invokeAsync, raceWithSignal } from './abort';
 import type { NativeLifecycle } from './lifecycle';
+import { NativeRefreshProof } from './refresh-proof';
 import type { NativeVaultStore } from './vault-store';
 
 interface NativeSignOutInput {
@@ -45,10 +46,15 @@ export async function performNativeSignOut(
         undefined, input.config.networkTimeoutMs, 'OIDC revocation timed out.',
       );
       try {
+        const binding = local.stored.refreshRecovery;
+        const signer = input.config.refreshProofSigner;
         await raceWithSignal(revokeNativeRefreshToken({
           metadata: active.metadata, clientId: input.config.clientId,
           fetch: input.config.fetch,
-        }, local.stored.refreshToken, bounded.signal), bounded.signal);
+        }, local.stored.refreshToken, bounded.signal, binding && {
+          binding,
+          signer: signer && new NativeRefreshProof(signer, input.config.crypto, input.config.now),
+        }), bounded.signal);
       } finally {
         bounded.dispose();
       }

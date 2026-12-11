@@ -40,7 +40,8 @@ beforeAll(async () => {
           name: 'Example Desktop',
           redirectUris: [REDIRECT_URI],
           scopes: ['openid', 'profile', 'email'],
-        }],
+        }, { clientId: 'example.tv', name: 'Viewer', redirectUris: [baseUrl + '/device-return'],
+          assistedDeviceRedirectUri: baseUrl + '/device-return', scopes:['openid','profile','email'] }],
       },
     }))
     .use(createAuthMiddleware(getTokenService))
@@ -65,6 +66,51 @@ afterAll(async () => {
 });
 
 describe('native OpenID Connect provider', () => {
+  test('a verified operator can authorize only an opted-in device client and the TV must prove PKCE before enrollment', async () => {
+    const otp = getNativeAuthorizationService()!.assistedDeviceIssuer;
+    const target = await registerNativeUser('assistedtv');
+    const actor = (await getTokenService()!.resolveAuthContext(webAccessToken))!;
+    const callback = baseUrl + '/device-return';
+    const params = new URLSearchParams({ response_type: 'code', client_id: 'example.tv',
+      redirect_uri: callback, scope: 'openid profile email', state: STATE, nonce: NONCE,
+      code_challenge_method: 'S256', code_challenge: await derivePkceS256Challenge(VERIFIER) });
+    const input = () => ({ pairingId: crypto.randomUUID(), ownerUserId: target.userId, actor,
+      authorizationUrl: issuer + '/oauth/authorize?' + params, expiresAt: Date.now() + 60000,
+      source: 'operator' as const, assertCurrent() {} });
+    expect(() => otp.issue(input())).toThrow();
+    let bound = '';
+    const release = otp.install('example.tv', p => {
+      expect(p.ownerUserId).toBe(target.userId);
+      bound = p.familyId;
+    });
+    try {
+      expect(() => otp.issue({ ...input(), ownerUserId: actor.userId })).toThrow();
+      expect(() => otp.issue({ ...input(), source: 'member' })).toThrow();
+      expect(() => otp.issue({ ...input(), expiresAt: Date.now()-1 })).toThrow();
+      expect(() => otp.issue({ ...input(), authorizationUrl: input().authorizationUrl.replace('example.tv', CLIENT_ID) })).toThrow();
+      const approval = otp.issue(input());
+      const exchange = (code: string, verifier: string) => token({grant_type:'authorization_code',
+        code, client_id:'example.tv', redirect_uri:callback, code_verifier:verifier});
+      const code = new URL(approval.callbackUrl).searchParams.get('code')!;
+      expect((await exchange(code, 'z'.repeat(64))).response.status).toBe(400);
+      expect(bound).toBe('');
+      const success = await exchange(code, VERIFIER);
+      expect(success.response.status).toBe(200);
+      expect(await nativeContext(success.data.access_token)).toMatchObject({ userId: target.userId, role: 'user', sessionId: bound, clientId:'example.tv' });
+      expect((await exchange(code, VERIFIER)).response.status).toBe(400);
+    } finally { release(); }
+    let orphan = '';
+    const cleanup = otp.install('example.tv', proof => { orphan = proof.familyId; throw Error('withdrawn'); });
+    try {
+      const code = new URL(otp.issue(input()).callbackUrl).searchParams.get('code')!;
+      const denied = await token({grant_type:'authorization_code', code, client_id:'example.tv', redirect_uri:callback, code_verifier:VERIFIER});
+      expect(denied.response.status).toBe(400);
+      expect(denied.data.access_token).toBeUndefined();
+      expect(orphan).toBeTruthy();
+      expect(db.prepare('SELECT count(*) AS n FROM _auth_native_sessions WHERE family_id=? AND revoked_at IS NULL').get(orphan)).toMatchObject({n:0});
+    } finally { cleanup(); }
+  });
+
   test('publishes discovery and completes code + PKCE into normal Zero auth', async () => {
     const discoveryResponse = await fetch(`${issuer}/.well-known/openid-configuration`);
     const discovery = await discoveryResponse.json() as any;

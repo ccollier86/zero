@@ -448,7 +448,8 @@ function AuthorizationScopeGuard({
     browserHasRecoverableSession: auth?.hasRecoverableSession ?? false,
     authorizationReady: browserRouteBoundary.authorizationReady,
   });
-  const authorizationWork = resolveHydratedAuthorizationWork({
+  const refreshRecoveryRequired = auth?.requiresRefreshRecovery === true;
+  const authorizationWork = refreshRecoveryRequired ? 'recover-session' : resolveHydratedAuthorizationWork({
     hasHydrationRoute, stable: boundary.stable, ready: boundary.ready,
     isRestoring: auth?.isRestoring ?? false, isLoading: auth?.isLoading ?? false,
     requiresRouteReload, browserUserId: browserRouteBoundary.userId,
@@ -555,7 +556,7 @@ function AuthorizationScopeGuard({
       : {};
     // Restoring/provisional access is not a verified agreement. In particular,
     // a failed restore may have no user yet still retain retryable proof.
-    if (!requiresRouteReload && recoverySettled && !recoveryPending) {
+    if (!refreshRecoveryRequired && !requiresRouteReload && recoverySettled && !recoveryPending) {
       setScopeRecovery(null);
       if (marker in historyState) {
         const nextState = { ...historyState };
@@ -576,7 +577,7 @@ function AuthorizationScopeGuard({
     });
     // A same-document history marker makes a persistent cookie/session
     // disagreement fail closed without creating an infinite reload loop.
-    if (action === 'show-recovery') {
+    if (refreshRecoveryRequired || action === 'show-recovery') {
       setScopeRecovery((previous) => previous?.scopeKey === recoveryScopeKey
         ? previous
         : { scopeKey: recoveryScopeKey, operation: null, error: null });
@@ -595,7 +596,7 @@ function AuthorizationScopeGuard({
       return;
     }
     runScopeRecovery(action === 'clear-page-session-and-reload' ? 'sign-out' : 'recover');
-  }, [auth, authorizationWork, browserRouteBoundary.userId, recoveryPending, needsRecovery,
+  }, [auth, authorizationWork, browserRouteBoundary.userId, recoveryPending, needsRecovery, refreshRecoveryRequired,
     recoveryScopeKey, recoverySettled, reloadKey, requiresRouteReload,
     routeData?.authorizationBoundary?.userId, runScopeRecovery, reloadAuthorizationDocument]);
 

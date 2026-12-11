@@ -1,5 +1,6 @@
 /** Authorization-code verification and atomic native session creation. */
 
+import { assistedBindingForExchange } from './assisted-device-grant';
 import { OBS_CODES } from '../../observability/codes';
 import { withAuthCommitAdmission } from '../auth-commit-admission';
 import { verifyPkceS256 } from '../native';
@@ -29,6 +30,8 @@ export async function exchangeNativeCode(
   }
   const authority = context.authority.resolve(user.userId, code);
   if (!authority) invalidGrant();
+  const assisted = assistedBindingForExchange(context, code.clientId, code.requestId);
+  if (assisted && user.role !== 'user') invalidGrant();
   const prepared = prepareNativeSession({
     userId: user.userId, clientId: code.clientId, scope: code.scope,
     authGeneration: code.authGeneration, ttlMs: context.config.refreshTtlMs,
@@ -53,7 +56,7 @@ export async function exchangeNativeCode(
       assertNativeProfileCompletion(context.tokens, user.userId);
       const liveUser = context.users.getUserById(user.userId);
       const live = context.authority.resolve(user.userId, code);
-      return Boolean(liveUser && canReceiveTokens(liveUser))
+      return Boolean(liveUser && canReceiveTokens(liveUser) && (!assisted || liveUser.role === 'user'))
         && context.users.getAuthGeneration(user.userId) === code.authGeneration
         && (!context.requiresMfaAssurance(user.userId)
           || code.mfaVerifiedAt !== null)
@@ -61,6 +64,18 @@ export async function exchangeNativeCode(
     },
   ));
   if (!committed) invalidGrant();
+  if (assisted) {
+    try {
+      const bound: unknown = assisted.bind({
+        pairingId: assisted.pairingId, ownerUserId: user.userId,
+        familyId: prepared.session.familyId, clientId: code.clientId,
+      });
+      if (bound !== undefined) throw Error('Expected synchronous device binding.');
+    } catch {
+      context.sessions.revokeFamily(prepared.session.familyId);
+      invalidGrant();
+    }
+  }
   context.emitCode(OBS_CODES.AUTH_NATIVE_CODE_EXCHANGED, {
     userId: user.userId,
     metadata: { clientId: code.clientId, familyId: prepared.session.familyId },

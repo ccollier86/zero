@@ -28,7 +28,7 @@ export class NativeAuthStateStore {
 
   setAuthenticated(tokens: NativeTokenSet, identity: NativeIdTokenClaims): void {
     this.accessToken = tokens.accessToken;
-    this.accessExpiresAt = this.now() + tokens.expiresIn * 1000;
+    this.accessExpiresAt = tokens.accessExpiresAt ?? this.now() + tokens.expiresIn * 1000;
     this.publish(freezeState(
       'authenticated', cloneIdentity(identity), tokens.activeTenant ?? null, null,
     ));
@@ -41,7 +41,24 @@ export class NativeAuthStateStore {
 
   setError(error: NativeAuthError): void {
     this.clearAccessToken();
-    this.publish(freezeState('error', null, null, {
+    this.publishError(error, null, null);
+  }
+
+  /** A refresh failure retains the last verified identity and bearer expiry. */
+  setRefreshError(error: NativeAuthError): void {
+    this.publishError(error, this.snapshot.identity, this.snapshot.activeTenant ?? null);
+  }
+
+  rejectAccessToken(token: string): void {
+    if (this.accessToken === token) this.clearAccessToken();
+  }
+
+  private publishError(
+    error: NativeAuthError,
+    identity: NativeIdTokenClaims | null,
+    activeTenant: NativeAuthState['activeTenant'],
+  ): void {
+    this.publish(freezeState('error', identity, activeTenant ?? null, {
       code: error.code,
       message: error.message,
       status: error.status,

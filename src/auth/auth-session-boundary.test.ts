@@ -552,7 +552,7 @@ describe('durable browser session boundary', () => {
     expect(app.users.getRefreshTokenById(refresh.tokenId)).toBeNull();
   });
 
-  test('replay and account-security invalidation revoke every affected parent', async () => {
+  test('replay is confined to its browser; security changes still invalidate all parents', async () => {
     const app = await createHarness('single');
     const user = await createUser(app, 'security-invalidation');
     const replayed = await app.tokens.issueTokenPair(user);
@@ -569,9 +569,9 @@ describe('durable browser session boundary', () => {
     expect(app.sessions.store.getById(replayedSid)).toMatchObject({
       status: 'revoked', revocationReason: 'refresh-replay',
     });
-    expect(app.sessions.store.getById(siblingSid)).toMatchObject({
-      status: 'revoked', revocationReason: 'refresh-replay',
-    });
+    expect(app.sessions.store.getById(siblingSid)?.status).toBe('active');
+    expect(await app.tokens.resolveAuthContext(sibling.accessToken)).not.toBeNull();
+    expect(app.users.getAuthGeneration(user.userId)).toBe(0);
 
     const replacementUser = app.users.getUserById(user.userId)!;
     const security = await app.tokens.issueTokenPair(replacementUser);
@@ -579,10 +579,33 @@ describe('durable browser session boundary', () => {
       security.accessToken,
     ))!.sessionId!;
     app.users.revokeAllUserTokens(user.userId);
+    expect(app.sessions.store.getById(siblingSid)?.status).toBe('revoked');
     expect(app.sessions.store.getById(securitySid)).toMatchObject({
       status: 'revoked', revocationReason: 'security-state-changed',
     });
     await expect(app.tokens.resolveAuthContext(security.accessToken)).resolves.toBeNull();
+  });
+
+  test('replay follows multiple tenant replacements, never a new sign-in, even across cleanup', async () => {
+    const app = await createHarness('multi');
+    const user = await createUser(app, 'switched-user');
+    const tenant = app.tenancy!.createTenant({ slug: 'switch', name: 'Switch', ownerUserId: user.userId });
+    const binding = { tenantId: tenant.tenant.tenantId, membershipId: tenant.ownerMembership.membershipId };
+    const original = await app.tokens.issueTokenPair(user, { binding });
+    const sibling = await app.tokens.issueTokenPair(user, { binding });
+    const second = await app.tokens.replaceWebSession(original.refreshToken, binding, () => true);
+    const third = await app.tokens.replaceWebSession(second!.tokens.refreshToken, binding, () => true);
+    expect(Boolean(third)).toBe(true);
+    expect(app.tokens.issuedWebTenant(original.refreshToken)).toBeNull();
+    expect(app.tokens.issuedWebTenant(third!.tokens.refreshToken)?.tenantId).toBe(binding.tenantId);
+    expect(Boolean(await app.tokens.resolveAuthContext(third!.tokens.accessToken))).toBe(true);
+    app.users.deleteExpiredTokens();
+    expect(await app.tokens.rotateRefreshToken(original.refreshToken)).toBeNull();
+    expect(await app.tokens.resolveAuthContext(third!.tokens.accessToken)).toBeNull();
+    app.users.deleteExpiredTokens();
+    expect(app.tokens.resolveWebRefreshProof(second!.tokens.refreshToken)).toBeNull();
+    expect(app.users.getAuthGeneration(user.userId)).toBe(0);
+    expect(Boolean(await app.tokens.resolveAuthContext(sibling.accessToken))).toBe(true);
   });
 
   test('keeps durable parents isolated across app-local databases', async () => {

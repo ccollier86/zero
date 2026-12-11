@@ -36,6 +36,7 @@ export function resolveNativeAuthConfig(
     'refreshTokenTTL',
     'requestAdmission',
     'refreshRotation',
+    'refreshRecovery',
     'clients',
   ], 'config');
   if (config.enabled !== undefined && typeof config.enabled !== 'boolean') {
@@ -57,6 +58,22 @@ export function resolveNativeAuthConfig(
   const clients = (config.clients ?? []).map(resolveClient);
   const ids = clients.map((client) => client.clientId);
   if (new Set(ids).size !== ids.length) fail('clientId values must be unique.');
+  const recovery = config.refreshRecovery;
+  if (recovery !== undefined) {
+    assertRecord(recovery, 'refreshRecovery');
+    assertOnlyKeys(recovery, ['encryptionKey', 'clientIds', 'authorizeFamily'], 'refreshRecovery');
+    if (typeof recovery.encryptionKey !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(recovery.encryptionKey)
+      || Buffer.from(recovery.encryptionKey, 'base64url').toString('base64url') !== recovery.encryptionKey) {
+      fail('refreshRecovery needs a base64url-encoded 32-byte encryption key.');
+    }
+    if (!Array.isArray(recovery.clientIds)
+      || recovery.clientIds.some(id => typeof id !== 'string' || !ids.includes(id))) {
+      fail('refreshRecovery clientIds must be registered native clients.');
+    }
+    if (recovery.authorizeFamily !== undefined && typeof recovery.authorizeFamily !== 'function') {
+      fail('refreshRecovery authorizeFamily must be a synchronous function.');
+    }
+  }
   return {
     enabled: config.enabled ?? clients.length > 0,
     issuer: config.issuer === undefined ? undefined : assertNativeIssuer(config.issuer),
@@ -66,12 +83,19 @@ export function resolveNativeAuthConfig(
     requestAdmission: resolveNativeRequestPolicy(config.requestAdmission),
     refreshRotation: resolveNativeRefreshPolicy(config.refreshRotation),
     clients,
+    ...(recovery ? {
+      refreshRecovery: {
+        encryptionKey: recovery.encryptionKey,
+        clientIds: [...new Set(recovery.clientIds)],
+        authorizeFamily: recovery.authorizeFamily,
+      },
+    } : {}),
   };
 }
 
 function resolveClient(client: NativeAuthClientConfig): ResolvedNativeAuthClientConfig {
   assertRecord(client, 'client');
-  assertOnlyKeys(client, ['clientId', 'name', 'redirectUris', 'scopes'], 'client');
+  assertOnlyKeys(client, ['clientId', 'name', 'redirectUris', 'scopes', 'assistedDeviceRedirectUri'], 'client');
   if (typeof client.clientId !== 'string') fail('clientId must be a string.');
   if (typeof client.name !== 'string') fail('name must be a string.');
   if (!Array.isArray(client.redirectUris)
@@ -100,7 +124,13 @@ function resolveClient(client: NativeAuthClientConfig): ResolvedNativeAuthClient
   if (scopes.includes('messaging:read') && !scopes.includes('profile')) fail('messaging:read requires profile scope.');
   if (scopes.includes('messaging:write') && !scopes.includes('messaging:read')) fail('messaging:write requires messaging:read scope.');
   if (scopes.includes('messaging:support') && !scopes.includes('messaging:write')) fail('messaging:support requires messaging:write scope.');
-  return { clientId: client.clientId, name: client.name, redirectUris, scopes };
+  const assisted = client.assistedDeviceRedirectUri;
+  if (assisted !== undefined && (typeof assisted !== 'string' || !redirectUris.includes(assisted)
+    || scopes.some(scope => !['openid', 'email', 'profile'].includes(scope)))) {
+    fail('Assisted device enrollment requires an exact registered callback and identity-only scopes.');
+  }
+  return { clientId: client.clientId, name: client.name, redirectUris, scopes,
+    ...(assisted === undefined ? {} : { assistedDeviceRedirectUri: assisted }) };
 }
 
 function unique<T extends string>(values: readonly T[], label: string): T[] {

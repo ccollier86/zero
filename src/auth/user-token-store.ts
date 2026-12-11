@@ -1,6 +1,7 @@
 /** Refresh/action-token persistence and replay lifecycle behind UserStore's stable API. */
 
 import type { Statement } from 'bun:sqlite';
+import { defineWebRefreshRecovery } from '../migrations/definitions/053_web_refresh_recovery_schema';
 import type { ReactiveDB } from '../sync/reactive-db';
 import type { AuthPlatformCodeEmitter } from './auth-observability';
 import { invokeSynchronousAuthCallback } from './auth-synchronous-callback';
@@ -53,6 +54,7 @@ export interface AuthSessionRevoker {
 export type RefreshTokenRotationResult = 'rotated' | 'replayed' | 'invalid';
 
 interface UserTokenStoreHooks {
+  refreshReplayPolicy: 'family' | 'account';
   mutation<T>(operation: () => T): T;
   assertCurrentProfile(): void;
   getUserById(userId: string): UserRecord | null;
@@ -84,6 +86,11 @@ export class UserTokenStore {
     deleteActionToken: Statement;
     countRecentActionTokens: Statement;
     deleteExpiredActionTokens: Statement;
+    recordReplay: Statement;
+    findHead: Statement;
+    revokeChildren: Statement;
+    retireHead: Statement;
+    insertHead: Statement;
   };
 
   constructor(
@@ -91,7 +98,23 @@ export class UserTokenStore {
     private readonly authGenerations: AuthGenerationStore,
     private readonly hooks: UserTokenStoreHooks,
   ) {
+    defineWebRefreshRecovery(sql => db.exec(sql));
     this.stmts = {
+      recordReplay: db.prepare(`INSERT INTO _auth_web_replay_decisions (token_id, decided_at)
+        VALUES (?, ?) ON CONFLICT(token_id) DO NOTHING`),
+      findHead: db.prepare(`SELECT source.status, source.revocation_reason,
+          member.family_id, head.session_id AS head_id, head.status AS head_status
+        FROM _auth_sessions source
+        LEFT JOIN _auth_web_lineage member ON member.session_id = source.session_id
+        LEFT JOIN _auth_web_lineage pointer ON pointer.family_id = member.family_id AND pointer.is_head = 1
+        LEFT JOIN _auth_sessions head ON head.session_id = pointer.session_id AND head.user_id = source.user_id
+        WHERE source.session_id = ? AND source.user_id = ?`),
+      revokeChildren: db.prepare(`UPDATE _refresh_tokens SET revoked_at = ?
+        WHERE session_id = ? AND user_id = ? AND revoked_at IS NULL`),
+      retireHead: db.prepare(`INSERT INTO _auth_web_lineage(session_id, family_id, is_head)
+        VALUES (?, ?, 0) ON CONFLICT(session_id) DO UPDATE SET is_head = 0
+        WHERE is_head = 1 RETURNING family_id`),
+      insertHead: db.prepare('INSERT INTO _auth_web_lineage(session_id, family_id, is_head) VALUES (?, ?, 1)'),
       insertRefreshToken: db.prepare(`
         INSERT INTO _refresh_tokens
           (token_id, user_id, session_id, token_hash, expires_at, created_at)
@@ -116,7 +139,8 @@ export class UserTokenStore {
       ),
       consumeRefreshToken: db.prepare(`
         UPDATE _refresh_tokens SET revoked_at = ?
-        WHERE token_id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?
+        WHERE token_id = ? AND user_id = ? AND token_hash = ? AND session_id IS ?
+          AND revoked_at IS NULL AND expires_at > ?
           AND COALESCE((SELECT generation FROM _auth_user_generations
             WHERE user_id = _refresh_tokens.user_id), 0) = ?
           AND EXISTS (SELECT 1 FROM users
@@ -131,7 +155,7 @@ export class UserTokenStore {
       ),
       deleteExpiredTokens: db.prepare(
         `DELETE FROM _refresh_tokens
-         WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)`,
+         WHERE expires_at < ? OR (session_id IS NULL AND revoked_at IS NOT NULL AND revoked_at < ?)`,
       ),
       insertActionToken: db.prepare(`
         INSERT INTO _auth_action_tokens (
@@ -169,7 +193,7 @@ export class UserTokenStore {
   ): RefreshTokenRotationResult {
     return this.hooks.mutation(() => {
       const consumed = this.stmts.consumeRefreshToken.run(
-        now, current.tokenId, current.userId, now, expectedAuthGeneration,
+        now, current.tokenId, current.userId, current.tokenHash, current.sessionId, now, expectedAuthGeneration,
       );
       if (consumed.changes === 1) {
         this.insertRefresh(current.userId, current.sessionId, replacement);
@@ -190,7 +214,7 @@ export class UserTokenStore {
     try {
       return this.hooks.mutation(() => {
         const consumed = this.stmts.consumeRefreshToken.run(
-          now, current.tokenId, current.userId, now, expectedAuthGeneration,
+          now, current.tokenId, current.userId, current.tokenHash, current.sessionId, now, expectedAuthGeneration,
         );
         if (consumed.changes === 1) {
           if (!invokeSynchronousAuthCallback(replaceParent, {
@@ -199,6 +223,10 @@ export class UserTokenStore {
             message: '[auth] Refresh parent replacement must be synchronous.',
             emitCode: this.hooks.emitCode,
           })) throw REFRESH_SESSION_REPLACEMENT_ROLLBACK;
+          if (!current.sessionId) throw REFRESH_SESSION_REPLACEMENT_ROLLBACK;
+          const root = this.stmts.retireHead.get(current.sessionId, current.sessionId) as { family_id: string } | null;
+          if (!root) throw REFRESH_SESSION_REPLACEMENT_ROLLBACK;
+          this.stmts.insertHead.run(replacementSessionId, root.family_id);
           this.insertRefresh(current.userId, replacementSessionId, replacement);
           return 'rotated';
         }
@@ -212,6 +240,14 @@ export class UserTokenStore {
 
   invalidateRefreshTokenReplay(userId: string, now = Date.now()): void {
     this.hooks.mutation(() => this.invalidateRefreshReplay(userId, now));
+  }
+
+  rejectSpentRefresh(record: RefreshTokenRecord): void {
+    this.hooks.mutation(() => {
+      const latest = this.getRefreshTokenById(record.tokenId);
+      if (latest && latest.tokenHash === record.tokenHash && latest.userId === record.userId
+        && latest.revokedAt !== null) this.adjudicate(latest, Date.now());
+    });
   }
 
   storeRefreshToken(
@@ -403,14 +439,42 @@ export class UserTokenStore {
     now: number,
   ): RefreshTokenRotationResult {
     const latest = this.getRefreshTokenById(current.tokenId);
-    if (latest?.userId === current.userId && latest.revokedAt !== null) {
-      this.invalidateRefreshReplay(current.userId, now);
+    if (latest?.tokenHash !== current.tokenHash || latest.sessionId !== current.sessionId) return 'invalid';
+    if (latest.userId === current.userId && latest.revokedAt !== null) {
+      this.adjudicate(latest, now);
       return 'replayed';
     }
     if (latest?.userId === current.userId) {
       this.stmts.revokeRefreshToken.run(now, current.tokenId);
     }
     return 'invalid';
+  }
+
+  /** Called only under the original writer transaction, with a re-read spent child. */
+  private adjudicate(record: RefreshTokenRecord, now: number): void {
+    if (record.expiresAt <= now || !this.stmts.recordReplay.run(record.tokenId, now).changes) return;
+    const source = record.sessionId && this.stmts.findHead.get(record.sessionId, record.userId) as {
+      status: string; revocation_reason: string | null; family_id: string | null;
+      head_id: string | null; head_status: string | null;
+    } | null;
+    // Logout, reset, removal and an already contained breach have no live
+    // successor. A new login is never considered a replacement for these.
+    if (source && source.status !== 'active' && source.revocation_reason !== 'tenant-switched') return;
+    if (source && source.head_id && source.head_status !== 'active') return;
+    const target = source && (source.family_id ? source.head_id
+      : source.status === 'active' ? record.sessionId : null);
+    const revoker = this.hooks.getSessionRevoker();
+    if (!target || !revoker || this.hooks.refreshReplayPolicy === 'account') {
+      // A spent unbound legacy credential or a missing historical switch
+      // link cannot safely identify a family. Escalate at most once per proof.
+      this.invalidateRefreshReplay(record.userId, now);
+      return;
+    }
+    this.stmts.revokeChildren.run(now, target, record.userId);
+    this.invokeSessionRevoker(
+      () => revoker.revoke(target, 'refresh-replay', now),
+      'refresh-replay-revoker-async', '[auth] Refresh replay revocation must be synchronous.',
+    );
   }
 
   private invalidateRefreshReplay(userId: string, now: number): void {

@@ -2,6 +2,7 @@
 
 /** Selected-account private photo lifecycle. Uses the Guardian SDK, not public URLs or private table subscriptions. */
 import { useEffect, useRef, useState } from 'react';
+import { useAuthConfig } from '../../../frontend/client/auth-hooks';
 import { useClientMaybe } from '../../../frontend/client/client-context';
 import type { InternalClient } from '../../../frontend/client/sdk';
 import {
@@ -15,7 +16,9 @@ import type { UserManagementUser } from './user-management-types';
 /** Observe accepted same-client avatar changes; re-read when the selected account projection changes. */
 export function useUserDetailAvatar(user: UserManagementUser): string | null {
   const client = useClientMaybe(), boundary = useAuthorizationScopeBoundary(client);
-  const enabled = Boolean((client as InternalClient | null)?.auth?.isAuthenticated)
+  const config = useAuthConfig();
+  const avatars = config.status === 'ready' ? config.config?.userProfile?.avatars : undefined;
+  const enabled = avatars?.enabled === true && avatars.state !== 'disabled' && Boolean((client as InternalClient | null)?.auth?.isAuthenticated)
     && boundary.ready && user.status === 'active';
   const key = JSON.stringify([boundary.key, user.userId, user.updatedAt]);
   const latest = useRef({ key, enabled }); latest.current = { key, enabled };

@@ -35,5 +35,20 @@ test('a completion plus newly inserted head work cannot reset the active page an
     await until(2); expect(admitted).toEqual(['job10', 'job11']); expect(cursors).toContain('job10');
     pending.delete('job11'); changed!({ table: 'workflow_instances', rowId: 'workflow-job11', row: { status: 'completed' } });
     await until(3); expect(admitted).toEqual(['job10', 'job11', 'job00']);
+    const staleListener = changed!;
+    await jobs.retire(workflow);
+    expect(changed).toBeUndefined();
+    expect(jobs.diagnostics().ready).toBeFalse();
+    pending.delete('job00'); pending.add('job12');
+    jobs.wake(scope);
+    const replacement = { async enqueueAsSystemOnce(_name: string, input: { jobId: string }) {
+      admitted.push('new:' + input.jobId); return { instanceId: 'new-' + input.jobId };
+    } } as unknown as WorkflowService;
+    jobs.start(replacement);
+    await until(4);
+    expect(admitted[3]).toBe('new:job12');
+    await jobs.retire(workflow);
+    staleListener({ table: 'workflow_instances', rowId: 'new-job12', row: { status: 'completed' } });
+    expect(jobs.diagnostics()).toMatchObject({ ready: true, admitted: 1 });
   } finally { await jobs.close(); }
 });

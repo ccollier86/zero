@@ -12,6 +12,7 @@ import {
   nativeRuntimeUnavailableError,
 } from './native-request-failure';
 import { NativeTokenError, nativeTokenErrorResponse } from './native-token-error';
+import { readRefreshProof } from './native-refresh-proof';
 import { authAuditRequestFromRequest } from '../auth-audit-service';
 
 export function createNativeTenantPlugin(config: NativeAuthHttpConfig) {
@@ -24,9 +25,10 @@ export function createNativeTenantPlugin(config: NativeAuthHttpConfig) {
 async function listRequest(config: NativeAuthHttpConfig, request: Request): Promise<Response> {
   try {
     const { service, form } = await resolveRequest(config, request);
+    const refreshToken = requiredFormField(form, 'refresh_token');
+    const refreshProof = await readRefreshProof(request, config.issuer, '/oauth/tenants', refreshToken);
     return oauthJson(service.listTenants({
-      refreshToken: requiredFormField(form, 'refresh_token'),
-      clientId: requiredFormField(form, 'client_id'),
+      refreshToken, clientId: requiredFormField(form, 'client_id'), refreshProof,
     }));
   } catch (error) {
     emitUnexpectedNativeRequestFailure(config, 'tenant.list', error);
@@ -37,10 +39,13 @@ async function listRequest(config: NativeAuthHttpConfig, request: Request): Prom
 async function switchRequest(config: NativeAuthHttpConfig, request: Request): Promise<Response> {
   try {
     const { service, form } = await resolveRequest(config, request);
+    const refreshToken = requiredFormField(form, 'refresh_token');
+    const tenantId = requiredFormField(form, 'tenant_id');
+    const refreshProof = await readRefreshProof(
+      request, config.issuer, '/oauth/tenants/switch', refreshToken, undefined, tenantId,
+    );
     return oauthJson(await service.switchTenant({
-      refreshToken: requiredFormField(form, 'refresh_token'),
-      clientId: requiredFormField(form, 'client_id'),
-      tenantId: requiredFormField(form, 'tenant_id'),
+      refreshToken, clientId: requiredFormField(form, 'client_id'), tenantId, refreshProof,
       auditRequest: authAuditRequestFromRequest(request),
     }));
   } catch (error) {

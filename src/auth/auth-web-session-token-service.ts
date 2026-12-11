@@ -1,6 +1,7 @@
 /** Internal browser/page token-family lifecycle owned behind TokenService. */
 
 import type { UserStore } from './user-store';
+import { verifyWebRefresh, type WebRefreshProofOfPossession, type WebRefreshRecovery, type WebRefreshRequest } from './web-refresh-recovery';
 import type { AuthTokenCodec, PageSessionClaims } from './auth-token-codec';
 import type { AuthSessionService } from './auth-session-service';
 import type {
@@ -39,6 +40,7 @@ export interface PageSessionTokenResult {
 }
 
 export interface AuthWebSessionTokenServiceOptions {
+  recovery(): WebRefreshRecovery;
   /** Reserve a fair turn before the narrow synchronous persistence callback. */
   runCommit<T>(operation: () => T): Promise<T>;
   readonly codec: AuthTokenCodec;
@@ -170,7 +172,41 @@ export class AuthWebSessionTokenService {
     return tokens;
   }
 
-  async rotateRefreshToken(rawToken: string): Promise<TokenPair | null> {
+  async rotateWebRefreshRequest(request: WebRefreshRequest, endpoint: string): Promise<TokenPair | null> {
+    const input = { ...request };
+    // Reject unknown credentials by indexed lookup before importing a public key.
+    if (!this.requireUserStore().getRefreshTokenByHash(hashToken(input.refreshToken))) return null;
+    const proof = await verifyWebRefresh(input, endpoint);
+    return proof ? this.rotateRefreshToken(input.refreshToken, proof) : null;
+  }
+
+  private recoverWebRefresh(raw: string, record: RefreshTokenRecord, proof: WebRefreshProofOfPossession): TokenPair | null {
+    const recovery = this.options.recovery();
+    const users = this.requireUserStore();
+    const receipt = recovery.lookup(record.tokenId);
+    const now = Date.now();
+    // Once the bounded contract ends, ordinary replay rules apply whether
+    // or not unrelated traffic has already swept the expired receipt.
+    if (!receipt || receipt.binding !== proof.binding || receipt.expires_at <= now) {
+      users.rejectSpentRefresh(record);
+      return null;
+    }
+    if (!record.sessionId || record.expiresAt <= now) return null;
+    const successor = users.getRefreshTokenById(receipt.successor_id);
+    if (!successor || successor.sessionId !== record.sessionId || successor.userId !== record.userId
+      || successor.revokedAt !== null || successor.expiresAt <= now
+      || users.getAuthGeneration(record.userId) !== receipt.auth_generation) return null;
+    const user = users.getUserById(record.userId);
+    if (!user || !canUserReceiveTokens(user) || !this.options.authSessionService.resolveWebSessionAuthority({
+      userId: record.userId, sessionId: record.sessionId, generation: receipt.session_generation,
+    })) return null;
+    this.options.assertFullSessionAdmission?.(record.userId);
+    if (!recovery.claimOnce(proof, now)) return null;
+    const pair = recovery.open(raw, record, receipt);
+    return hashToken(pair.refreshToken) === successor.tokenHash ? pair : null;
+  }
+
+  async rotateRefreshToken(rawToken: string, proof?: WebRefreshProofOfPossession): Promise<TokenPair | null> {
     this.options.assertCurrentProfile();
     const userStore = this.requireUserStore();
     const record = userStore.getRefreshTokenByHash(hashToken(rawToken));
@@ -179,7 +215,9 @@ export class AuthWebSessionTokenService {
     // A consumed token is a replay. Forced-password families were already
     // invalidated, and UserStore avoids a redundant generation bump there.
     if (record.revokedAt !== null) {
-      await this.options.runCommit(() => userStore.invalidateRefreshTokenReplay(record.userId));
+      if (proof) return this.options.runCommit(() => userStore.transaction(() =>
+        this.recoverWebRefresh(rawToken, record, proof)));
+      await this.options.runCommit(() => userStore.rejectSpentRefresh(record));
       return null;
     }
     if (record.expiresAt < Date.now()) return null;
@@ -203,7 +241,11 @@ export class AuthWebSessionTokenService {
     const refreshToken = crypto.randomUUID();
     const createdAt = Date.now();
     const expiresAt = createdAt + this.options.refreshTokenTTLMs;
-    const rotated = await this.options.runCommit(() => this.options.authSessionService.withActiveWebSession(
+    const tokenId = crypto.randomUUID();
+    const pair = { accessToken, refreshToken };
+    const receipt = proof && this.options.recovery().seal(rawToken, currentRecord, proof,
+      session, authGeneration, tokenId, pair);
+    const rotate = () => this.options.authSessionService.withActiveWebSession(
       {
         sessionId: session.sessionId,
         userId: user.userId,
@@ -213,7 +255,7 @@ export class AuthWebSessionTokenService {
       () => {
         this.options.assertFullSessionAdmission?.(user.userId);
         const value = this.requireUserStore().rotateRefreshTokenAtomically(currentRecord, {
-          tokenId: crypto.randomUUID(),
+          tokenId,
           tokenHash: hashToken(refreshToken),
           expiresAt,
           createdAt,
@@ -221,19 +263,35 @@ export class AuthWebSessionTokenService {
         this.options.assertFullSessionAdmission?.(user.userId);
         return value;
       },
-    ));
-    if (!rotated || rotated.value !== 'rotated') return null;
-    return { accessToken, refreshToken };
+    );
+    if (!proof || !receipt) {
+      const rotated = await this.options.runCommit(rotate);
+      return rotated?.value === 'rotated' ? pair : null;
+    }
+    return this.options.runCommit(() => userStore.transaction(() => {
+      // A peer can win while signing. Resolve its exact receipt before
+      // entering the ordinary transactional-loser replay path.
+      const latest = userStore.getRefreshTokenById(currentRecord.tokenId);
+      if (!latest || latest.tokenHash !== currentRecord.tokenHash
+        || latest.sessionId !== session.sessionId || latest.userId !== user.userId) return null;
+      if (latest.revokedAt !== null) return this.recoverWebRefresh(rawToken, latest, proof);
+      const now = Date.now();
+      const recovery = this.options.recovery();
+      if (receipt.expires_at <= now || !recovery.claimOnce(proof, now)) return null;
+      if (rotate()?.value !== 'rotated') return null;
+      recovery.persist(receipt);
+      return pair;
+    }));
   }
 
-  resolveWebRefreshProof(rawToken: string): WebSessionRefreshProof | null {
+  resolveWebRefreshProof(rawToken: string, purpose: 'presented' | 'issued' = 'presented'): WebSessionRefreshProof | null {
     this.options.assertCurrentProfile();
     const userStore = this.options.getUserStore();
     if (!userStore || !rawToken) return null;
     const record = userStore.getRefreshTokenByHash(hashToken(rawToken));
-    if (!record) return null;
+    if (!record || (purpose === 'issued' && !record.sessionId)) return null;
     if (record.revokedAt !== null) {
-      userStore.invalidateRefreshTokenReplay(record.userId);
+      if (purpose === 'presented') userStore.rejectSpentRefresh(record);
       return null;
     }
     if (record.expiresAt <= Date.now()) return null;
@@ -271,7 +329,7 @@ export class AuthWebSessionTokenService {
     const initial = userStore.getRefreshTokenByHash(hashToken(rawToken));
     if (!initial) return null;
     if (initial.revokedAt !== null) {
-      await this.options.runCommit(() => userStore.invalidateRefreshTokenReplay(initial.userId));
+      await this.options.runCommit(() => userStore.rejectSpentRefresh(initial));
       return null;
     }
     if (initial.expiresAt <= Date.now()) return null;

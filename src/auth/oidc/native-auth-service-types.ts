@@ -1,6 +1,7 @@
 /** Inputs and wire results owned by the native authorization service. */
 
 import type { NativeAuthorizationRequestRecord } from './native-auth-records';
+import type { NativeRefreshProof } from './native-refresh-proof';
 import type { NativeActiveTenant } from './native-tenant-authority';
 import type { AuthAuditRequestContext } from '../auth-audit-types';
 
@@ -18,6 +19,7 @@ export interface NativeTokenResult {
   id_token?: string;
   scope: string;
   active_tenant?: NativeActiveTenant;
+  refresh_token_binding?: 'dpop-v1';
 }
 
 export interface NativeCodeExchangeInput {
@@ -30,6 +32,7 @@ export interface NativeCodeExchangeInput {
 export interface NativeRefreshInput {
   refreshToken: string;
   clientId: string;
+  refreshProof?: NativeRefreshProof;
   auditRequest?: AuthAuditRequestContext;
 }
 

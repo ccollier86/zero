@@ -8,7 +8,7 @@
 
 import type { HTTPHeaders } from 'elysia';
 import type { TokenService } from './token-service';
-import type { AuthContext } from './types';
+import { AuthError, type AuthContext } from './types';
 import { authAuditRequestFromRequest } from './auth-audit-service';
 
 /** Legacy host-wide name. New credentials use TokenService.pageSessionCookieName. */
@@ -103,26 +103,33 @@ export async function setPageSessionCookie(
   set: ResponseSet,
   request: Request,
   tokenService: TokenService,
-  rawRefreshToken: string
+  rawRefreshToken: string,
+  purpose: 'completion' | 'legacy-refresh' | 'renew' = 'completion',
 ): Promise<void> {
+  const notCurrent = () => {
+    if (purpose === 'renew') {
+      throw new AuthError('Page session changed; reconcile the current sign-in', 'AUTH_STATE_CHANGED', 409);
+    }
+  };
   const session = await tokenService.issuePageSessionToken(rawRefreshToken);
   if (!session) {
     // Issuance may lose to a newer rotation/logout while signing. A late
     // response cannot compare-and-set a browser cookie; never erase newer proof.
-    return;
+    return notCurrent();
   }
   const incoming = await tokenService.resolvePageSessionToken(session.token);
-  if (!incoming) return;
+  if (!incoming) return notCurrent();
   const incomingAuthority = tokenService.captureAuthContextAuthority(incoming);
-  if (!incomingAuthority) return;
+  if (!incomingAuthority) return notCurrent();
   const previousSession = await resolvePageSessionCookie(request, tokenService);
   if (previousSession && previousSession.auth.sessionId !== incoming.sessionId) {
+    if (purpose !== 'completion') return notCurrent();
     await tokenService.revokePageSessionToken(
       previousSession.token,
       authAuditRequestFromRequest(request),
     );
   }
-  if (!tokenService.resolveAuthContextAuthority(incomingAuthority)) return;
+  if (!tokenService.resolveAuthContextAuthority(incomingAuthority)) return notCurrent();
   clearValidatedLegacyCookie(set, request, tokenService);
 
   const maxAge = Math.max(1, Math.ceil((session.expiresAt - Date.now()) / 1_000));

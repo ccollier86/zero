@@ -4,6 +4,20 @@ All notable Zero Platform changes are tracked here.
 
 ## Unreleased
 
+## 2.12.0 - 2026-12-11
+
+- Guardian contains browser refresh replay to a proven family by default.
+  Use `auth.refreshReplayPolicy: 'account'` for account-level containment.
+  Inconclusive legacy lineage still escalates. A delayed rejection no longer
+  deletes the page cookie belonging to a newer login.
+- The browser SDK coordinates signed, bounded lost-reply recovery. Native
+  clients can opt into installation-bound recovery and proactive renewal.
+- Torrent fences a lost owner and recovers in place under a new generation
+  after safe drain. Monitor `GET /api/ready` separately from uptime.
+- SYSTEM migrations 052 and 053 are additive. Review the
+  [upgrade and rollback checklist](docs-next/guides/stupify-auth-recovery.md)
+  before shipping. Do not downgrade over a newer migration ledger.
+
 ## 2.11.1 - 2026-11-20
 
 ### Private native messaging photos

@@ -26,3 +26,17 @@ export function shouldDiscardRefreshSession(
     || error.status === 408 || error.status === 429) return false;
   return error.status >= 400;
 }
+
+const VERIFIED_RECOVERY_FAILURES = new Set([
+  'OIDC_TOKEN_INVALID_GRANT',
+  'OIDC_TOKEN_INVALID_CLIENT',
+  'OIDC_TOKEN_UNAUTHORIZED_CLIENT',
+  'OIDC_ID_TOKEN_INVALID',
+  'OIDC_AT_HASH_MISMATCH',
+  'OIDC_SUBJECT_MISMATCH',
+  'OIDC_NONCE_MISMATCH',
+]);
+
+export function isTerminalRefreshRecoveryFailure(error: NativeAuthError): boolean {
+  return VERIFIED_RECOVERY_FAILURES.has(error.code);
+}
