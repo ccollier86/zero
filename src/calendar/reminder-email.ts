@@ -2,6 +2,7 @@
  * never see each other's mailboxes, even with a custom transport. */
 import { canonicalizeEmail, isValidEmail } from '../auth/auth-email-identity';
 import { EmailError } from '../email/email-error';
+import { sendGuardedEmail } from '../email/email-service';
 import { EMAIL_PROVIDER_REQUEST_REJECTED } from '../email/email-failure-policy';
 import type { EmailRuntime } from '../email/types';
 import type { ReactiveDB } from '../sync/reactive-db';
@@ -24,26 +25,30 @@ function address(system: ReactiveDB, userId: string) {
   if (system.getRawDatabase().inTransaction) throw new CalendarError('CALENDAR_NOT_READY');
   // A login gate timestamp may be prefilled at registration. Neither it nor
   // administrative attestation is proof of possession of the current mailbox.
-  const query = system.prepare(`SELECT u.email FROM users u JOIN _auth_user_contacts c ON c.user_id=u.user_id
+  const query = system.prepare(`SELECT u.email,u.email_generation FROM users u JOIN _auth_user_contacts c ON c.user_id=u.user_id
     WHERE u.user_id=? AND typeof(u.email_generation)='integer' AND u.email_generation>0
       AND c.email_proof_generation=u.email_generation AND typeof(c.email_proved_at)='integer'
       AND c.email_proved_at>0 AND c.email_proved_at<=? LIMIT 1`);
   try {
-    const row = query.get(userId, calendarNow()) as { email: unknown } | null;
-    return row && isValidEmail(row.email) ? canonicalizeEmail(row.email) : null;
+    const row = query.get(userId, calendarNow()) as { email: unknown; email_generation: number } | null;
+    return row && isValidEmail(row.email) ? { to: canonicalizeEmail(row.email), generation: row.email_generation } : null;
   } finally { query.finalize(); }
 }
 
-async function send(email: EmailRuntime, to: string, idempotencyKey: string, signal: AbortSignal): Promise<CalendarEmailOutcome> {
+async function send(email: EmailRuntime, to: string, idempotencyKey: string, signal: AbortSignal,
+  confirm: () => Promise<void>, assertMailbox: () => void): Promise<CalendarEmailOutcome> {
+  let handedOff = false;
   try {
-    const result = await email.service.send({ to, idempotencyKey, signal, subject: 'Appointment reminder',
-      text: 'You have an upcoming appointment. Sign in to view the details.' });
+    const result = await sendGuardedEmail(email.service, { to, idempotencyKey, signal, subject: 'Appointment reminder',
+      text: 'You have an upcoming appointment. Sign in to view the details.' },
+    { confirm, assertCurrent() { assertMailbox(); handedOff = true; return undefined; } });
     const { accepted, rejected = [] } = result;
     if (result.provider !== email.provider.name || !Array.isArray(accepted) || !Array.isArray(rejected)) return 'unknown';
     if (!rejected.length && accepted.length === 1 && canonicalizeEmail(accepted[0]) === to) return 'accepted';
     if (!accepted.length && rejected.length === 1 && canonicalizeEmail(rejected[0]) === to) return 'rejected';
     return 'unknown';
   } catch (error) {
+    if (!handedOff) return 'suppressed';
     // An audit failure, broken connection, timeout or provider-specific
     // exception cannot prove SMTP rejection. Never copy its text into evidence.
     return error instanceof EmailError && error.code === EMAIL_PROVIDER_REQUEST_REJECTED ? 'rejected' : 'unknown';
@@ -75,8 +80,7 @@ export function createCalendarReminderEmail(input: {
         await pool.run(async worker => {
           started = true;
           const fresh = () => { worker.throwIfAborted(); guard.assertCurrent(); input.assertCurrent(); };
-          let outcome: CalendarEmailOutcome, handedOff = false;
-          try {
+          const confirm = async () => {
             fresh();
             const current = await owner.read<CalendarIntegrationIntentView | null>('calendar.integration.intent', { id },
               { signal: worker, assertCurrent: fresh });
@@ -85,19 +89,29 @@ export function createCalendarReminderEmail(input: {
               || current.appointmentRevision !== intent.appointmentRevision || current.policyEpoch !== intent.rule.epoch
               || current.policy.channel !== 'email' || calendarHash(current.policy.source) !== intent.rule.policyHash
               || current.eligibility !== 'current' || current.state === 'cancelled' || current.state === 'suppressed') {
-              outcome = 'suppressed';
-            } else {
-              const to = input.eligible(owner, userId) === true ? address(input.system, userId) : null;
-              fresh();
-              if (!to) outcome = 'ineligible';
-              else {
-                handedOff = true;
-                outcome = await send(input.email, to, calendarEmailRequestId(id, ordinal), worker);
-              }
+              throw new CalendarError('CALENDAR_POLICY_STALE');
             }
-          } catch {
-            outcome = handedOff ? 'unknown' : 'suppressed';
-          }
+          };
+          const mailbox = () => {
+            fresh();
+            const value = input.eligible(owner, userId) === true ? address(input.system, userId) : null;
+            fresh();
+            const now = calendarNow();
+            if (now < intent.dueAtMs || now > intent.expiresAtMs) throw new CalendarError('CALENDAR_POLICY_STALE');
+            return value;
+          };
+          let outcome: CalendarEmailOutcome;
+          try {
+            await confirm();
+            const original = mailbox();
+            outcome = !original ? 'ineligible' : await send(input.email, original.to, calendarEmailRequestId(id, ordinal), worker,
+              confirm, () => {
+                const current = mailbox();
+                if (!current || original.to !== current.to || original.generation !== current.generation) {
+                  throw new CalendarError('CALENDAR_POLICY_STALE');
+                }
+              });
+          } catch { outcome = 'suppressed'; }
           await record(ordinal, [outcome]);
         }, { key: owner.owner.id, signal });
       } catch {

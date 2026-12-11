@@ -278,7 +278,7 @@ function provenance(): CalendarRecurrenceExpansion['engine'] {
 /** A durable continuation is stricter than a diagnostic expansion: bind the
  * actual runtime implementation revision and platform, not just a release label.
  * This still records bundled rules provenance, not a pinned external IANA DB. */
-function continuationProvenance() {
+export function continuationProvenance() {
   const globals = globalThis as typeof globalThis & { Bun?: { revision?: string }; process?: {
     platform?: string; arch?: string; versions?: { bun?: string; v8?: string; webkit?: string; unicode?: string } } };
   const engine = provenance(), process = globals.process, versions = process?.versions;

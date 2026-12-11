@@ -100,8 +100,12 @@ delivery-capable Zero Email provider. Noop, memory and console do not qualify.
 Missing sender, delivery configuration or Guardian contact schema blocks this
 opt-in. Evidence-only recovery needs neither a sender nor mailbox access.
 
-After each queue wait Calendar checks the original appointment revision,
-rule, expiry, active Guardian account, scope membership and participant policy.
+After each queue wait and again after Zero Email audit admission, Calendar
+checks the original appointment revision and rule. Immediately before
+provider handoff it checks expiry, the worker lifetime, active Guardian
+account, scope membership, participant policy and the same proven mailbox
+and generation. A failed pre-handoff check suppresses the message; it does
+not redirect it to a replacement address or count it as a provider refusal.
 Only Guardian possession proof for the **current primary email generation**
 qualifies. A login verification timestamp or administrator attestation is
 insufficient. No external guests or unverified replacements receive email.

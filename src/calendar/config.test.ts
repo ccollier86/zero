@@ -79,7 +79,7 @@ test('query and actor/database ceilings are finite integers and explicitly bound
 
 test('email rules require a live Guardian profile and explicit contact proof support, not a login timestamp', () => {
   const input = { timezone: 'UTC', participants: { userEligibility: 'user' }, reminders: { mode: 'active',
-    rules: [{ id: 'mail', version: '1', channel: 'email', dueOffsetMs: -60_000, maxLatenessMs: 60_000 }] } };
+    rules: [{ id: 'mail', version: '1', channel: 'email', dueOffsetMs: -60_000, maxLatenessMs: 60_000 }] } } as const;
   rejects(input, 'CALENDAR_NOT_READY');
   const contacts = { enabled: true, email: { verify: true } };
   rejects(input, 'CALENDAR_NOT_READY', resolveAuthBehaviorConfig({ userProfile: { enabled: false, contacts } }));

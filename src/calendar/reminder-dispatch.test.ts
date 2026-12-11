@@ -35,9 +35,11 @@ test('reminders opt in only through bounded fixed rules and an explicit evidence
   expect(() => resolveCalendarReminders({ ...config, mode: 'evidence-only' })).toThrow();
 });
 
-type EmailMode = 'email' | 'email-unknown' | 'email-partial' | 'email-eligibility' | 'email-lost' | 'email-rejected' | 'email-cancel';
+type EmailMode = 'email' | 'email-unknown' | 'email-partial' | 'email-eligibility' | 'email-lost' | 'email-rejected' | 'email-cancel' | 'email-audit';
 async function fixture(mode: 'notice' | 'revoked' | 'lost' | 'cancel' | 'interrupted' | EmailMode) {
   const isMail = mode.startsWith('email'), messages: EmailMessage[] = [];
+  const auditOutcomes: string[] = [];
+  const auditGate = Promise.withResolvers<void>();
   let mail: ReturnType<typeof createCalendarReminderEmail> | undefined;
   const results: CalendarReminderResult[] = [], failures: unknown[] = [];
   let coordinator: CalendarIntegrationCoordinator | undefined, jobs: Awaited<ReturnType<typeof memorySourceJobsFixture>> | undefined;
@@ -46,6 +48,7 @@ async function fixture(mode: 'notice' | 'revoked' | 'lost' | 'cancel' | 'interru
   const calendar = memoryCalendarServiceFixture({ realm, tenancy: 'single', config: { participants: { userEligibility: 'user' } },
     participantDirectory: { assertBindable() {}, resolve: () => [], list: () => ({ items: [], truncated: false, nextAfter: null }), subscribe: () => () => {} } });
   const close = async () => {
+    auditGate.resolve();
     try { await coordinator?.drain(); await jobs?.close(); }
     finally { try { await coordinator?.closeEvidence(); await mail?.close(); } finally { try { await calendar.close(); } finally { clock?.mockRestore(); } } }
   };
@@ -76,6 +79,7 @@ async function fixture(mode: 'notice' | 'revoked' | 'lost' | 'cancel' | 'interru
         system.prepare('INSERT INTO users VALUES (?,?,?)').run(id, id + '@example.test', id === 'c' ? 2 : 1);
         system.prepare('INSERT INTO _auth_user_contacts VALUES (?,1,1)').run(id);
       }
+      let admitted = 0, revoked = false;
       const email = createEmailRuntime({ from: 'sender@example.test', provider: {
         name: 'test-mail',
         async send(message) {
@@ -87,9 +91,22 @@ async function fixture(mode: 'notice' | 'revoked' | 'lost' | 'cancel' | 'interru
             ? { provider: 'test-mail', accepted: [], rejected: [to] }
             : { provider: 'test-mail', accepted: [to], sentCopy: 'failed' };
         },
-      } }, {});
+      } }, {}, undefined, mode !== 'email-audit' ? {} : { audit: { prepare() { return {
+        async admit() {
+          if (++admitted === 2) {
+            // Both envelopes have already been captured. Change one to a new,
+            // proved mailbox and revoke the other during the audit wait.
+            system.exec("UPDATE users SET email='new@example.test',email_generation=2 WHERE user_id='a'");
+            system.exec("UPDATE _auth_user_contacts SET email_proof_generation=2 WHERE user_id='a'");
+            revoked = true;
+            auditGate.resolve();
+          }
+          await auditGate.promise;
+        },
+        async finish(outcome) { auditOutcomes.push(outcome); },
+      }; } } });
       mail = createCalendarReminderEmail({ system, email, assertCurrent: owner.assertCurrent.bind(owner),
-        eligible: (_owner, id) => mode !== 'email-eligibility' && (id !== 'd' || mode === 'email-cancel') });
+        eligible: (_owner, id) => mode !== 'email-eligibility' && (id !== 'd' || mode === 'email-cancel') && !(revoked && id === 'b') });
     }
     const noticesOnly = createCalendarNativeReminderNoticeDestination({ system, notifications, scope: owner.scope, ownerId: record.owner_id,
       assertCurrent: () => owner.assertCurrent(), isRecipientCurrent: id => mode !== 'revoked' && id === 'participant' });
@@ -127,7 +144,7 @@ async function fixture(mode: 'notice' | 'revoked' | 'lost' | 'cancel' | 'interru
       await session.api.appointments.cancel(appointment.id, { expectedRevision: 1, idempotencyKey: 'cancel' });
     };
     await coordinator.start({ scheduleAt() { return { cancel() {} }; } });
-    return { owner, jobs, close, calendar, results, failures, coordinator, sends: () => sends, destination, messages,
+    return { owner, jobs, close, calendar, results, failures, coordinator, sends: () => sends, destination, messages, auditOutcomes,
       count: () => system.prepare('SELECT count(*) AS n FROM notifications').get() };
   } catch (error) { await close(); throw error; }
 }
@@ -165,7 +182,7 @@ for (const mode of ['notice', 'revoked', 'lost', 'cancel', 'interrupted'] as con
   } finally { await f.close(); }
 }, 20_000);
 
-for (const mode of ['email', 'email-unknown', 'email-partial', 'email-eligibility', 'email-lost', 'email-rejected', 'email-cancel'] as const) {
+for (const mode of ['email-audit', 'email', 'email-unknown', 'email-partial', 'email-eligibility', 'email-lost', 'email-rejected', 'email-cancel'] as const) {
   test('Calendar → sealed Jobs/Torrent activity → private Zero Email: ' + mode, async () => {
     const f = await fixture(mode);
     try {
@@ -175,7 +192,11 @@ for (const mode of ['email', 'email-unknown', 'email-partial', 'email-eligibilit
       else if (f.failures.length) throw f.failures[0];
       const sent = f.messages.length;
       if (mode === 'email-cancel') expect([1, 2]).toContain(sent);
-      else expect(sent).toBe(mode === 'email-eligibility' ? 0 : 2);
+      else expect(sent).toBe(mode === 'email-eligibility' || mode === 'email-audit' ? 0 : 2);
+      if (mode === 'email-audit') {
+        expect(f.auditOutcomes).toEqual(['rejected', 'rejected']);
+        expect(f.results.map(result => result.state)).toEqual(['email-suppressed', 'email-suppressed']);
+      }
       for (const message of f.messages) {
         expect(['a@example.test', 'b@example.test']).toContain(String(message.to));
         expect(message.cc).toBeUndefined(); expect(message.bcc).toBeUndefined();
@@ -189,9 +210,9 @@ for (const mode of ['email', 'email-unknown', 'email-partial', 'email-eligibilit
       expect(facts.unknown).toBe(mode === 'email-unknown');
       expect(facts.emptyAudience).toBe(mode === 'email-eligibility');
       if (mode !== 'email-eligibility') expect(facts.email).toMatchObject({
-        accepted: mode !== 'email-unknown' && mode !== 'email-rejected', unknown: mode === 'email-unknown',
+        accepted: mode !== 'email-unknown' && mode !== 'email-rejected' && mode !== 'email-audit', unknown: mode === 'email-unknown',
         partial: mode === 'email-partial' || mode === 'email-cancel', rejected: mode === 'email-partial' || mode === 'email-rejected',
-        suppressed: mode === 'email-cancel',
+        suppressed: mode === 'email-cancel' || mode === 'email-audit',
       });
       const retained = f.calendar.sourceRows(f.owner.scope, REMINDER_EMAIL);
       expect(retained).toHaveLength(4);

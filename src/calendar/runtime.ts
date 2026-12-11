@@ -1199,7 +1199,9 @@ export class CalendarRuntime implements CalendarServiceBroker {
         try { result = await attempt(); break; }
         catch (error) {
           if (readCalendarRejection(error)?.code !== 'CALENDAR_SERIES_CHECKING') throw error;
-          if (n >= 3) throw new CalendarError('CALENDAR_NOT_READY', kind === 'query' ? 'not-started' : 'not-committed');
+          // At most 256 resource/view partitions × two slabs, 16
+          // detached proofs per pass. Never retry uncertain or committed work.
+          if (n >= 32) throw new CalendarError('CALENDAR_NOT_READY', kind === 'query' ? 'not-started' : 'not-committed');
           guard();
         }
       }
