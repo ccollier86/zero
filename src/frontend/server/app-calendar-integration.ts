@@ -1,7 +1,12 @@
-/** Private native composition only. No public config, automatic mount or provider bag. */
+/** Native composition only. No request-accessible provider bag. */
 import { CalendarError } from '../../calendar/error';
 import { CALENDAR_OBSERVATION_JOB, CALENDAR_OBSERVATION_WORKFLOW, CALENDAR_OBSERVATION_WORKFLOW_VERSION,
-  CALENDAR_OBSERVATION_SEMANTICS, calendarObservationPinInput, type CalendarObservationExecution, type CalendarObservationRule } from '../../calendar/integration-catalog';
+  CALENDAR_OBSERVATION_SEMANTICS, calendarObservationPinInput, type CalendarObservationExecution, type CalendarObservationRule,
+  CALENDAR_REMINDER_JOB, CALENDAR_REMINDER_WORKFLOW, calendarReminderPinInput, type CalendarReminderExecution } from '../../calendar/integration-catalog';
+import { createCalendarNativeReminderNoticeDestination } from '../../calendar/integration-native-reminder-notice';
+import { createCalendarReminderEmail } from '../../calendar/reminder-email';
+import { isEmailDeliveryReady } from '../../email/runtime';
+import { assertNotificationEffectSchema } from '../../notifications/notification-effect-schema';
 import { calendarRealm } from '../../calendar/realm';
 import type { CalendarRuntimeOptions } from '../../calendar/runtime';
 import { isCalendarSeriesHorizonCutoffProfile, isCalendarSeriesHorizonRecoveryProfile, isCalendarSeriesHorizonSettlementProfile,
@@ -22,7 +27,7 @@ import { createManagedCalendarOperatorAuthority, runManagedCalendarOperatorAccep
 import type { ResolvedJobsConfig } from '../../jobs/config';
 import { JobDefinitionCatalog } from '../../jobs/definition';
 import { emitPlatformEventTo } from '../../observability/sink';
-import { ZERO_OBSERVABILITY_RUNTIME, ZERO_WORKFLOW_SERVICE } from '../../runtime/service-keys';
+import { ZERO_OBSERVABILITY_RUNTIME, ZERO_WORKFLOW_SERVICE, ZERO_SYSTEM_DB, ZERO_NOTIFICATION_SERVICE, ZERO_EMAIL_RUNTIME, ZERO_AUTH_STORE } from '../../runtime/service-keys';
 import type { SchedulerService } from '../../scheduler/scheduler-service';
 import { workflowDeferredStarts } from '../../workflows/workflow-deferred-start-bridge';
 import type { WorkflowService } from '../../workflows/workflow-service';
@@ -52,7 +57,16 @@ export function withManagedCalendarHorizonJobs(config: ResolvedJobsConfig): Reso
   return Object.freeze({ ...base, catalog: new JobDefinitionCatalog([...definitions, CALENDAR_SERIES_HORIZON_JOB]) });
 }
 
-export interface ManagedCalendarIntegrationOwner extends CalendarObservationExecution {
+export function withManagedCalendarReminderJobs(config: ResolvedJobsConfig): ResolvedJobsConfig {
+  const base = withManagedCalendarObservationJobs(config), definitions = base.catalog.list();
+  if (definitions.some(definition => definition.name === CALENDAR_REMINDER_JOB.name && definition !== CALENDAR_REMINDER_JOB)) {
+    throw new CalendarError('CALENDAR_CONFIG_INVALID');
+  }
+  if (definitions.includes(CALENDAR_REMINDER_JOB)) return base;
+  return Object.freeze({ ...base, catalog: new JobDefinitionCatalog([...definitions, CALENDAR_REMINDER_JOB]) });
+}
+
+export interface ManagedCalendarIntegrationOwner extends CalendarObservationExecution, CalendarReminderExecution {
   /** Private branded horizon workflow handler; absent on the ordinary profile. */
   executeHorizon?(context: StepContext): Promise<CalendarSeriesHorizonJobResult>;
   /** Private, current-scope manager observation. No browser/request route. */
@@ -64,7 +78,7 @@ export interface ManagedCalendarIntegrationOwner extends CalendarObservationExec
   readonly operations: CalendarIntegrationNativeOperations;
   /** Guardian-managed read-only projection; no mutating operator access. */
   inspectionForAuthority(request: CalendarAuthority): CalendarIntegrationInspectionForAuthority;
-  /** Private actor acceptance projection. Source-local truth only; no HTTP/SDK mount. */
+  /** Private factory behind scoped operations. Only redacted, actor-authorized facts leave the service. */
   operatorForAuthority(request: CalendarAuthority): CalendarIntegrationScopedOperatorRequests;
   /** Call after Torrent publication and BEFORE enabling Jobs automatic wakes. */
   start(scheduler: SchedulerService): Promise<void>;
@@ -109,6 +123,32 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
     jobs.assertDependency(workflows, CALENDAR_OBSERVATION_JOB);
     const bridge = workflowDeferredStarts(workflows);
     const horizonSetup = input.nativeHorizons;
+    const reminders = calendarConfig.reminders;
+    const mail = reminders && reminders.rules.some(rule => rule.channel === 'email') ? (() => {
+      const system = runtime.require(ZERO_SYSTEM_DB), email = runtime.require(ZERO_EMAIL_RUNTIME);
+      const assertCurrent = () => {
+        signal.throwIfAborted();
+        if (runtime.get(ZERO_EMAIL_RUNTIME) !== email || runtime.get(ZERO_SYSTEM_DB) !== system
+          || !isEmailDeliveryReady(email) || ['console', 'memory', 'noop'].includes(email.provider.name)) {
+          throw new CalendarError('CALENDAR_NOT_READY');
+        }
+      };
+      assertCurrent();
+      return createCalendarReminderEmail({ system, email, assertCurrent,
+        eligible(owner, userId) {
+          if (!core?.directory) throw new CalendarError('CALENDAR_NOT_READY');
+          runtime.require(ZERO_AUTH_STORE).assertCurrentUserProfilePolicy();
+          return core.directory.resolve(owner.scope, [{ kind: 'guardian-user', userId }])[0]?.availability === 'available';
+        },
+      });
+    })() : undefined;
+    if (reminders) {
+      if (input.rules.length || horizonSetup?.series.profile !== 'managed-v1' || reminders.mode === 'active'
+        && (!calendarConfig.participants || !calendarConfig.timezone)) throw new CalendarError('CALENDAR_CONFIG_INVALID');
+      jobs.assertDependency(workflows, CALENDAR_REMINDER_JOB);
+      assertNotificationEffectSchema(runtime.require(ZERO_SYSTEM_DB));
+      runtime.require(ZERO_NOTIFICATION_SERVICE);
+    }
     const horizon = horizonSetup ? await (async () => {
       jobs.assertDependency(workflows, CALENDAR_SERIES_HORIZON_JOB);
       const { createCalendarSeriesHorizonIntegration } = await import('../../calendar/series-horizon-integration');
@@ -117,7 +157,7 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
         ...(isCalendarSeriesHorizonCutoffProfile(horizonSetup.series.profile) ? { cutoffs: true } : {}),
         ...(isCalendarSeriesHorizonRecoveryProfile(horizonSetup.series.profile) ? { unattendedStops: true } : {}),
         ...(isCalendarSeriesHorizonSettlementProfile(horizonSetup.series.profile) ? { attestPhysicalStops: true } : {}),
-        ...(horizonSetup.series.profile === 'horizon-redrive-v1' ? { redrive: true } : {}),
+        ...(horizonSetup.series.profile === 'horizon-redrive-v1' || horizonSetup.series.profile === 'managed-v1' ? { redrive: true } : {}),
         signal: horizonLifetime.signal, jobs: jobs.service, workflows, runtime: () => {
           if (!provider) throw new CalendarError('CALENDAR_NOT_READY');
           return provider.persistence;
@@ -125,6 +165,27 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
       });
     })() : undefined;
     coordinator = new CalendarIntegrationCoordinator({ rules: input.rules,
+      ...(reminders ? { reminders: {
+        rules: reminders.rules.map(({ id, version, channel, dueOffsetMs, maxLatenessMs }) => ({ id, version, channel, dueOffsetMs, maxLatenessMs,
+          recipientPolicyHash: calendarHash(['calendar-participants-v1', calendarConfig.participants]) })),
+        pin: owner => bridge.pinRegistered(bridge.system({ principal: 'calendar:reminder:catalog',
+          reason: 'Fixed native Calendar participant notice', scope: owner.scope }), CALENDAR_REMINDER_WORKFLOW, calendarReminderPinInput(), 1),
+        destination(owner) {
+          const system = runtime.require(ZERO_SYSTEM_DB), notifications = runtime.require(ZERO_NOTIFICATION_SERVICE);
+          const notices = createCalendarNativeReminderNoticeDestination({ system, notifications, scope: owner.scope, ownerId: owner.owner.owner_id,
+            assertCurrent() {
+              owner.assertCurrent();
+              if (runtime.get(ZERO_SYSTEM_DB) !== system || runtime.get(ZERO_NOTIFICATION_SERVICE) !== notifications) {
+                throw new CalendarError('CALENDAR_NOT_READY');
+              }
+            },
+            isRecipientCurrent(userId) {
+              if (!core?.directory || reminders.mode !== 'active') throw new CalendarError('CALENDAR_NOT_READY');
+              return core.directory.resolve(owner.scope, [{ kind: 'guardian-user', userId }])[0]?.availability === 'available';
+            } });
+          return mail ? { ...notices, email: mail.dispatch } : notices;
+        },
+      } } : {}),
       owner: record => {
         if (!provider) throw new CalendarError('CALENDAR_NOT_READY');
         return provider.persistence.forIntegrationOwner(record);
@@ -180,11 +241,32 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
         // owner. Join raw evidence bodies even if bounded pool close rejected.
         await failuresAfter('Managed Calendar evidence shutdown failed.', [
           () => selected.closeEvidence(), () => selected.drainPhysicalEvidence(),
+          async () => { await mail?.close(); },
         ]);
       },
       async closeProvider() { horizonLifetime.abort(); await provider?.closeProvider(); },
     });
+    const operatorForAuthority = (request: CalendarAuthority) => {
+      if (!core) throw new CalendarError('CALENDAR_NOT_READY');
+      const prepared = core, authority = createManagedCalendarOperatorAuthority(runtime, request, prepared.logging);
+      return calendarIntegrationOperatorRequestsForAuthority(authority, calendarConfig, signal, {
+        native: { inspect: selected.inspect.bind(selected), reactivationPolicy: selected.reactivationPolicy.bind(selected) },
+        broker: prepared.persistence,
+        accept: (context, operation) => runManagedCalendarOperatorAcceptance(prepared.logging, authority, context, operation),
+      });
+    };
+    let manager: ManagedCalendarIntegrationOwner | undefined;
     preparation = prepareManagedCalendarCore({ ...input, signal }, { source: () => selected.source, closeWith: jobs.close, integrationWake: true,
+      ...(horizonSetup?.series.profile === 'managed-v1' && calendarConfig.recurrence ? {
+        horizons(request: CalendarAuthority) {
+          const review = manager?.horizonReviewForAuthority?.(request), controls = manager?.horizonControlsForAuthority?.(request);
+          const recovery = manager?.horizonRedriveForAuthority?.(request);
+          if (!review || !controls?.status || !recovery) throw new CalendarError('CALENDAR_NOT_READY');
+          return Object.freeze({ get: review.get, stop: controls.stop, status: controls.status, reconcile: controls.reconcile,
+            stopReceipt: controls.receipts.get, redrive: recovery.accept, redriveReceipt: recovery.receipts.get });
+        },
+      } : {}),
+      ...(reminders ? { operatorForAuthority } : {}),
       ...(horizonSetup ? { series: horizonSetup.series } : {}),
       retainProvider: owner => { provider = owner; } });
     core = await preparation;
@@ -199,19 +281,13 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
     const redriveFacade = horizon?.prepareRedrive
       ? (await import('../../calendar/series-horizon-redrive-service')).calendarSeriesHorizonRedriveForAuthority : undefined;
     signal.throwIfAborted();
-    const nativeRequests = Object.freeze({ inspect: operations.inspect,
-      reactivationPolicy: (scope: Parameters<CalendarIntegrationCoordinator['reactivationPolicy']>[0], ruleId: string) => selected.reactivationPolicy(scope, ruleId) });
-    return Object.freeze({ coordinator: selected,
+    return manager = Object.freeze({ coordinator: selected,
       operations,
       inspectionForAuthority: (request: CalendarAuthority) => calendarIntegrationInspectionForAuthority(operations,
         createManagedCalendarOperatorAuthority(runtime, request, prepared.logging), calendarConfig, signal),
-      operatorForAuthority(request: CalendarAuthority) {
-        const authority = createManagedCalendarOperatorAuthority(runtime, request, prepared.logging);
-        return calendarIntegrationOperatorRequestsForAuthority(authority, calendarConfig, signal, { native: nativeRequests,
-          broker: prepared.persistence,
-          accept: (context, operation) => runManagedCalendarOperatorAcceptance(prepared.logging, authority, context, operation) });
-      },
+      operatorForAuthority,
       execute: (context: Parameters<CalendarObservationExecution['execute']>[0]) => selected.execute(context),
+      executeReminder: (context: Parameters<CalendarReminderExecution['executeReminder']>[0]) => selected.executeReminder(context),
       ...(horizon ? { executeHorizon: (context: StepContext) => selected.executeHorizon(context),
         horizonReviewForAuthority: (request: CalendarAuthority) => calendarSeriesHorizonReviewForAuthority(selected,
           createManagedCalendarOperatorAuthority(runtime, request, prepared.logging), calendarConfig, signal) } : {}),
@@ -236,6 +312,7 @@ export async function prepareManagedCalendarIntegration(input: ManagedCalendarIn
           realm: horizonSetup?.series.transport.writerPolicy.realmFingerprint ?? calendarRealm.fingerprint,
           semantics: CALENDAR_OBSERVATION_SEMANTICS,
           graph: bridge.registeredCatalogStamp(CALENDAR_OBSERVATION_WORKFLOW, CALENDAR_OBSERVATION_WORKFLOW_VERSION),
+          ...(reminders ? { reminder: bridge.registeredCatalogStamp(CALENDAR_REMINDER_WORKFLOW, 1) } : {}),
           ...(horizon ? { horizon: { policy: horizon.policyVersion, graph: bridge.registeredCatalogStamp(CALENDAR_SERIES_HORIZON_WORKFLOW, 1) } } : {}),
         });
         await prepared.persistence.prepareIntegrationWakes(configurationStamp, Date.now(), assertPublished, signal);

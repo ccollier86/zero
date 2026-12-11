@@ -25,7 +25,7 @@ export interface CalendarAppointmentTransitionDialogProps {
 }
 export function CalendarAppointmentTransitionDialog(props: CalendarAppointmentTransitionDialogProps) {
   const { record, proposal, client, scopeKey } = props;
-  const projection = useCalendarAppointmentTransitions(record.id);
+  const projection = useCalendarAppointmentTransitions(record.series ? null : record.id);
   const [reason, setReason] = useState(''), reasonRef = useRef(reason); reasonRef.current = reason;
   const [phase, setPhase] = useState<'editing' | 'submitting' | 'unknown' | 'accepted' | 'conflict'>('editing');
   const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
@@ -33,7 +33,7 @@ export function CalendarAppointmentTransitionDialog(props: CalendarAppointmentTr
   const alive = useRef(true), submitting = useRef(false), identity = useRef<CalendarPendingRequest | null>(null);
   const fence = useRef(new CalendarDraftReceiptFence()).current;
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const denied = retired || projection.status === 'error' && calendarTransitionAuthorityDenied({ code: projection.code, status: null });
+  const denied = !!record.series || retired || projection.status === 'error' && calendarTransitionAuthorityDenied({ code: projection.code, status: null });
   useEffect(() => { if (denied) props.onAuthorityLost(); }, [denied, props.onAuthorityLost]);
   const ready = projection.status === 'ready' && projection.value !== null;
   const stale = ready && !calendarTransitionCurrent(proposal, projection.value!);

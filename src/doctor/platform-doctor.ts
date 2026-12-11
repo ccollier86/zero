@@ -95,14 +95,17 @@ export function runPlatformDoctor(
       : 'createApp config could not be resolved.';
     const authFailure = message.startsWith('[auth]')
       || message.startsWith('[native-auth]');
+    const calendarFailure = message.startsWith('[calendar]') || error instanceof Error && error.name === 'CalendarError';
     sink.push({
       severity: 'error',
-      code: authFailure ? 'auth.config.invalid' : 'config.invalid',
-      path: authFailure ? 'auth' : 'createApp',
-      message,
+      code: authFailure ? 'auth.config.invalid' : calendarFailure ? 'calendar.config.invalid' : 'config.invalid',
+      path: authFailure ? 'auth' : calendarFailure ? 'calendar' : 'createApp',
+      message: calendarFailure && !message.startsWith('[calendar]') ? 'Calendar configuration was not admitted.' : message,
       hint: authFailure
         ? 'Fix the auth configuration before starting the application.'
+        : calendarFailure ? 'Check Guardian, Calendar options and (for managed features) Jobs and Torrent. Existing-owner preparation requires explicit migrate: true.'
         : 'Fix the createApp config error first; follow-up doctor checks may be skipped until config resolves.',
+      ...(calendarFailure ? { docs: './docs-next/cli/doctor/calendar.md' } : {}),
       ...(authFailure ? { docs: './docs/auth/README.md' } : {}),
     });
   }
@@ -135,7 +138,7 @@ export function runPlatformDoctor(
     checkObservability(resolved, sink, env);
     checkLogging(resolved, sink);
     checkWorkers(resolved, sink);
-    checkCalendar(resolved, sink);
+    checkCalendar(resolved, sink, options.projectRoot && !rootMismatch ? resolved.projectRoot : undefined);
     checkAI(resolved, sink, env);
     checkVector(resolved, sink);
     checkPdf(resolved, sink);

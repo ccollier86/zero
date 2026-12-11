@@ -14,9 +14,35 @@ maturity: experimental
 
 [Calendar index](./index.md) · [Integration plan](../../_work/calendar-integration-plan.md)
 
-This is feature-branch evidence, not a release certificate. No calendar backend
-archive has been selected by normal `zero-update`, and no application deployment
-or data migration is authorized by these checks.
+## Managed profile 033
+
+The configuration and public surface are documented in the [adoption guide](../../guides/calendar.md).
+The older numbered profiles below are an engineering history, not alternate
+deployments or instructions to install a private writer. In particular the
+031 booking, 032 reminder and 033 visit/series rules now run together under
+one profile. Never infer release selection from these notes: match the
+installed archive and `zero-release --status`.
+
+Reproducible checks, with synthetic accounts and private fixture roots:
+
+| Boundary | Exercise |
+| --- | --- |
+| Managed server | `src/frontend/server/calendar-advanced.integration.test.ts` covers the HTTP client, actor, live progress reset, receipts, series changes, conflict rollback and future buffered occupancy. |
+| Browser | `src/components/calendar/test-support/staff-workspace.managed.browser.test.ts` and `self-booking.managed.browser.test.ts` cover actual staff, visitor and manager sessions, competing capacity and removal of access. |
+| Delivery and upgrades | `src/frontend/server/calendar-reminders.integration.test.ts` covers matched Jobs and Torrent effects, original receipt handling and interrupted preparation of a populated owner. Email transport is synthetic, not a live delivery test. |
+| Persistence | `src/calendar/file-runtime.integration.test.ts` exercises dedicated file actors, restart, scoped authority, historical snapshots and competing reservations. |
+| Official build | `bun --no-env-file --no-install src/calendar/test-support/managed-deployment/qualify.ts` creates state from source, builds the server, changes it from the bundle and reopens it from source. Append `--consumer /absolute/path` for an isolated preverified installation. |
+
+These are distinct from an application's own permissions, provider credentials,
+deployment architecture and recovery plan. A live migration, external email
+send or user data change is not part of qualification.
+
+## Historical profile checkpoints
+
+The dated and numbered entries below record what was verified **at the time**.
+For current behavior follow [configuration](./configuration.md),
+[recurrence](./recurrence.md), [booking](./self-booking.md) and
+[operations](./integrations.md).
 
 ## Original-attempt settlement and manager replacement: private 029–030
 

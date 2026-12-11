@@ -19,7 +19,7 @@ export function AppointmentStatusPopover({ event, clinical, onChange, onDetails 
       <div className="appointment-signal-head"><small>Visit at a glance</small><b>{event.title}</b><Group gap="var(--calendar-size-5)" mt="var(--calendar-size-5)"><Badge size="xs" variant="light">{statusLabel(event.status)}</Badge>{clinical && visitOf(event).stage !== 'scheduled' && !isEnded(event.status) && <Badge size="xs" color="gray" variant="light">{progressLabel(event)}</Badge>}</Group></div>
       {attention && <div className="appointment-attention-note"><IconAlertTriangle size="var(--calendar-size-13)" aria-hidden="true" /><span>{attention}</span></div>}
       {onChange && <div className="appointment-signal-body"><AppointmentWorkflowFields event={event} clinical={clinical} onChange={change => { if (change.status === 'cancelled') setOpened(false); onChange(change); }} /></div>}
-      <div className="appointment-signal-foot"><span>Local preview · no notifications sent</span>{onDetails && <Button size="compact-xs" variant="subtle" onClick={() => { setOpened(false); onDetails(); }}>Details</Button>}</div>
+      <div className="appointment-signal-foot"><span>{onChange ? 'Local preview · no notifications sent' : statusLabel(event.status)}</span>{onDetails && <Button size="compact-xs" variant="subtle" onClick={() => { setOpened(false); onDetails(); }}>{onChange ? 'Details' : 'Details and status…'}</Button>}</div>
     </Popover.Dropdown>
   </Popover>;
 }

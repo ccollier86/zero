@@ -9,7 +9,7 @@ visibility: internal
 system: calendar
 feature: managed-calendar-integration
 maturity: planned
-applies_to: ["proposal reviewed against 2.11.0 and b237bf4 foundation follow-up; not an available calendar backend"]
+applies_to: ["Calendar design history and qualification plan; see current adoption guide"]
 ---
 
 # Calendar: end-to-end managed integration plan
@@ -17,25 +17,30 @@ applies_to: ["proposal reviewed against 2.11.0 and b237bf4 foundation follow-up;
 [Working index](./index.md) · [Preserved UI and return handoff](./calendar-return-handoff.md) ·
 [Current frontend contract](../frontend/calendar/index.md)
 
-Originally reviewed 2026-11-16; the November 18 ledger was reviewed again on
-November 25 against Calendar `25e9f06281ef850a2ee6aff995f1f04d6c4b7ab2`
-and released main `86c6141f125d73a3d5272310beb81e2139d648f9`. The original review preceded backend
-implementation. At that planning baseline, the selected 2.11.0 package provided
-experimental frontend components only. The branch now implements configuration,
-private persistence, connected one-off booking and the foundations described
-below, but has not published a qualified Calendar backend archive. Inspect the
-installed package by commit/hash rather than treating historic version references
-as a statement about all current source. Later-stage names remain proposals until
-their row below is implemented and qualified.
+## December 11 implementation checkpoint
 
-Implementation has begun on `feature/calendar-backend-foundation`. The
-[managed core source guide](../backend/calendar/index.md) now documents the
-connected one-off implementation. It is not yet released or updater-selected;
-statements above about the selected 2.11.0 archive remain unchanged. Core API
-names in that guide are implemented on the branch; later-stage names below are
-still proposals. The selected main package is now 2.11.1; that private-avatar
-patch did not include Calendar. Historical 2.11.0 source/release evidence below
-does not mean normal project creation now installs the Calendar backend.
+[Start with the current adoption guide](../guides/calendar.md). It supersedes
+historical availability statements here, including old references to an
+unregistered backend, disabled recurrence and observation-only delivery.
+The earlier ledger and numbered profile notes below preserve the original
+scope, decision history and negative tests, not package-selection evidence.
+
+- F1–F3: guarded core 019 → managed 033 preparation, bounded hydration and
+  wake processing, retained Jobs identities, normal managed startup and
+  retirement with Torrent ownership, scoped inspection and Doctor.
+- F4–F5: typed/timed and LocalDate appointments, conflict/override review,
+  timed recurring publication, coverage and single/following/unstarted edits.
+  Future changes use [reviewed successor segments](../backend/calendar/recurrence.md),
+  not edits to history. Recurring all-day rules are not offered.
+- F6–F8: [booking and invitations](../backend/calendar/self-booking.md),
+  [notifications and email](../backend/calendar/integrations.md), and the
+  [staff workspace](../frontend/calendar/connected-workspace.md). Private
+  invitation delivery, external guests' contact policies and domain/AI
+  decisions belong to applications. No AI is run automatically.
+- F9–F10: [test boundaries](../backend/calendar/qualification.md) are separate
+  from release evidence. Identify the installed release by commit and digest.
+  No customer migration, production deployment or change to the hosted demo
+  is implied.
 
 ## November 25 completion audit and resumed implementation
 
@@ -73,7 +78,7 @@ migration or deployment is authorized by this work.
 
 ## Finish-line execution ledger
 
-This is the authoritative remaining-work list. Historical checkpoints below are
+This was the original acceptance checklist. Historical checkpoints below are
 evidence, not a substitute for completion. **The finish line includes recurrence,
 self-booking, reminders/effects and the complete connected management/clinical UI;
 an observation-only bridge or one-off calendar does not complete this plan.**
@@ -100,7 +105,7 @@ recovery, real-browser flows, installed Linux actors and normal update/adoption
 must pass before release. No application deployment, live-data migration or hosted
 demo change is implied by framework completion.
 
-| Order | Work package and completion test | Current state |
+| Order | Work package and completion test | Historical state at review |
 | --- | --- | --- |
 | F1 | **Existing-owner and lifecycle admission.** Reject stale physical schema/ledger or wrong/missing/substituted owner before write-capable open/preparation. Explicit setup can migrate only after proving established ownership. Retired rules do not block unrelated bookings; removed active rules require review without orphaning accepted/unknown evidence. Zero-rule evidence-only recovery remains possible. | Source-atomic operator requests, ordered physical drain, read-only native cold admission and readiness/evidence split implemented/source checked. Physical rejection proof unexecuted. |
 | F2 | **Working versus durable-history capacity.** Completed history must not exhaust a live-work quota. Preserve original schedule/receipt/Torrent identities and factual historical counters. Bound active/unknown/review occupancy, expose pressure, keep retirement/reconciliation headroom and use an explicit configurable storage/history budget. More than 1,000 completed reminders on one unchanged source must remain readable and permit new work. Scale resident owner/capability hydration separately from retained files. | Additive Jobs003/004, finite policy/writer conservation, native read-only attachment, physical pins, SYSTEM wake coverage, bounded resident eviction and demand hydration are source/MEMORY checked. Source-control and schedule pools have independent finite capacity. Historical evidence/identities survive idle release. Actual file/actor/performance qualification remains open. |

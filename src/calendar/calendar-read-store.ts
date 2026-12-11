@@ -11,6 +11,7 @@ import { DatabaseError } from '../databases/database-error';
 import { quoteSqlIdentifier } from '../sync/identity';
 import type { Row, TableSchema } from '../sync/types';
 import { calendarOverrideTables } from './realm-overrides-migration';
+import { CALENDAR_BOOKING_ADDITIONS } from './realm-booking-invitation-migration';
 import { CALENDAR_SERIES_MATERIALIZATION_ADDITIONS, CALENDAR_SERIES_MATERIALIZATION_TABLES } from './realm-series-materialization-migration';
 import { readCalendarSeriesOccupancy, type CalendarSeriesOccupancyInput, type CalendarSeriesOccupancyResult } from './series-occupancy';
 
@@ -27,7 +28,8 @@ export interface CalendarReadContext {
 const profileState = CALENDAR_SERIES_MATERIALIZATION_TABLES.state;
 // Admit only this known profile marker to structured reads. Series occupancy
 // itself uses its fixed read-only query, not arbitrary access to 021 tables.
-const declarations: Readonly<Record<string, TableSchema>> = { ...calendarOverrideTables(), [profileState]: CALENDAR_SERIES_MATERIALIZATION_ADDITIONS[profileState]! };
+const declarations: Readonly<Record<string, TableSchema>> = { ...calendarOverrideTables(), ...CALENDAR_BOOKING_ADDITIONS,
+  [profileState]: CALENDAR_SERIES_MATERIALIZATION_ADDITIONS[profileState]! };
 const tables = Object.freeze(Object.keys(declarations));
 const columns = Object.freeze(Object.fromEntries(tables.map(table => [table, Object.freeze(Object.keys(declarations[table]!).filter(name => name !== '_identity'))])));
 const catalog: DatabaseOperationCatalog = Object.freeze({ tables,

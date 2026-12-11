@@ -41,10 +41,26 @@ export function readCalendarIntegrationInspection(context: DatabaseReadQueryCont
   });
   const exists = (sql: string, ...parameters: string[]) => !!context.database.query<{ id: string }>(sql).get(...parameters);
   const state = (value: string) => exists('SELECT id FROM _calendar_integration_dispatch WHERE scope_id=? AND state=? LIMIT 1', owner.scopeId, value);
+  const emailFacts = () => {
+    const has = (status: string) => exists('SELECT intent_id FROM _calendar_reminder_email_outcomes WHERE scope_id=? AND outcome=? LIMIT 1',
+      owner.scopeId, status);
+    const accepted = has('accepted'), rejected = has('rejected'), suppressed = has('suppressed'), unknown = has('unknown');
+    if (!accepted && !rejected && !suppressed && !unknown) return {};
+    const partial = exists("SELECT id FROM _calendar_native_reminder_effect_accepted WHERE scope_id=? AND acceptance='email-partial' LIMIT 1", owner.scopeId);
+    return { email: { accepted, rejected, partial, suppressed, unknown } };
+  };
+  const reminders = exists("SELECT id FROM _calendar_usage WHERE id='nativeReminderEffectIntents'") ? {
+    nativeNotice: exists("SELECT id FROM _calendar_native_reminder_effect_accepted WHERE scope_id=? AND acceptance='native-notice' LIMIT 1", owner.scopeId),
+    emptyAudience: exists("SELECT id FROM _calendar_native_reminder_effect_accepted WHERE scope_id=? AND acceptance='empty-audience' LIMIT 1", owner.scopeId),
+    unknown: exists('SELECT id FROM _calendar_reminder_pending WHERE scope_id=? LIMIT 1', owner.scopeId),
+    reviewRequired: exists('SELECT id FROM _calendar_reminder_pending WHERE scope_id=? AND next_attempt_ms IS NULL LIMIT 1', owner.scopeId),
+    ...emailFacts(),
+  } : null;
   return {
     inspectedAtMs, retained: { policies: budget('integrationPolicies', CALENDAR_INTEGRATION_LIMITS.policies), intents: budget('integrationIntents', CALENDAR_INTEGRATION_LIMITS.intents) }, rules,
     dispatch: { pending: state('pending'), unknown: state('unknown'), blocked: state('blocked'), accepted: state('accepted'),
       claimed: exists('SELECT id FROM _calendar_integration_dispatch WHERE scope_id=? AND claim_nonce IS NOT NULL ORDER BY claim_until_ms,id LIMIT 1', owner.scopeId) },
-    effects: { admittedButUnsettled: exists('SELECT id FROM _calendar_integration_pending_effects WHERE scope_id=? LIMIT 1', owner.scopeId) },
+    effects: { admittedButUnsettled: reminders?.unknown || exists('SELECT id FROM _calendar_integration_pending_effects WHERE scope_id=? LIMIT 1', owner.scopeId),
+      ...(reminders ? { reminders } : {}) },
   };
 }

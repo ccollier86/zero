@@ -8,7 +8,7 @@ visibility: internal
 system: calendar
 feature: local-date-appointments
 maturity: experimental
-applies_to: ["feature/calendar-backend-foundation; source integration, not selected for zero-update"]
+applies_to: ["Managed Calendar (2.13.0 candidate; verify installed provenance)"]
 ---
 
 # All-day appointments and authored dates

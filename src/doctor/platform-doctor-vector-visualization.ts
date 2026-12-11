@@ -13,5 +13,5 @@ export function checkVectorVisualizationState(config: ResolvedConfig, findings: 
       message: ready ? 'Vector visualization SYSTEM schema is ready.' : 'Vector visualization SYSTEM schema is missing or differs from the admitted contract.',
       hint: ready ? 'Progress uses SYSTEM Sync; native vector records remain in their configured scoped index.' : 'Enable managed migrations or run admitVectorVisualizationSchema on the owning SYSTEM ReactiveDB. Do not add this optional feature to the managed core migration ledger. Conflicting objects require explicit reconciliation; migrate:false never repairs them.',
       docs: './docs-next/backend/vector/visualizations.md' });
-  });
+  }, !!config.calendar);
 }

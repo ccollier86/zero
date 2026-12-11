@@ -6,7 +6,7 @@ import { parseTimeEntry } from '../models/time-model';
 import { useListChrome } from '../hooks/use-list-chrome';
 import '../styles/time-picker.css';
 
-interface Props { label: 'Start time' | 'End time'; value: number; options: readonly number[]; onChange(minute: number): void; onCommit?(minute: number): void }
+interface Props { label: string; value: number; options: readonly number[]; onChange(minute: number): void; onCommit?(minute: number): void }
 export function TimePicker({ label, value, options, onChange, onCommit }: Props) {
   const [text, setText] = useState(() => Number.isFinite(value) ? formatMinute(value) : '');
   const [opened, setOpened] = useState(false), [touched, setTouched] = useState(false);

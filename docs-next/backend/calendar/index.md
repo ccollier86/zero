@@ -8,7 +8,7 @@ visibility: internal
 system: calendar
 feature: managed-core
 maturity: experimental
-applies_to: ["feature/calendar-backend-foundation; source and memory checks only, not selected for zero-update"]
+applies_to: ["Managed Calendar source and matching installed packages"]
 ---
 
 # Managed calendar core
@@ -16,22 +16,18 @@ applies_to: ["feature/calendar-backend-foundation; source and memory checks only
 [Backend index](../index.md) · [Frontend composition](../../frontend/calendar/index.md) ·
 [Full integration plan](../../_work/calendar-integration-plan.md)
 
-This branch implements one connected core: explicit configuration → Guardian
-admission → private Fabric → atomic multi-resource reservations → native scoped
-server/client APIs → authorized live snapshots → the existing tokenized calendar UI.
-It is **not yet a qualified release**. The November 25 review confirmed main's
-qualified 2.11.1 archive includes the shared scheduling foundation and experimental
-frontend, but not this Calendar backend. Use the installed archive's docs when
-working on an application; do not assume this branch is available through update.
-Read [availability in normal projects](./configuration.md#availability-in-normal-projects)
-before adding Calendar settings to a newly created app. The full-product
-[finish-line ledger](../../_work/calendar-integration-plan.md#finish-line-execution-ledger)
-still requires persisted recurrence, self-booking, actual reminder delivery and
-connected management/clinical completion as well as release qualification.
+Calendar owns bookings. Guardian decides who can act; Fabric stores a private
+file per application or tenant; Jobs and Torrent run opted-in background work.
+A client never selects another tenant or supplies a server command. A page can
+mount the [connected workspace](../../frontend/calendar/index.md) or compose
+the same [facade](./facade.md) into its own UI.
 
 ## Start here
 
-- [Configuration and adoption](./configuration.md): released-versus-branch
+- [Add scheduling to an app](../../guides/calendar.md): profile choice, first setup,
+  connected controls and an end-to-end adoption checklist.
+
+- [Configuration and adoption](./configuration.md): installed-package
   availability, new/existing-project adoption, enable/disable, placement,
   permissions, actor lifecycle and the existing-project boundary.
 - [Facade and booking semantics](./facade.md): resources, grants, appointments,
@@ -51,10 +47,10 @@ connected management/clinical completion as well as release qualification.
   private bindings, exact hold transfer, live names/tombstones and reusable picker.
 - [Weekly working hours](./working-hours.md): finite local-date coverage, explicit
   exceptions, frozen UTC policy snapshots and compatible legacy format handling.
-- [Private integration protocol](./integrations.md): source-atomic intents, bounded
-  Jobs handoff, fixed observation catalog, owner readiness, durable registration
-  controls, bounded native coordinator, fair source wakes, exact Torrent execution
-  proof and observation-only cutoff; not yet activated or a public reminders API.
+- [Recurring visits](./recurrence.md): publication, exceptions, conflicts and recovery.
+- [Self-booking](./self-booking.md): intake, invitation proof and capacity review.
+- [Notifications and operations](./integrations.md): setup, upgrade, rule retirement and Jobs/Torrent.
+- [Offline Doctor](../../cli/doctor/calendar.md): inspect without migrating.
 - [Qualification and remaining gates](./qualification.md): current source review,
   private recurring stop/replacement evidence, completed checks and explicitly
   unexecuted physical/deployment scenarios.
@@ -110,13 +106,16 @@ Directory and location-detail hooks update reactively and retire revoked data.
 Effective policies are explicit; existing static assignments stay all-time until
 replaced. Legacy replacement cannot silently flatten effective policy. See the
 effective location guide above; directory facets alone never establish eligibility.
-The richer demo's filter/management controls are not yet wired to these APIs.
+Use [staff management](../../frontend/calendar/connected-workspace.md) for
+location assignments, filters, grants and working hours.
 
 Appointments and holds can now explicitly bind an in-person location version or
 a phone/video mode. New/relevant changed bookings check current all-resource
 assignment compatibility; retained snapshots preserve historical labels/regions.
 The connected one-off editor includes a native mode/location picker. This does not
-create telehealth connections, check medical eligibility or enable lobby tracking.
+create telehealth connections or check medical eligibility. Optional
+[clinical progress](./lifecycle.md#visit-progress-and-waiting-rooms) records
+staff-reported arrival, including office and virtual waiting rooms.
 
 Versioned appointment types now supply exact duration/buffer defaults and per-resource
 unrestricted/optional/required policies. Typed appointments/holds retain their
@@ -124,15 +123,15 @@ historical catalog generation. New/time-changed bookings and hold confirmation
 freshly check policy; older accepted records are not relabelled or cancelled.
 Catalog and policy editing requires scope management, not provider ownership.
 The connected editor now selects these types and applies exact duration/buffer
-defaults; catalog/resource-policy administration UI remains a later stage.
+defaults; catalog and assignment changes remain separate management actions.
 
 The optional versioned lifecycle policy now supports unconfirmed, completed and
 no-show outcomes in addition to normal confirmation/cancellation. Server-supplied
 actions and required reasons are enforced through both new transitions and the
 legacy cancel API. Completed/no-show are terminal and retain occupancy; only
 cancellation releases reservations. The connected workspace uses native managed
-review/reason dialogs and shows effective outcomes. This is not yet clinical visit
-progress, lobby tracking, arbitrary state machines or automatic workflow delivery.
+review/reason dialogs and shows effective outcomes. Opt into [clinical progress](./lifecycle.md#visit-progress-and-waiting-rooms)
+for check-in, lobby, triage, in-session and attention.
 
 Untyped all-day appointments now have explicit authored LocalDate intervals,
 atomic kind conversion, frozen accepted boundaries and indexed date queries/live
@@ -144,13 +143,10 @@ apply; ordinary management is not exception authority. The connected editor uses
 the existing one mutation owner and private reason confirmation. See the override
 guide for replay, expiry, revocation and storage boundaries.
 
-Recurrence, floating timed dates, automatic working-hours coverage extension,
-public booking proofs/offers, participant invitations,
-clinical visit/lobby/attention state, delivery channels, public self-booking and AI
-adapters remain future stages. Local UI fields/previews do not implement those
-features. In this core, `recurrence`, `reminders` and `selfBooking` must remain false; attempting to
-enable them fails with `CALENDAR_NOT_READY` instead of a partial working feature.
-Native/mobile and API-key calendar admission are not supported yet.
+The basic profile needs no Jobs service. The optional [managed profile](./configuration.md#managed-declaration)
+adds the configured capabilities. Calendar does not infer physical attendance,
+supply a video room, automatically extend working-hours policy, or run AI.
+Native/mobile bearer and API-key scheduling are not supported.
 
 ## Reactive and audit boundaries
 
@@ -180,11 +176,8 @@ values or clinical content. Hold acquired/released/confirmed are distinct facts;
 idle expiry is not an audited transition.
 Logging disabled remains disabled; calendar does not install another logger.
 
-Private effect-reference intents are retained foundations, **not a dispatch
-pipeline**. No Jobs, Torrent, scheduler, provider or AI service is enabled by core
-calendar. A separate private integration protocol now exercises source-owned
-handoff and final observation admission; managed activation, retained-capacity
-operations and real reminder/provider adapters remain gates in the full plan.
+For configured notifications, separate booking, scheduling handoff,
+notification effect and read state. See [delivery and retirement](./integrations.md).
 
 ### Existing storage and retired integration rules
 
@@ -198,8 +191,7 @@ consumers is unchanged unless they opt into this contract.
 
 This checks declared schema and available native invariants, not arbitrary
 migration-created trigger/view equivalence. The same-lease owner and current
-authority checks remain required for each operation. Physical file/WAL/HOT and
-bundled-actor tests have not run under the current storage-integrity hold.
+authority checks remain required for each operation.
 
 An explicitly retired integration rule no longer blocks unrelated appointments
 or revives from stale configuration. Removing an active rule still requires
@@ -208,25 +200,11 @@ retirement and cancellation evidence continue through their original identities.
 An empty rule catalog can therefore support evidence-only recovery without
 pretending removal is retirement. Fresh observation admission separately checks
 the configured policy and native workflow pin; accepted facts keep an independent
-settlement lifetime. These are private native lifecycle contracts, not a public
-reminder capability or a safe-disable certificate.
+settlement lifetime. The [manager view](./integrations.md#manage-rules)
+reports current observations. A green read is not a safe-disable certificate.
 
 ## Qualification boundary
 
-The branch has pure admission, real in-memory ReactiveDB/realm/native writer,
-Guardian service, source-audit, transport, hook and SDK-retirement regression
-checks. Physical coordinator/file seams are explicitly mocked where used.
-These checks do not establish file recovery, actual worker death/restart,
-bundled Linux deployment, managed compliance or real-browser acceptance.
-
-The [November 17 qualification checkpoint](./qualification.md) records lifecycle,
-reconciliation, bounded-index, explicit-window/block and authenticated-hold
-improvements, plus the exact passing test sets and prepared physical fixtures. Those release checks
-remain required. The existing development-volume integrity hold prevents fresh
-heavy builds/actor/browser/package runs; it has not been
-cleared or represented as repaired. No application, production data, public theme,
-retained calendar domain or updater selection was changed for this implementation.
-The additive `003` hold declaration/migration preserves both earlier source
-checksums and declaration generations; memory upgrade checks are not evidence of
-a physical retained-domain upgrade. There is no new native hold UI or public
-self-booking surface, and the hosted demo remains unchanged.
+See the [evidence and remaining gates](./qualification.md) for tested profiles,
+and verify the exact installed package before adoption. The design plan records
+historical checkpoints, not the supported application API.

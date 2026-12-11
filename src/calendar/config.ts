@@ -3,6 +3,9 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { createAuthorizationKernel, type AccessRequirement, type AuthorizationKernel } from '../auth/authorization-kernel';
 import type { NormalizedAuthBehaviorConfig } from '../auth/types';
 import { CalendarError } from './error';
+import { resolveCalendarReminders, type CalendarRemindersConfig } from './reminder-config';
+import { resolveCalendarSelfBooking, type CalendarSelfBookingConfig, type ResolvedCalendarSelfBookingConfig } from './self-booking-config';
+import { normalizeCalendarSeriesHorizonPlanningPolicy, type CalendarSeriesHorizonPlanningPolicy } from './series-horizon-enrollment';
 import { normalizeCalendarTimeZone } from './time';
 import { calendarHash, calendarInteger, calendarRecord, calendarText, calendarValue } from './validation';
 
@@ -32,10 +35,14 @@ export interface CalendarConfig {
   readonly overrides?: false | CalendarOverridesConfig;
   readonly maxActiveDatabases?: number;
   readonly maxDatabaseFiles?: number;
-  /** These capabilities are not implemented. Explicit enablement fails closed, never reports readiness. */
-  readonly recurrence?: false;
-  readonly reminders?: false;
-  readonly selfBooking?: false;
+  readonly recurrence?: boolean | Partial<CalendarSeriesHorizonPlanningPolicy>;
+  readonly reminders?: false | CalendarRemindersConfig;
+  readonly selfBooking?: false | CalendarSelfBookingConfig;
+  /** Installation-only opt-in to upgrade retained, established core 019 owners
+   * before publishing a managed Calendar. Also requires explicit migrate:true. */
+  readonly prepareExisting?: boolean;
+  /** Opt-in visit progress, independent of the appointment's final outcome. */
+  readonly clinical?: boolean;
 }
 
 export interface ResolvedCalendarConfig {
@@ -54,15 +61,17 @@ export interface ResolvedCalendarConfig {
   readonly overrides: false | ResolvedCalendarOverridesConfig;
   readonly maxActiveDatabases: number;
   readonly maxDatabaseFiles: number;
-  readonly recurrence: false;
-  readonly reminders: false;
-  readonly selfBooking: false;
+  readonly recurrence: false | CalendarSeriesHorizonPlanningPolicy;
+  readonly reminders: false | CalendarRemindersConfig;
+  readonly selfBooking: false | ResolvedCalendarSelfBookingConfig;
+  readonly prepareExisting?: true;
+  readonly clinical?: true;
 }
 
 const CONFIG_FIELDS = [
   'rootDirectory', 'timezone', 'createOwn', 'manage', 'maxRangeDays', 'maxPageSize',
   'maxResources', 'maxParticipants', 'participants', 'maxActiveDatabases', 'maxDatabaseFiles',
-  'recurrence', 'reminders', 'selfBooking', 'overrides',
+  'recurrence', 'reminders', 'selfBooking', 'overrides', 'clinical', 'prepareExisting',
 ] as const;
 const ACCESS_FIELDS = [
   'user', 'credentials', 'platformRole', 'tenant', 'scopeRole', 'permission',
@@ -80,8 +89,8 @@ export function resolveCalendarConfig(
   try {
     if (!auth) throw new CalendarError('CALENDAR_CONFIG_INVALID');
     const record = input === true ? {} : calendarRecord(input, CONFIG_FIELDS);
-    // Reject malformed configuration before reporting an unavailable capability.
-    const unsupported = ['recurrence', 'reminders', 'selfBooking'].map(key => requestedCapability(record[key])).some(Boolean);
+    if (record.clinical !== undefined && typeof record.clinical !== 'boolean') throw new CalendarError('CALENDAR_CONFIG_INVALID');
+    if (record.prepareExisting !== undefined && typeof record.prepareExisting !== 'boolean') throw new CalendarError('CALENDAR_CONFIG_INVALID');
     const root = calendarText(projectRoot, 4096);
     if (!isAbsolute(root) || root.trim() !== root) throw new CalendarError('CALENDAR_CONFIG_INVALID');
     const directory = calendarText(record.rootDirectory === undefined ? 'data/zero.calendar' : record.rootDirectory, 4096);
@@ -97,18 +106,31 @@ export function resolveCalendarConfig(
     const manage = admitAccess(record.manage === undefined ? (auth.tenancy.mode === 'multi' ? { permission: 'tenant.members:manage' } : 'admin') : record.manage, kernel, true);
     const timezone = record.timezone === undefined || record.timezone === null ? null : normalizeCalendarTimeZone(record.timezone);
     const maxActiveDatabases = calendarInteger(record.maxActiveDatabases === undefined ? 4 : record.maxActiveDatabases, 1, 64);
+    const participants = admitParticipants(record.participants, kernel);
+    const maxResources = calendarInteger(record.maxResources === undefined ? 16 : record.maxResources, 1, 16);
     const config: ResolvedCalendarConfig = {
       rootDirectory, timezone, readiness: timezone === null ? 'setup-required' : 'configured', createOwn, manage,
       maxRangeDays: calendarInteger(record.maxRangeDays === undefined ? 31 : record.maxRangeDays, 1, 31),
       maxPageSize: calendarInteger(record.maxPageSize === undefined ? 100 : record.maxPageSize, 1, 100),
-      maxResources: calendarInteger(record.maxResources === undefined ? 16 : record.maxResources, 1, 16),
+      maxResources,
       maxParticipants: calendarInteger(record.maxParticipants === undefined ? 100 : record.maxParticipants, 1, 100),
-      participants: admitParticipants(record.participants, kernel),
+      participants,
       overrides: admitOverrides(record.overrides, kernel),
       maxActiveDatabases, maxDatabaseFiles: calendarInteger(record.maxDatabaseFiles === undefined ? 1000 : record.maxDatabaseFiles, maxActiveDatabases, 10_000),
-      recurrence: false, reminders: false, selfBooking: false,
+      recurrence: record.recurrence === undefined || record.recurrence === false ? false
+        : normalizeCalendarSeriesHorizonPlanningPolicy({ ...defaultCalendarHorizonPolicy,
+          ...(record.recurrence === true ? {} : calendarRecord(record.recurrence, ['leadMs', 'windowDays', 'ttlMs', 'retryMs'])) }),
+      reminders: resolveCalendarReminders(record.reminders),
+      selfBooking: resolveCalendarSelfBooking(record.selfBooking, { maxResources, participants, tenancy: auth.tenancy.mode }),
+      ...(record.clinical ? { clinical: true } : {}),
+      ...(record.prepareExisting ? { prepareExisting: true } : {}),
     };
-    if (unsupported) throw new CalendarError('CALENDAR_NOT_READY');
+    if (config.prepareExisting && !calendarUsesManagedRealm(config)) throw new CalendarError('CALENDAR_CONFIG_INVALID');
+    if (config.reminders && config.reminders.rules.some(rule => rule.channel === 'email')
+      && (!auth.userProfile.enabled || !auth.userProfile.contacts.enabled)) throw new CalendarError('CALENDAR_NOT_READY');
+    if (calendarUsesManagedRealm(config) && !timezone || config.reminders && config.reminders.mode === 'active' && !participants) {
+      throw new CalendarError('CALENDAR_NOT_READY');
+    }
     return Object.freeze(config);
   } catch (error) {
     if (error instanceof CalendarError && error.code === 'CALENDAR_NOT_READY') throw error;
@@ -167,12 +189,9 @@ function admitAccess(input: unknown, kernel: AuthorizationKernel, management: bo
   return deepFreeze(requirement);
 }
 
-function requestedCapability(value: unknown): boolean {
-  if (value === undefined || value === false) return false;
-  if (value === true) return true;
-  calendarRecord(value);
-  calendarValue(value);
-  return true;
+export const defaultCalendarHorizonPolicy = Object.freeze({ leadMs: 7 * 86400000, windowDays: 28, ttlMs: 3600000, retryMs: 30000 });
+export function calendarUsesManagedRealm(config: ResolvedCalendarConfig | false): boolean {
+  return !!config && !!(config.recurrence || config.reminders || config.selfBooking || config.clinical);
 }
 
 function deepFreeze<T>(value: T): T {

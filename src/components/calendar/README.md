@@ -43,12 +43,16 @@ import { ConnectedCalendarWorkspace } from '@zero/framework/calendar';
 ```
 
 Use existing App/ClientProvider and native modal/tooltip providers. The connected
-core supports real resources, current authorized live data and controlled
-one-off creation/reschedule/lifecycle transitions and participant replacement. Its supported-field editor is separate from
+core supports real resources, current authorized live data, geographic filtering,
+one-off creation/reschedule/lifecycle transitions and participant replacement.
+The staff management route (`initialPanel="management"`) uses current capabilities
+and grants for catalogs, working hours, location assignments, access, type and
+status policies. Select manageable calendars on the schedule to block time.
+The supported-field editor is separate from
 the richer synchronous `AppointmentEditor` below; unsupported fields are clearly
 unavailable, not silently dropped. Exact-instant records that do not fit the
-existing grid remain accessible in a companion list. Server API and UI resource
-administration are different capabilities; optional setup navigation is app-owned.
+existing grid remain accessible in a companion list. Optional external setup
+navigation remains app-owned.
 
 Untyped all-day appointments use their own authored-date query/watch and display
 lanes, not midnight timed events. The connected rich editor preserves accepted
@@ -57,8 +61,15 @@ conversion. Native civil date fields reuse Zero Calendar/Popover/Input. See the
 [all-day guide](../../../docs-next/backend/calendar/all-day.md) for exclusive-end
 semantics, API contracts and the separate physical/release qualification gates.
 
-Do not infer that the full integration plan, recurring appointments, working
-hours, invitations, reminders, public booking or clinical workflows are finished.
+When enabled, staff can review visit progress and lobby changes independently
+of outcomes, create timed series, check publication and change one occurrence.
+On supporting servers, Series actions can review a replacement from a selected
+unstarted occurrence onward or across all unstarted occurrences. Managers choose
+a fresh repeat rule and explicitly opt in to replace exceptions. Earlier history
+is retained. Published replacement visits receive new identities.
+Booking review and reminder operations have separate private management panels.
+See the [staff guide](../../../docs-next/frontend/calendar/connected-workspace.md)
+and [booking guide](../../../docs-next/frontend/calendar/booking.md) for exact limits.
 No site-wide theme switch or automatic provider configuration occurs.
 
 ## Organization
@@ -238,8 +249,8 @@ The feature branch now has a separately documented managed backend; the list bel
 describes the standalone recovered UI, not the connected core. See
 [`docs-next/backend/calendar/index.md`](../../../docs-next/backend/calendar/index.md)
 for the exact branch/release boundary. The connected workspace now uses server
-transition discovery and a native managed review/reason dialog, while clinical
-visit progress and lobby fields in the recovered UI remain local-only.
+transition discovery and native managed review/reason dialogs. The standalone
+recovered UI's local clinical controls do not issue these commands.
 
 The connected one-off editor also composes `CalendarVisitFields` over the native
 mode select and authorized paged location picker. It persists visit identity through
@@ -247,9 +258,9 @@ the calendar facade, keeps accepted source history distinct from unsubmitted
 catalog choices, and never turns a video mode into a provider connection. The
 standalone recovered editor retains its independent local composition contract.
 
-No calendar Fabric database, Guardian policy, booking transaction/hold,
+The recovered standalone UI has no calendar Fabric database, Guardian policy, booking transaction/hold,
 cross-worker conflict arbitration, durable recurrence, timezone/DST engine,
 invitations, reminders, workflow triggers, external calendar sync or telehealth
-provider is wired here. Booking results are local synthetic appointments only.
+provider wiring. Its preview bookings are local synthetic appointments only.
 A resource timeline/Gantt view is still a separate future view. UI scope choices
 do not grant access. Those backend contracts will be planned together after UI review.

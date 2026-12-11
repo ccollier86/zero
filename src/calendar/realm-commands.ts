@@ -1,4 +1,5 @@
 /** Short synchronous tracked commands. SQLite owns all-resource conflict decisions and rollback. */
+import { clearCalendarArrival } from './clinical';
 import type { DatabaseWriteCommandContext } from '../databases/database-realm';
 import type { CalendarActor, CalendarAppointmentTypeSnapshot, CalendarCommandReceipt, CalendarGrant, CalendarParticipantReference, CalendarVisitInput } from './contracts';
 import { CalendarError, calendarCommand } from './error';
@@ -119,23 +120,30 @@ export function commitCalendarAppointment(context: DatabaseWriteCommandContext, 
     const resource = calendarResource(context, actor, resourceId); requireCalendarRight(context, actor, resource, 'book');
     if (!resource.active) throw new CalendarError('CALENDAR_FORBIDDEN');
   }
-  const { visit } = admitCalendarBookingCandidate(context, actor.scopeId,
+  persistAuthorizedCalendarAppointment(context, actor.scopeId, actor.userId, id, title, resourceIds, interval, options, actor);
+}
+/** Private writer only, after either full object rights or the signed one-slot
+ * booking policy decision. No grant or override is inferred from attribution. */
+export function persistAuthorizedCalendarAppointment(context: DatabaseWriteCommandContext, scopeId: string, createdBy: string, id: string,
+  title: string, resourceIds: readonly string[], interval: CalendarTimedInterval, options?: Parameters<typeof commitCalendarAppointment>[6],
+  overrideActor?: CalendarActor): void {
+  const { visit } = admitCalendarBookingCandidate(context, scopeId,
     { resourceIds, interval, appointmentType: options?.appointmentType, visit: options?.visit },
     { type: true, visit: true, availabilityResourceIds: resourceIds,
       occupancy: { except: options?.exceptHoldId === undefined ? undefined : { kind: 'hold', id: options.exceptHoldId }, now: options?.now } }, options?.overrideAllowance);
   calendarBudget(context, 'appointments');
-  const change = context.db.createStrict('calendar_appointments', { id, scope_id: actor.scopeId, title,
-    ...(options?.timeFact ? calendarAppointmentTimeFields(options.timeFact) : intervalFields(interval)), status: 'confirmed', revision: 1, created_by: actor.userId });
-  if (options?.appointmentType) bindCalendarAppointmentType(context, actor.scopeId, id, 1, options.appointmentType);
-  if (visit) bindCalendarAppointmentVisit(context, actor.scopeId, id, 1, visit);
-  if (options?.participants !== undefined) bindCalendarAppointmentParticipants(context, actor.scopeId, id, 1, options.participants);
-  for (const resourceId of resourceIds) context.db.createStrict('_calendar_reservations', { id: reservationId(actor.scopeId, id, resourceId), scope_id: actor.scopeId,
+  const change = context.db.createStrict('calendar_appointments', { id, scope_id: scopeId, title,
+    ...(options?.timeFact ? calendarAppointmentTimeFields(options.timeFact) : intervalFields(interval)), status: 'confirmed', revision: 1, created_by: createdBy });
+  if (options?.appointmentType) bindCalendarAppointmentType(context, scopeId, id, 1, options.appointmentType);
+  if (visit) bindCalendarAppointmentVisit(context, scopeId, id, 1, visit);
+  if (options?.participants !== undefined) bindCalendarAppointmentParticipants(context, scopeId, id, 1, options.participants);
+  for (const resourceId of resourceIds) context.db.createStrict('_calendar_reservations', { id: reservationId(scopeId, id, resourceId), scope_id: scopeId,
     appointment_id: id, resource_id: resourceId, occupied_start_ms: interval.occupiedStartMs, occupied_end_ms: interval.occupiedEndMs, active: 1 });
-  replaceCalendarAppointmentResourceCurrent(context, actor.scopeId, id, 1, resourceIds);
-  if (options?.timeFact) bindCalendarAppointmentTime(context, actor.scopeId, id, 1, options.timeFact);
+  replaceCalendarAppointmentResourceCurrent(context, scopeId, id, 1, resourceIds);
+  if (options?.timeFact) bindCalendarAppointmentTime(context, scopeId, id, 1, options.timeFact);
   if (options?.overrideAllowance) {
-    if (!options.overrideRequestId || options.exceptHoldId !== undefined) throw new CalendarError('CALENDAR_STATE_INVALID');
-    finishCalendarAppointmentOverride(context, actor, options.overrideRequestId, id, 1);
+    if (!overrideActor || !options.overrideRequestId || options.exceptHoldId !== undefined) throw new CalendarError('CALENDAR_STATE_INVALID');
+    finishCalendarAppointmentOverride(context, overrideActor, options.overrideRequestId, id, 1);
   }
   appendCalendarSemanticAudit(context, 'appointment.created', change, { revision: 1, resourceCount: resourceIds.length, status: 'confirmed', ...(visit ? { visitMode: visit.mode } : {}),
     ...(options?.participants !== undefined ? { participantCount: options.participants.length } : {}),
@@ -179,6 +187,7 @@ export function rescheduleCalendarAppointment(context: DatabaseWriteCommandConte
       const revision = nextCalendarRevision(row.revision), change = context.db.update('calendar_appointments', row.id, { ...intervalFields(interval), revision });
       if (typeChanged) bindCalendarAppointmentType(context, actor.scopeId, row.id, revision, typeRef);
       if (visitChanged) bindCalendarAppointmentVisit(context, actor.scopeId, row.id, revision, visitRef);
+      if (visitChanged || interval.startMs !== row.start_ms) clearCalendarArrival(context, row.id);
       for (const id of resourceIds) context.db.update('_calendar_reservations', reservationId(actor.scopeId, row.id, id), { occupied_start_ms: interval.occupiedStartMs, occupied_end_ms: interval.occupiedEndMs });
       if (row.time_kind !== undefined) bindCalendarAppointmentTime(context, actor.scopeId, row.id, revision, { kind: 'timed-v1', interval });
       appendCalendarSemanticAudit(context, 'appointment.rescheduled', change, { revision, resourceCount: resourceIds.length, status: effectiveCalendarAppointmentStatus(context, row),

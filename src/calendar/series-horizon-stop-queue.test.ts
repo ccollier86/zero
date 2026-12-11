@@ -84,7 +84,7 @@ test('028 projects the original stop in the same transaction and only advances b
       refuseAudit = false;
       const receipt = stop(), { receiptId, acceptedAtMs } = receipt;
       const pending = { seriesId, runId, receiptId, state: 'pending', revision: 1, attempts: 0, nextAtMs: acceptedAtMs,
-        calendar: 'unobserved', jobs: 'unobserved', reviewReason: null, physicalSettlement: 'unverified', retry: 'not-approved' };
+        calendar: 'unobserved', jobs: 'unobserved', reviewReason: null, physicalSettlement: 'unverified', retry: 'not-approved' } as const;
       expect(fetch()).toEqual(pending);
       expect(stop()).toEqual(receipt);
       expect(fetch()).toEqual(pending);
@@ -107,13 +107,13 @@ test('028 projects the original stop in the same transaction and only advances b
       expect(() => signed(settleCommand, { ...first, nextAtMs: null })).toThrow(expect.objectContaining({ code: 'CALENDAR_REVISION_CONFLICT' }));
       expect(() => signed(settleCommand, { ...first, calendar: 'aborted' })).toThrow(expect.objectContaining({ code: 'CALENDAR_REVISION_CONFLICT' }));
       expect(() => signed(settleCommand, { ...first, physicalSettlement: 'verified' })).toThrow(expect.objectContaining({ code: 'CALENDAR_INPUT_INVALID' }));
-      const deferred = { ...pending, revision: 2, attempts: 1, calendar: 'not-started', nextAtMs: acceptedAtMs + 1 };
+      const deferred = { ...pending, revision: 2, attempts: 1, calendar: 'not-started', nextAtMs: acceptedAtMs + 1 } as const;
       expect(signed(settleCommand, first)).toEqual(deferred);
       expect(signed(settleCommand, first)).toEqual(deferred);
       expect(() => signed(settleCommand, { ...first, nextAtMs: acceptedAtMs + 2 })).toThrow(expect.objectContaining({ code: 'CALENDAR_REVISION_CONFLICT' }));
       expect(query({ kind: 'next' })).toBe(acceptedAtMs + 1);
       const second = { ...first, expectedRevision: 2, calendar: 'unobserved', jobs: 'observed', nextAtMs: null };
-      const review = { ...deferred, revision: 3, attempts: 2, jobs: 'observed', state: 'review', nextAtMs: null, reviewReason: 'physical-unverified' };
+      const review = { ...deferred, revision: 3, attempts: 2, jobs: 'observed', state: 'review', nextAtMs: null, reviewReason: 'physical-unverified' } as const;
       expect(signed(settleCommand, second)).toEqual(review);
       expect(signed(settleCommand, second)).toEqual(review);
       expect(fetch()).toEqual(review);

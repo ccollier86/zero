@@ -66,6 +66,10 @@ export function readCalendarIntegrationNextWake(context: DatabaseReadQueryContex
   const { owner } = owned(context, input, []), now = integrationTime(calendarNow());
   let earliest: number | null = null;
   const include = (at: number | undefined) => { if (at !== undefined) earliest = Math.min(earliest ?? Infinity, Math.max(now, integrationTime(at))); };
+  if (context.database.query("SELECT 1 FROM _calendar_usage WHERE id='nativeReminderEffectIntents'").get()) {
+    include(context.database.query<{ next_attempt_ms: number }>(`SELECT next_attempt_ms FROM _calendar_reminder_pending
+      WHERE scope_id=? AND next_attempt_ms IS NOT NULL ORDER BY next_attempt_ms,id LIMIT 1`).get(owner.scopeId)?.next_attempt_ms);
+  }
   for (const state of ['pending', 'unknown', 'blocked', 'accepted']) {
     include(context.database.query<{ next_attempt_ms: number }>(`SELECT next_attempt_ms FROM _calendar_integration_dispatch
       WHERE scope_id=? AND claim_nonce IS NULL AND state=? ORDER BY next_attempt_ms,id LIMIT 1`).get(owner.scopeId, state)?.next_attempt_ms);

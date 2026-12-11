@@ -79,6 +79,30 @@ async function withHttp(run: (input: HttpFixture) => Promise<void>, config: Cale
   }
 }
 
+test('resource grants HTTP/SDK read is explicit, revisioned and manager-only, including after a live revocation', async () => {
+  await withHttp(async ({ fixture, register, client }) => {
+    const owner = await register('rights'), api = client(owner.accessToken), scope = fixture.session(owner.user.userId).scope;
+    const delegated = await register('delegate'), other = client(delegated.accessToken), userId = delegated.user.userId;
+    const { id } = await api.resources.create({ label: 'PRIVATE_RESOURCE', kind: 'person', timeZone: 'UTC' }, { idempotencyKey: 'resource' });
+    const seq = fixture.sourceSequence(scope);
+    expect(await api.resources.getGrants(id, owner.user.userId)).toEqual({ resourceId: id, userId: owner.user.userId, resourceRevision: 1, grants: [] });
+    await readRefusal(other.resources.getGrants(id, userId), 'CALENDAR_NOT_FOUND', 404);
+    expect(fixture.sourceSequence(scope)).toBe(seq);
+    await api.resources.setGrants(id, userId, ['manage'], { idempotencyKey: 'delegate', expectedRevision: 1 });
+    const views: unknown[] = [], errors: unknown[] = [];
+    const stop = other.resources.watchGrants(id, userId, value => views.push(value), { onError: error => errors.push(error) });
+    try {
+      await eventuallyCalendar(() => views.length === 1);
+      expect(views[0]).toEqual({ resourceId: id, userId, resourceRevision: 2, grants: ['manage'] });
+      await api.resources.setGrants(id, userId, ['details', 'book'], { idempotencyKey: 'remove-manager', expectedRevision: 2 });
+      await eventuallyCalendar(() => errors.length > 0);
+      expect(views).toHaveLength(1);
+      expect(await api.resources.getGrants(id, userId)).toEqual({ resourceId: id, userId, resourceRevision: 3, grants: ['details', 'book'] });
+      await readRefusal(other.resources.getGrants(id, userId), 'CALENDAR_NOT_FOUND', 404);
+    } finally { stop(); }
+  }, {});
+}, 15_000);
+
 test('native HTTP/SDK readonly review has zero writes, then same-key create/update commits one sealed ordinary outcome', async () => {
   await withHttp(async ({ fixture, register, client }) => {
     const owner = await register('workflow'), api = client(owner.accessToken), scope = fixture.session(owner.user.userId).scope;

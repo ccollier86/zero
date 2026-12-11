@@ -8,6 +8,9 @@
  * command/query names. Handler bodies do not participate in realm fingerprints.
  * Never accept an arbitrary retained fingerprint or rewrite old policy history.
  */
+/** Current core (not historical there). Extended owners may reconcile
+ * observation policies installed against this exact prior core. */
+export const CALENDAR_CORE_019_FINGERPRINT = 'sha256:9b8f49551bae978b0e97e6e9607d82abda6b0a5ad9e46d626bc9adf724930959';
 export const CALENDAR_INTEGRATION_HISTORICAL_REALMS = Object.freeze([
   Object.freeze({ version: '010', fingerprint: 'sha256:5e457eaab736c993801330867484a05246dc0d173abf911011f79765e7804abe' }),
   Object.freeze({ version: '011', fingerprint: 'sha256:4ca69377a6f4759fab3aae55304413255c837fd5de21f01fd19f91186943ebee' }),

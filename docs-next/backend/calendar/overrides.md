@@ -15,7 +15,6 @@ maturity: experimental
 [Calendar index](./index.md) · [Facade](./facade.md) ·
 [Connected UI](../../frontend/calendar/connected-workspace.md) · [Qualification](./qualification.md)
 
-This is **unreleased feature-branch source**, not an updater-selected archive.
 An exception is an explicitly reviewed scheduling decision, not a generic force
 flag. Only manual one-off appointment create and atomic rich update support the
 closed `appointment-overlap` category. Ordinary writes keep their existing fast

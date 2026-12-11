@@ -3,14 +3,14 @@ export { useCalendarResources, useCalendarAppointment, useCalendarAppointments, 
 export { useCalendarAppointmentTypes, useCalendarAppointmentType, useCalendarResourceTypes } from '../../client/calendar-hooks';
 export { useCalendarLifecycle, useCalendarAppointmentTransitions } from '../../client/calendar-hooks';
 export { useCalendarCapabilities } from '../../client/calendar-hooks';
-export { useCalendarOverrideGrant } from '../../client/calendar-hooks';
+export { useCalendarOverrideGrant, useCalendarResourceGrants } from '../../client/calendar-hooks';
 export { useCalendarAvailabilityPolicy } from '../../client/calendar-hooks';
 export { useCalendarParticipantDirectory, useCalendarAppointmentParticipants, useCalendarHoldParticipants } from '../../client/calendar-hooks';
 export type { CalendarReadResult, UseCalendarAppointmentsResult } from '../../client/calendar-hooks';
 export type { CalendarClient } from '../../client/calendar-client';
 export { CalendarMutationError, CalendarReadError } from '../../client/calendar-mutation';
 export type { CalendarOperationOutcome } from '../../client/calendar-mutation';
-export type { CalendarResourceKind, CalendarResourceView, CalendarResourceInput, CalendarGrant,
+export type { CalendarResourceKind, CalendarResourceView, CalendarResourceInput, CalendarGrant, CalendarResourceGrantsView,
   CalendarCapabilities,
   CalendarAppointmentOverride, CalendarOverrideReview, CalendarOverrideGrantInput, CalendarOverrideGrantView,
   CalendarAppointmentRequestOptions, CalendarAppointmentControlOptions,
@@ -33,3 +33,10 @@ export type { CalendarResourceKind, CalendarResourceView, CalendarResourceInput,
   CalendarRangeQuery, CalendarRequestOptions, CalendarControlOptions, CalendarReadOptions,
   CalendarResourcePageQuery, CalendarResourcePage, CalendarAppointmentPage, CalendarBusyPage,
   CalendarWatchUpdate, CalendarWatchOptions, ScopedCalendar } from '../../../calendar/contracts';
+export { useCalendarBlocks } from '../../client/calendar-hooks';
+
+export type * from '../../../calendar/clinical-contracts';
+export type * from '../../../calendar/operations-contracts';
+export type * from '../../../calendar/self-booking-contracts';
+export { createCalendarPublicBookingClient } from '../../client/self-booking-client';
+export type * from '../../../calendar/series-api';

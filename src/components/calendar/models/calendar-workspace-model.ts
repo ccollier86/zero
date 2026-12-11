@@ -1,11 +1,12 @@
 /** Pure display adapter for authoritative timed core records. Never interprets the browser's timezone as scheduling authority. */
-import type { CalendarAppointmentView, CalendarCommandReceipt, CalendarRangeQuery, CalendarResourceView, CalendarLocationSnapshot, CalendarVisitMode,
+import type { CalendarAppointmentView, CalendarBlockView, CalendarCommandReceipt, CalendarRangeQuery, CalendarResourceView, CalendarLocationSnapshot, CalendarVisitMode,
   CalendarAppointmentTypeSnapshot, CalendarParticipantReference } from '../../../calendar/contracts';
 import type { CalendarResource, ScheduleEvent } from '../types';
 import type { CalendarViewMode } from '../recovered/calendar/types/calendar-view-mode';
 import { dateKey } from './calendar-date';
 import { calendarLocalDate } from './calendar-local-date';
 import { monthDates, weekDates } from './calendar-model';
+import { appointmentColors } from './appointment-presentation';
 const DAY_MS = 86400_000;
 const isDay = (value: string) => calendarLocalDate(value) !== null;
 export interface CalendarCoreDraft { resourceId: string; title: string; date: string; start: number; end: number;
@@ -76,17 +77,26 @@ export function calendarCoreDraftInterval(draft: CalendarCoreDraft, timeZone: st
   if (start.length !== 1 || end.length !== 1) return { error: 'This local time occurs twice in the scheduling timezone. Choose an unambiguous time; no offset is guessed.' };
   return { startAt: start[0]!, endAt: end[0]! };
 }
-export interface CalendarWorkspaceProjection {
+export interface CalendarWorkspaceProjection<T = CalendarAppointmentView> {
   readonly events: readonly ScheduleEvent[];
-  readonly sourceByEventId: ReadonlyMap<string, CalendarAppointmentView>;
+  readonly sourceByEventId: ReadonlyMap<string, T>;
   /** Records not fully representable by the existing 7 AM–7 PM grid, preserved in a real-instant companion list. */
-  readonly supplemental: readonly CalendarAppointmentView[];
+  readonly supplemental: readonly T[];
 }
 export function projectCalendarAppointments(records: readonly CalendarAppointmentView[], resourceIds: readonly string[], days: readonly string[], timeZone: string, view: CalendarViewMode): CalendarWorkspaceProjection {
-  const events: ScheduleEvent[] = [], sourceByEventId = new Map<string, CalendarAppointmentView>(), supplemental = new Map<string, CalendarAppointmentView>();
+  return projectTimed(records, resourceIds, days, timeZone, view);
+}
+export function projectCalendarBlocks(records: readonly CalendarBlockView[], resourceIds: readonly string[], days: readonly string[], timeZone: string, view: CalendarViewMode): CalendarWorkspaceProjection<CalendarBlockView> {
+  return projectTimed(records.filter(row => row.status === 'active'), resourceIds, days, timeZone, view);
+}
+function projectTimed<T extends CalendarAppointmentView | CalendarBlockView>(records: readonly T[], resourceIds: readonly string[], days: readonly string[], timeZone: string, view: CalendarViewMode): CalendarWorkspaceProjection<T> {
+  const events: ScheduleEvent[] = [], sourceByEventId = new Map<string, T>(), supplemental = new Map<string, T>();
   const first = days[0], last = days.at(-1); if (!first || !last) return { events, sourceByEventId, supplemental: [] };
   for (const source of records) {
-    if (source.interval) continue; // LocalDate authority has a dedicated projection, never midnight minute geometry.
+    const appointment = asAppointment(source);
+    if (appointment?.interval) continue; // LocalDate authority has a dedicated projection, never midnight minute geometry.
+    const visit = appointment?.visit, clinical = appointment?.clinical;
+    const color = appointmentColors.find(key => key === appointment?.appointmentType?.colorKey);
     const start = calendarZonedParts(source.startAt, timeZone), end = calendarZonedParts(source.endAt, timeZone);
     if (start.date > last || end.date < first || end.date === first && end.minute === 0 && end.second === 0) continue;
     const admitted = source.resourceIds.filter(id => resourceIds.includes(id)); if (!admitted.length) continue;
@@ -101,16 +111,21 @@ export function projectCalendarAppointments(records: readonly CalendarAppointmen
       if (grid && (from < 420 || to > 1140)) { supplemental.set(source.id, source); continue; }
       if (visibleStart >= visibleEnd) continue;
       for (const resourceId of admitted) {
-        const id = JSON.stringify([source.id, resourceId, day]); sourceByEventId.set(id, source);
+        const id = JSON.stringify(appointment ? [source.id, resourceId, day] : ['block', source.id, resourceId, day]); sourceByEventId.set(id, source);
         events.push({ id, resourceId, date: day, title: source.title, titleMode: 'custom', start: visibleStart, end: visibleEnd,
-          kind: 'appointment', status: source.lifecycle?.status ?? source.status,
-          location: source.visit?.mode === 'in-person' ? 'In-person' : source.visit?.mode === 'video' ? 'Telehealth' : source.visit?.mode === 'phone' ? 'Phone' : 'Unspecified',
+          kind: appointment ? 'appointment' : 'block', status: appointment?.lifecycle?.status ?? appointment?.status ?? 'confirmed',
+          location: visit?.mode === 'in-person' ? 'In-person' : visit?.mode === 'video' ? 'Telehealth' : visit?.mode === 'phone' ? 'Phone' : 'Unspecified',
+          ...(clinical ? { visit: { stage: clinical.stage, waitingRoom: clinical.waitingRoom, arrivedAt: clinical.arrivedAt ? Date.parse(clinical.arrivedAt) : null } } : {}),
+          ...(clinical || color ? { appearance: { attention: clinical?.attention ?? 'none', color: color ?? 'automatic' } } : {}),
           notes: '', patientId: null, attendees: [],
           visitType: null, customVisitType: '', recurrence: null, reminder: null, sendReminder: false });
       }
     }
   }
   return { events, sourceByEventId, supplemental: [...supplemental.values()] };
+}
+function asAppointment(source: CalendarAppointmentView | CalendarBlockView): CalendarAppointmentView | null {
+  return 'bufferBeforeMinutes' in source ? source : null;
 }
 /** One draft opening owns one submitted revision and key. New typing, late receipts and replaced openings cannot close a newer draft. */
 export class CalendarDraftReceiptFence {
@@ -137,7 +152,10 @@ export interface CalendarPendingRequest {
 export function calendarPendingReceiptMatches(request: CalendarPendingRequest, receipt: CalendarCommandReceipt): boolean {
   if (request.key !== receipt.requestId || request.operation !== receipt.operation || request.id !== undefined && request.id !== receipt.id
     || !Number.isSafeInteger(receipt.revision) || receipt.revision < 1 || typeof receipt.changed !== 'boolean') return false;
-  if (request.operation === 'appointment.created') return receipt.revision === 1 && receipt.changed;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(receipt.id)) return false;
+  if (['appointment.created', 'resource.created', 'location.created', 'type.created', 'block.created'].includes(request.operation)) {
+    return request.expectedRevision === undefined && receipt.revision === 1 && receipt.changed;
+  }
   return request.id !== undefined && request.id.length > 0 && request.expectedRevision !== undefined && Number.isSafeInteger(request.expectedRevision) && request.expectedRevision >= 1
     && receipt.revision === request.expectedRevision + (receipt.changed ? 1 : 0)
     && (request.operation !== 'appointment.transitioned' || receipt.changed);

@@ -14,7 +14,7 @@ maturity: experimental
 
 [Calendar index](./index.md) · [Facade](./facade.md) · [Qualification](./qualification.md)
 
-Feature-branch source, not a released calendar service. Use this contract for
+Use this contract for
 confirmation/outcome changes, not a replacement clinical chart or a notification
 engine. Visit progress, office/telehealth arrival, attention shading and online
 presence are separate facts and are not inferred by a lifecycle change.
@@ -137,11 +137,34 @@ The native connected workspace uses Zero's modal manager, server-supplied action
 an explicit reason form and receipt reconciliation. Newer typing is not erased by
 an older acknowledgment, and retired owners cannot close a newly opened dialog.
 
-## Not enabled by this feature
+## Visit progress and waiting rooms
 
-No automatic email, AI, reminders or provider calls run from a transition. Opaque
-source effect references are groundwork, not a completed Jobs/Torrent dispatcher.
-No visit stage, lobby membership, attendance, custom workflow, participant RSVP,
-medical judgment or terminal-outcome correction is implied. See the qualification
-guide for the distinction between memory checks and pending physical/browser/
-deployment acceptance.
+Enable `calendar.clinical: true` with the [managed profile](./configuration.md#managed-declaration).
+The default is off. A lifecycle outcome is distinct from a service stage.
+Read the current transitions and use the revision of the displayed detail:
+
+```ts
+const options = await calendar.appointments.transitions(visit.id);
+if (options.clinical?.stages.includes('checked-in')) {
+  const receipt = await calendar.appointments.setClinical(visit.id, {
+    policyRevision: options.policyRevision,
+    stage: 'checked-in', waitingRoom: 'none', attention: 'none',
+  }, { expectedRevision: visit.revision, idempotencyKey: intentKey });
+  // Re-read the accepted revision; never replay a lost answer under a fresh key.
+}
+```
+
+A manager can use `scheduled`, `checked-in`, `waiting`, `triage` or `in-session`
+on an eligible one-off visit. Only `waiting` carries a room, and that room
+must match the current visit: `office` for in-person, `virtual` for video.
+Phone and unspecified visits cannot enter a room. Attention is independent:
+`none`, `needs-review`, `missing-details` or `running-late`. Keep a reason short
+and operational; a private calendar is not a medical chart. A check-in time
+is a recorded staff action, not a patient-location or attendance guarantee.
+Changing the start, visit binding or participant list clears the previous
+arrival and live attention state. A title-only edit does not. Terminal visits
+do not appear in a lobby and cannot enter a new stage. Reconcile unknown outcomes
+against the original receipt. Busy-only viewers get no clinical data.
+
+Lifecycle alone does not call an email provider, run AI or infer attendance
+from presence. Configure [native reminders](./integrations.md) separately.

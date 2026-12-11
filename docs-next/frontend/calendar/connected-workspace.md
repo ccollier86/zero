@@ -10,27 +10,82 @@ feature: connected-workspace
 maturity: experimental
 ---
 
-# Connected one-off calendar workspace
+# Connected staff calendar and management
 
 [Calendar UI index](./index.md) · [Backend facade](../../backend/calendar/facade.md) ·
 [Native participants](../../backend/calendar/participants.md) · [Qualification](../../backend/calendar/qualification.md)
 
-This documents **unreleased feature-branch source**. The selected Zero 2.11.0
-archive and the approved hosted local-state demo are unchanged. The source UI
-now composes real timed/all-day one-off booking, types, visits, lifecycle and account participants;
-it is not a completed recurring/clinical/public scheduling product.
+The connected workspace is separate from the hosted local-state demo. It
+uses native Calendar reads, commands and reconciliation. No preview account,
+fallback booking store or synthetic appointments are loaded into this workspace.
 
 ```tsx
 import { ConnectedCalendarWorkspace } from '@zero/framework/calendar';
 
 <ConnectedCalendarWorkspace displayTimeZone="America/New_York" />
 // Optional presentation opt-out: participants={false}. This changes no permissions.
+// A management route can request initialPanel="management" on this same component.
 ```
 
 Use the existing Client/AppProvider and native modal/tooltip providers. The
 workspace neither installs providers nor changes data topology or site themes.
 Its calendar/resource catalog, appointments and overlays use the current admitted
 Guardian scope; browser-auth replacement retires their subscriptions and owners.
+
+## Staff schedule and setup
+
+Choose a date and explicitly check calendars. Day and list use the selected set;
+week and month use the focused calendar. Day headers and the time gutter stay
+pinned while the columns scroll. Appointments outside the representable grid
+remain available separately. **Locations and regions** filters the authorized
+calendar catalog, not visit eligibility. Changing page or filters clears the
+selection. An empty result means no matches; it never falls back to all calendars.
+If a selected facet disappears, review or clear it. Do not assume a truncated
+page represents the complete schedule or that an empty slot is bookable.
+
+Choose **Manage**, or request `initialPanel="management"` when routing to setup.
+The visible actions depend on current discovery and individual resource rights.
+
+- Create a calendar with an explicit scheduling zone. Scope managers can also
+  create rooms and equipment, maintain location and appointment type catalogs,
+  set the type policy and configure confirmation/outcome reason requirements.
+- For a manageable calendar, replace working hours, assign locations (including
+  effective UTC intervals on supporting servers), or look up a specific Guardian
+  account ID. **Replace grants** loads that account's direct grants. Confirm the
+  complete replacement; an empty set revokes those grants, not owner or scope
+  rights. Overlap exception grants are separately controlled.
+- On the schedule, **Block time** reserves a timed interval on selected managed
+  calendars. Open a block to move or cancel it. A block is not a visit.
+- Enabled managers can review [booking requests](./booking.md) or inspect
+  reminder operations. Those panels use their own proof and receipt contracts,
+  not appointment acknowledgments. Reminder policy is not a per-visit send action.
+
+## Visit progress and recurrence
+
+Open an appointment's details to review current confirmation/outcome choices
+or, when clinical progress is enabled and admitted, **Review visit progress**.
+The server controls available stages, attention, lobby and reason requirements.
+Office waiting is limited to in-person visits and virtual waiting to video;
+other stages clear the lobby. Arrival and progress are distinct from presence.
+The review must match the original appointment and current policy revision.
+
+When `manage` and `recurrence` are enabled, select Repeat in a new timed
+appointment and **Review series**. The submitted intent uses local start,
+scheduling timezone, repeated-time choice, exact elapsed duration, rule and
+template. A preparing plan is not a booking. Check the original plan's publication;
+only published occurrences reserve time. An unknown response keeps the original
+request identity. Existing series children use **Change this occurrence** for
+an individual replacement or cancellation, not the one-off editor. Replacement
+preserves assignments and requires current participant bindings where enabled.
+`onOpenSeries` can override this navigation. Managers can also refresh the
+observed extension progress through `series.horizons.get`. Its through date is
+exclusive; progress is not evidence of availability or future bookings.
+To replace visits starting at a selected occurrence or all unstarted visits,
+review the affected count, choose a new repeat rule and confirm the new IDs.
+Moved or cancelled visits require a separate explicit decision. Earlier visits
+and the original template's resource and participant assignments are preserved.
+See [series changes](../../backend/calendar/recurrence.md#replace-future-visits-without-rewriting-history).
+All-day series and per-occurrence clinical progression are not offered.
 
 ## Authored all-day dates
 
@@ -58,7 +113,7 @@ Input, with year0000–9999 handling independent of host-local Date normalizatio
 {
   timeZone,
   createOwn, manage, participants, allDayAppointments, locationPolicies,
-  appointmentOverrides, overrideGrants,
+  appointmentOverrides, overrideGrants, clinical, recurrence, selfBooking, reminders,
   limits: { maxRangeDays, maxPageSize, maxResources, maxParticipants }
 }
 ```
@@ -75,11 +130,18 @@ respects the server's selected-resource and participant ceilings; selector page
 size stays server-configured. Read ranges use unambiguous display-zone midnight
 bounds when available and split a 25-hour day correctly rather than guessing the
 host timezone. Unusual missing/ambiguous midnights keep a conservative superset.
-The workspace uses at most two instant-range streams plus two authored-date
-streams for all-day appointments. A longer view exceeding narrowed
+The workspace uses at most two queries per range family (timed appointments,
+authored dates and authorized blocks). A longer view exceeding narrowed
 server limits shows an explicit shorter-view/fewer-calendars state, never a false
 complete partial schedule or dozens of streams. Direct facade callers may compose
 additional separately bounded reads.
+
+The SDK shares the capabilities watch's scope invalidations while the connected
+workspace is active. Each dependent query is read separately with the current
+authority on admission, commits, reconnect and periodic revalidation. Results
+superseded by a new commit are discarded. This leaves HTTP/1 connections free
+for commands. Participant watches keep separate streams for Guardian directory
+changes. Listener removal, denial and account changes retire affected reads.
 
 ## Booking and type selection
 
@@ -122,9 +184,10 @@ live policy for app-specific administration. See [Effective location policies](.
 
 Canonical booking/hold admission also enforces the selected
 [working-hours policy](../../backend/calendar/working-hours.md), when configured.
-`useCalendarAvailabilityPolicy(id, readRevision?)` supports an app-owned setup
-surface through the same native live boundary. This pass adds no hours/holiday
-editor to the connected workspace or rich local preview. Missing coverage is a
+`useCalendarAvailabilityPolicy(id, readRevision?)` backs the working-hours editor.
+Choose unrestricted hours, explicit UTC intervals or a weekly local policy with
+exclusive coverage end, repeated-time choice and date replacements (including
+closed holidays). This is a full policy replacement. Missing coverage is a
 real server rejection, not a request to guess availability or bypass the policy.
 
 `CalendarAppointmentEditor` is now the connected workspace's default. It reuses
@@ -146,10 +209,9 @@ Supported changes—title, complete resource set, exact representable interval,
 buffers, native type/visit and changed account participants—use one canonical
 update, not sequential saves. `[]` clears participants, omission preserves them,
 and changing resources requires fresh all-resource catalog admission. Notes,
-per-appointment appearance/attention, clinical axes, recurrence, reminders,
-contact/guest invitations and provider call links remain explicitly unavailable;
-the current rich layout does not imply those APIs are enabled. Ordinary lifecycle
-actions remain separate authorized commands with their own reason policies.
+per-appointment appearance, manual reminder sends, contact/guest invitations and
+provider call links are unavailable. Clinical actions, series creation and
+lifecycle transitions are separate authorized commands, not one-off update fields.
 
 `CalendarCoreTypeFields` uses the currently authorized selected-resource type
 intersection, not an omitted manager-wide catalog. Editing queries the resulting
@@ -173,8 +235,8 @@ Creation sends only a type reference; the source captures its canonical snapshot
 Edit/reschedule omission preserves the accepted type, selecting another current version
 replaces it, and `null` explicitly clears it. Historical preservation is not a
 promise that changed occupancy passes today's policy. The server may reject an
-untyped booking when a resource requires a type. Catalog/policy administration UI
-is still a later stage; these controls select existing managed types.
+untyped booking when a resource requires a type. Edit catalogs and resource
+policies through Manage, not inside an appointment.
 
 ## Participants: native facts and explicit save ownership
 
@@ -268,3 +330,11 @@ in memory. Host widgets are intercepted in parent tests: this does **not** quali
 browser layout, keyboard/focus pixels, animations, physical actor recovery,
 managed compliance, installed package resolution or Linux deployment. Those
 release gates remain explicit in the qualification guide.
+
+Additional branch tests under `src/components/calendar/test-support` distinguish
+isolated Chromium layout/interaction with a synthetic adapter from the managed
+Chromium fixture. The latter uses Guardian, the application SDK and temporary
+file-backed Calendar state to create a calendar and appointment, check in,
+refresh the authorized read, publish a timed repeat and replace the account with
+private details open.
+Neither fixture exercises a published package or a live deployment.

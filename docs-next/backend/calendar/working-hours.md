@@ -14,8 +14,7 @@ maturity: experimental
 
 [Calendar index](./index.md) · [Facade](./facade.md) · [Qualification](./qualification.md)
 
-This is **unreleased feature-branch source**, not a newly selected `zero-update`
-archive. Weekly resource availability is not recurring appointments, a free-slot
+Weekly resource availability is not recurring appointments, a free-slot
 offer, public booking, a reminder or an automatically maintained horizon. The
 approved hosted demo and its visual design are unchanged.
 

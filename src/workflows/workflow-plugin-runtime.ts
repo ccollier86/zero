@@ -106,6 +106,7 @@ export type WorkflowPluginLifecycleOptions = {
        * Never wait for initialize()/recovery from inside this dependency hook.
        */
       beforeRecovery?: (service: WorkflowService, context: { readonly signal: AbortSignal }) => Promise<void>;
+      afterRecovery?: (service: WorkflowService) => Promise<void>;
     });
 
 export interface WorkflowPluginRuntimeOwner {
@@ -417,6 +418,11 @@ export function createWorkflowPluginRuntimeOwner(
       }
       assertStarting();
       workflowDeferredStarts(recoveringService).assertRuntimeCurrent();
+      if (lifecycleOptions.managedStartup && lifecycleOptions.afterRecovery) {
+        await lifecycleOptions.afterRecovery(recoveringService);
+        assertStarting();
+        workflowDeferredStarts(recoveringService).assertRuntimeCurrent();
+      }
       state = 'ready';
       if (recovered > 0) {
         observability.emitNow(OBS_CODES.WORKFLOWS_RECOVERED, { metadata: { recovered } });

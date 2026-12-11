@@ -1,6 +1,6 @@
 /** Server-facing setup and facade types only. Private Fabric owners, raw actors and commands are not public APIs. */
 export type { CalendarConfig, ResolvedCalendarConfig, CalendarOverridesConfig, ResolvedCalendarOverridesConfig } from './config';
-export type { CalendarResourceKind, CalendarResourceView, CalendarResourceInput, CalendarGrant,
+export type { CalendarResourceKind, CalendarResourceView, CalendarResourceInput, CalendarGrant, CalendarResourceGrantsView,
   CalendarCapabilities,
   CalendarOverrideCategory, CalendarAppointmentOverride, CalendarOverrideReview, CalendarOverrideGrantInput, CalendarOverrideGrantView,
   CalendarAppointmentRequestOptions, CalendarAppointmentControlOptions,
@@ -26,3 +26,10 @@ export type { CalendarResourceKind, CalendarResourceView, CalendarResourceInput,
   CalendarWatchUpdate, CalendarWatchOptions, ScopedCalendar } from './contracts';
 export { CalendarError } from './error';
 export type { CalendarErrorCode } from './error';
+
+export type * from './clinical-contracts';
+export type * from './self-booking-contracts';
+export type { CalendarSelfBookingConfig, CalendarBookingIntake } from './self-booking-config';
+export type { CalendarReminderRule, CalendarRemindersConfig } from './reminder-config';
+export type * from './operations-contracts';
+export type * from './series-api';

@@ -14,8 +14,7 @@ maturity: experimental
 
 [Calendar index](./index.md) · [Configuration](./configuration.md) · [Facade](./facade.md)
 
-This is **unreleased feature-branch source**, not an API in the selected Zero
-2.11.0 archive. The standalone hosted demo is unchanged. Calendar participants
+Calendar participants
 are optional native Guardian account references; they are neither invitations nor
 calendar access grants. Do not represent a patient/contact/guest as an invented
 Guardian user to use this stage.

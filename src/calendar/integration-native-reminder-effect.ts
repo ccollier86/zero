@@ -1,4 +1,4 @@
-/** Unregistered native Calendar source ledger. No scheduling, network work,
+/** Native Calendar source ledger. No scheduling, network work,
  * provider execution, or authority from a request/body/transport receipt. */
 import { invokeSynchronousAuthCallback } from '../auth/auth-synchronous-callback';
 import type { DatabaseReadQueryContext, DatabaseWriteCommandContext } from '../databases/database-realm';
@@ -22,10 +22,13 @@ type Get = (table: string, id: string) => Row | null;
 
 export interface CalendarNativeReminderRuleBinding {
   readonly id: string;
+  readonly channel?: 'email';
   readonly version: string;
   readonly epoch: number;
   readonly source: JobSourceIdentity;
-  readonly sourceGeneration: number;
+  /** Capture may precede the Jobs activation acknowledgement. Then the original
+   * registration for this exact epoch must supply the generation at cutoff. */
+  readonly sourceGeneration: number | null;
   readonly policyHash: string;
   readonly workflowHash: string;
   readonly dueOffsetMs: number;
@@ -72,6 +75,7 @@ export interface CalendarNativeReminderSourceAuthority extends NativeReminderOwn
 }
 export type CalendarNativeReminderAcceptedFact = Readonly<{ effectId: string } & (
   | { acceptance: 'native-notice'; notificationId: string }
+  | { acceptance: 'email-accepted' | 'email-rejected' | 'email-partial' | 'email-suppressed'; notificationId: null }
   | { acceptance: 'empty-audience'; notificationId: null })>;
 type Admission = Readonly<{ nonce: string; admittedAtMs: number; execution: CalendarNativeReminderExecution }>;
 export type CalendarNativeReminderEffectView = Readonly<{ intent: CalendarNativeReminderEffectIntent } & (
@@ -105,14 +109,16 @@ function owner(get: Get, authority: NativeReminderOwner) {
   return { scopeId, ownerId };
 }
 function sourceRule(value: unknown, scopeId: string, ownerId: string): CalendarNativeReminderRuleBinding {
-  const r = exact(value, ['id', 'version', 'epoch', 'source', 'sourceGeneration', 'policyHash', 'workflowHash', 'dueOffsetMs', 'maxLatenessMs']);
+  const r = calendarRecord(value, ['id', 'version', 'epoch', 'source', 'sourceGeneration', 'policyHash', 'workflowHash', 'dueOffsetMs', 'maxLatenessMs', 'channel']);
+  if (Object.hasOwn(r, 'channel') && r.channel !== 'email') return invalid();
   let source: JobSourceIdentity;
   try { source = normalizeJobSourceIdentity(r.source); } catch { return invalid(); }
   if (source.scopeId !== scopeId || source.ownerId !== ownerId || source.databaseId !== 'calendar:' + calendarHash(scopeId)) {
     throw new CalendarError('CALENDAR_FORBIDDEN');
   }
   return Object.freeze({ id: calendarKey(r.id, 64), version: calendarKey(r.version, 64), epoch: calendarInteger(r.epoch, 1), source,
-    sourceGeneration: calendarInteger(r.sourceGeneration, 1), policyHash: digest(r.policyHash), workflowHash: digest(r.workflowHash),
+    ...(r.channel === 'email' ? { channel: 'email' as const } : {}),
+    sourceGeneration: r.sourceGeneration === null ? null : calendarInteger(r.sourceGeneration, 1), policyHash: digest(r.policyHash), workflowHash: digest(r.workflowHash),
     dueOffsetMs: calendarInteger(r.dueOffsetMs, -LIMIT_MS, 0), maxLatenessMs: calendarInteger(r.maxLatenessMs, 0, LIMIT_MS) });
 }
 function candidates(value: unknown): readonly string[] {
@@ -151,13 +157,23 @@ function executionBinding(input: unknown, intent: CalendarNativeReminderEffectIn
   const r = exact(input, ['instanceId', 'scheduleId', 'occurrenceId', 'sourceGeneration', 'policyHash', 'workflowHash']);
   const scheduleId = jobSourceScheduleId(intent.rule.source, calendarNativeReminderJobsCreateKey(intent.intentId));
   const occurrenceId = jobOccurrenceId(scheduleId, 1, intent.dueAtMs);
-  if (r.scheduleId !== scheduleId || r.occurrenceId !== occurrenceId || r.sourceGeneration !== intent.rule.sourceGeneration
+  if (r.scheduleId !== scheduleId || r.occurrenceId !== occurrenceId || (intent.rule.sourceGeneration !== null && r.sourceGeneration !== intent.rule.sourceGeneration)
     || r.policyHash !== intent.rule.policyHash || r.workflowHash !== intent.rule.workflowHash) return conflict();
-  return Object.freeze({ instanceId: calendarKey(r.instanceId), scheduleId, occurrenceId, sourceGeneration: intent.rule.sourceGeneration,
+  return Object.freeze({ instanceId: calendarKey(r.instanceId), scheduleId, occurrenceId, sourceGeneration: calendarInteger(r.sourceGeneration, 1),
     policyHash: intent.rule.policyHash, workflowHash: intent.rule.workflowHash });
+}
+export function calendarReminderEmailEffectId(intent: CalendarNativeReminderEffectIntent): string {
+  return 'zero.calendar.reminder.email.v1:' + calendarHash([intent.scopeId, intent.ownerId, intent.intentId]);
 }
 function acceptedFact(effectId: unknown, acceptance: unknown, notificationId: unknown,
   intent: CalendarNativeReminderEffectIntent): CalendarNativeReminderAcceptedFact {
+  if (intent.rule.channel === 'email') {
+    const expected = calendarReminderEmailEffectId(intent);
+    if (effectId !== expected || notificationId !== null) return conflict();
+    if (acceptance !== 'email-accepted' && acceptance !== 'email-rejected' && acceptance !== 'email-partial'
+      && acceptance !== 'email-suppressed' && acceptance !== 'empty-audience') return invalid();
+    return Object.freeze({ effectId: expected, acceptance, notificationId });
+  }
   const expected = calendarNativeReminderNoticeEffectId(intent.scopeId, intent.ownerId, intent.intentId);
   if (effectId !== expected) return conflict();
   if (acceptance === 'empty-audience' && notificationId === null) return Object.freeze({ effectId: expected, acceptance, notificationId });
@@ -190,7 +206,7 @@ function currentAppointment(context: DatabaseWriteCommandContext, intent: Pick<C
 }
 
 /** Canonical appointment mutation hook only, after its real source effect seal. */
-export function captureCalendarNativeReminderEffectOnWriter(context: DatabaseWriteCommandContext, authority: CalendarNativeReminderSourceAuthority,
+export function captureCalendarNativeReminderEffectOnWriter(context: DatabaseWriteCommandContext, authority: NativeReminderOwner & Pick<CalendarNativeReminderSourceAuthority, 'assertCaptureCurrent'>,
   input: unknown): CalendarNativeReminderEffectIntent {
   const db = context.db, get: Get = (table, id) => db.get(table, id), { scopeId, ownerId } = owner(get, authority);
   const r = exact(input, ['sourceEffectId', 'appointmentId', 'appointmentRevision', 'rule', 'candidateUserIds']);
@@ -222,7 +238,7 @@ export function captureCalendarNativeReminderEffectOnWriter(context: DatabaseWri
 
 /** Fresh source-local effect cutoff. Even an `inserted` handler result is NOT
  * a dispatch permit from a replayed transport receipt or an uncertain commit. */
-export function admitCalendarNativeReminderEffectOnWriter(context: DatabaseWriteCommandContext, authority: CalendarNativeReminderSourceAuthority,
+export function admitCalendarNativeReminderEffectOnWriter(context: DatabaseWriteCommandContext, authority: NativeReminderOwner & Pick<CalendarNativeReminderSourceAuthority, 'assertExecutionCurrent'>,
   input: unknown): Readonly<{ transition: 'inserted' | 'retained'; view: CalendarNativeReminderEffectView }> {
   const db = context.db, get: Get = (table, id) => db.get(table, id), { scopeId, ownerId } = owner(get, authority);
   const r = exact(input, ['intentId', 'nonce', 'execution']), intent = requireIntent(get, scopeId, ownerId, r.intentId);
@@ -242,7 +258,7 @@ export function admitCalendarNativeReminderEffectOnWriter(context: DatabaseWrite
 
 /** Retained positive evidence only. Missing/unknown can never settle or reopen
  * an effect. No new provider call or fresh policy permission is implied. */
-export function settleCalendarNativeReminderEffectOnWriter(context: DatabaseWriteCommandContext, authority: CalendarNativeReminderSourceAuthority,
+export function settleCalendarNativeReminderEffectOnWriter(context: DatabaseWriteCommandContext, authority: NativeReminderOwner & Pick<CalendarNativeReminderSourceAuthority, 'assertDestinationEvidence'>,
   input: unknown): CalendarNativeReminderEffectView {
   const db = context.db, get: Get = (table, id) => db.get(table, id), { scopeId, ownerId } = owner(get, authority);
   const r = exact(input, ['intentId', 'nonce', 'instanceId', 'receipt']), intent = requireIntent(get, scopeId, ownerId, r.intentId), before = selectedView(get, intent);

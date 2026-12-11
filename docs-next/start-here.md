@@ -86,15 +86,13 @@ families are listed in the [backend index](./backend/index.md).
   for durable workflows, [Scheduler](./backend/scheduler/index.md) for local cron
   and the [worker facade](./backend/workers/index.md) for bounded execution pools.
   Check each guide's deployment/capability limits and the
-  [release closure](./_work/durable-jobs-and-workers-plan.md#release-closure--november-16);
-  later calendar integration remains separate unreleased work.
-- **Calendar:** the [frontend family](./frontend/calendar/index.md) ships in
-  2.11.0. The [managed one-off core](./backend/calendar/index.md) is implemented
-  on its feature branch but still awaits installed/browser/Linux release
-  qualification. Check [availability in normal projects](./backend/calendar/configuration.md#availability-in-normal-projects)
-  against the exact installed package; new-project creation and normal updates
-  do not select the Calendar feature branch. The [completion ledger](./_work/calendar-integration-plan.md#finish-line-execution-ledger)
-  distinguishes the one-off core from the unfinished full scheduling product.
+  [release closure](./_work/durable-jobs-and-workers-plan.md#release-closure--november-16).
+- **Calendar and appointments:** start with [the adoption guide](./guides/calendar.md)
+  and the [connected UI](./frontend/calendar/index.md). Use the [scoped facade](./backend/calendar/facade.md)
+  for resources, grants, hours, bookings, holds and clinical progress. Choose
+  [recurrence](./backend/calendar/recurrence.md), [self-booking](./backend/calendar/self-booking.md)
+  and [reminders](./backend/calendar/integrations.md) independently. Run the
+  [Calendar Doctor plan](./cli/doctor/calendar.md) before adopting existing owners.
 - **Markdown documentation:** install and declare the optional
   [docs plugin](./plugins/docs/index.md); its public reader includes
   [passage-aware search](./plugins/docs/search.md) and uses the shared

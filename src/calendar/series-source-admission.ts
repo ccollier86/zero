@@ -15,7 +15,11 @@ import { calendarHash, calendarInteger, calendarJson, calendarKey, calendarRecor
 import { CALENDAR_SERIES_CAPACITY } from './realm-series-migration';
 import { CalendarError } from './error';
 
+import { normalizeSeriesChange, registerSeriesChange } from './series-change';
+import type { CalendarSeriesChangeReview } from './series-change-contracts';
+
 export interface CalendarInitialSeriesRequestFacts {
+  readonly change?: CalendarSeriesChangeReview;
   readonly scopeId: string; readonly principal: string; readonly userId: string; readonly requestId: string; readonly seriesId: string;
   readonly digest: string; readonly authoring: CalendarTimedSeriesAuthoring;
 }
@@ -58,12 +62,13 @@ function synchronous(run: () => unknown): void {
 /** Closed detached facts only; normalization does no Temporal expansion. This
  * validates signed data shape/equations, NOT the signature or initiating user. */
 export function normalizeCalendarInitialSeriesRequestFacts(input: unknown): CalendarInitialSeriesRequestFacts {
-  const r = calendarRecord(calendarValue(input), ['scopeId', 'principal', 'userId', 'requestId', 'seriesId', 'digest', 'authoring']);
+  const r = calendarRecord(calendarValue(input), ['scopeId', 'principal', 'userId', 'requestId', 'seriesId', 'digest', 'authoring', 'change']);
   const scopeId = calendarScope(r.scopeId), principal = calendarText(r.principal, 256), userId = calendarKey(r.userId), requestId = calendarKey(r.requestId);
   const seriesId = hash(r.seriesId), digest = hash(r.digest), authoring = normalizeCalendarTimedSeriesAuthoring(r.authoring, { maxResources: 16, maxParticipants: 100 });
-  if (seriesId !== calendarHash(['calendar.series.v1', scopeId, principal, requestId]) || digest !== calendarHash(['series.create.v1', seriesId, authoring])
+  const change = r.change === undefined ? undefined : normalizeSeriesChange(r.change);
+  if (seriesId !== calendarHash(['calendar.series.v1', scopeId, principal, requestId]) || digest !== calendarHash(change ? ['series.change.v1', seriesId, change, authoring] : ['series.create.v1', seriesId, authoring])
     || calendarJson(authoring) !== calendarJson(r.authoring)) return invalid();
-  return Object.freeze({ scopeId, principal, userId, requestId, seriesId, digest, authoring });
+  return Object.freeze({ scopeId, principal, userId, requestId, seriesId, digest, authoring, ...(change ? { change } : {}) });
 }
 function compilationFrame(input: unknown, request: CalendarInitialSeriesRequestFacts): CalendarInitialSeriesCompilationFrame {
   const r = calendarRecord(calendarValue(input), ['request', 'interval', 'engineGeneration']);
@@ -159,6 +164,10 @@ export function createCalendarInitialSeriesSourceAdmission(dependencies: Calenda
       generation_id: generationId, control_revision: 1, preparation_id: result.preparationId, base_publication_id: null, accepted_ms: created, operation: result.operation });
     const effect = context.db.createStrict('_calendar_series_effect_intents', { id: receiptId, scope_id: scopeId, series_id: value.seriesId, generation_id: generationId, preparation_id: result.preparationId,
       receipt_family: 'human', receipt_id: receiptId, operation: result.operation, publication_id: null, child_version_id: null, child_binding_digest: null });
+    if (value.change) {
+      if (proof.interval.startMs <= created) throw new CalendarError('CALENDAR_TRANSITION_INVALID');
+      registerSeriesChange(context, scopeId, value.seriesId, value.change, created);
+    }
     appendDatabaseCommandSourceAudit(context, { id: 'calendar:' + calendarHash(['calendar.series.plan.accepted', effect.table, effect.rowId, effect.seq]), family: 'workflow', action: 'calendar.series.plan.accepted',
       outcome: 'succeeded', occurredAt: effect.ts, target: { type: 'calendar.series', id: value.seriesId }, metadata: { sequence: effect.seq, controlRevision: 1, generation: 1, resourceCount: resources.length, participantCount: template.participants.length } });
     guard(); return result;

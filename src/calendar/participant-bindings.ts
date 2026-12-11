@@ -1,4 +1,5 @@
 /** Calendar-owned references only. Trusted SYSTEM target admission belongs to the parent's final commit guard. */
+import { clearCalendarArrival } from './clinical';
 import type { CalendarReadContext } from './calendar-read-store';
 import type { DatabaseReadQueryContext, DatabaseWriteCommandContext } from '../databases/database-realm';
 import type { Row } from '../sync/types';
@@ -75,6 +76,7 @@ export function replaceCalendarAppointmentParticipants(context: DatabaseWriteCom
       if (calendarJson(prior) === calendarJson(references)) return { requestId, operation: 'appointment.participants-changed' as const, id: row.id, revision: row.revision, changed: false };
       const revision = nextCalendarRevision(row.revision), change = context.db.update('calendar_appointments', row.id, { revision });
       bindCalendarAppointmentParticipants(context, actor.scopeId, row.id, revision, references);
+      clearCalendarArrival(context, row.id);
       appendCalendarSemanticAudit(context, 'appointment.participants-changed', change, { revision, participantCount: references.length, participantsChanged: true });
       return { requestId, operation: 'appointment.participants-changed' as const, id: row.id, revision, changed: true };
     });

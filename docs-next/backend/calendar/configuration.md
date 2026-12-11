@@ -14,54 +14,22 @@ maturity: experimental
 
 [Calendar index](./index.md) · [Facade](./facade.md)
 
-This is unreleased branch-source documentation. It is not permission to migrate,
-enable or deploy calendar in an existing application.
-
 ## Availability in normal projects
 
-The November 25, 2026 review checked qualified main at Zero **2.11.1**, commit
-`86c6141f125d73a3d5272310beb81e2139d648f9`, against Calendar source
-`25e9f06281ef850a2ee6aff995f1f04d6c4b7ab2`. These are different artifacts, not
-two configuration levels of the same installed package. Later releases require
-their own commit/archive provenance; this dated checkpoint is not a permanent
-latest-version selector.
+Check the installed archive, not a checkout in another folder. A UI-only package
+does not provide the managed server. Verify the pinned commit, the exports
+`@zero/framework/calendar/server` and `@zero/framework/calendar/client`,
+and the Calendar [Doctor plan](../../cli/doctor/calendar.md). Updating a package
+does not opt an application into scheduling or automatically migrate a live owner.
 
-| Need | In qualified 2.11.1 main | Calendar feature-branch boundary |
-| --- | --- | --- |
-| App-local named cron/maintenance | [Scheduler](../scheduler/index.md), `zero.scheduler` in trusted server code | Not appointment recurrence or a restart-replay queue. |
-| Durable one-off/cron work and controls | Opt-in [Jobs](../scheduler/durable-jobs.md), private Fabric and pinned Torrent handoff | Calendar source continuation and provider adapters need their own integration. |
-| Bounded task execution | [Workers](../workers/index.md) and shared work pools | Not a replacement for durable workflow/appointment state. |
-| Calendar views and local editor pieces | Experimental [Calendar UI](../../frontend/calendar/index.md) | Controlled presentation/local previews are not authoritative persisted bookings. |
-| Calendar backend and connected workspace | **Not included** | One-off bookings, holds, policies, all-day and overlap review are source implemented; physical/browser/package qualification is open. |
-| Persisted recurring appointments, public booking and actual reminders | **Not included** | Full implementation remains unfinished, not merely awaiting packaging. |
+| Requirement | Choose |
+| --- | --- |
+| Run a process-local cron handler | [Scheduler](../scheduler/index.md), not a recurring appointment |
+| Admit durable tasks and wait/retry through restart | [Jobs](../scheduler/durable-jobs.md) and [Torrent](../torrent/index.md) |
+| Reserve one or more people, rooms or equipment | Calendar core, Guardian and an explicit scheduling zone |
+| Repeats, check-in, self-service or native reminders | Managed Calendar with Jobs and Torrent below |
 
-Normal [project creation](../../cli/tooling/zero-new.md) and
-[updates](../../cli/tooling/zero-update.md) consume the selected qualified package,
-not an active feature checkout:
-
-```sh
-zero-release --status
-zero-new ./my-zero-app
-# Existing application: inspect before applying an update.
-zero-update /path/to/existing-app --dry-run
-```
-
-Creating Stupify or any other new Zero app does not enable a service or copy its
-unfinished backend from this branch. Do not add `calendar` backend settings or
-`@zero/framework/calendar/server` imports to the 2.11.1 package. The declaration
-below describes the **branch source**, not an installable configuration for that
-archive. On this branch, `calendar: true` enables only the core. Recurrence,
-reminders and self-booking remain false-only; attempting to enable them returns
-`CALENDAR_NOT_READY` rather than starting a partially working feature.
-
-The [finish-line ledger](../../_work/calendar-integration-plan.md#finish-line-execution-ledger)
-owns full-product completion: persisted series and coverage, booking/invitations,
-actual delivery adapters, connected management/clinical controls, public
-activation/retirement and release acceptance. The [qualification record](./qualification.md)
-separates source/MEMORY results from real browser, file/actor, Linux, performance
-and updater checks. Documentation validation is not a substitute for these gates.
-
-## Branch-source declaration
+## Basic declaration
 
 ```ts
 // zero.config.ts — alongside the application's existing configuration
@@ -94,7 +62,11 @@ Torrent, workers, email, messaging, Storage, AI or providers.
 | `overrides` | false; opt-in `appointment-overlap-v1` with explicit independent `use` and `manageGrants` Guardian requirements plus per-resource grants |
 | `maxActiveDatabases` | 4; configurable 1–64 active private domains |
 | `maxDatabaseFiles` | 1,000; configurable up to 10,000 and not below active-domain limit |
-| `recurrence`, `reminders`, `selfBooking` | false only; enabled declarations reject as unavailable |
+| `clinical` | false; separate check-in, lobby and attention controls for eligible visits |
+| `recurrence` | false; `true` or [bounded planning policy](./recurrence.md) |
+| `selfBooking` | false; [explicit intake rules](./self-booking.md), no public calendar listing |
+| `reminders` | false; [in-app rules or evidence-only](./integrations.md#enable-in-app-reminders) |
+| `prepareExisting` | off; [explicit core-to-managed adoption only](./integrations.md#upgrade-an-existing-installation) |
 
 Policies use the existing Guardian authorization language, not a new calendar
 role registry. Management requires an actual role, configured permission or
@@ -115,9 +87,43 @@ opening a calendar file or starting an actor. Its configuration finding is not
 operational health, domain inspection or release qualification. Invalid policies,
 placement overlap and unsupported enablement fail normal configuration admission.
 
+## Managed declaration
+
+```ts
+// zero.config.ts — these three properties are siblings.
+jobs: true,
+workflows: {},
+calendar: {
+  timezone: 'America/New_York',
+  manage: 'admin',              // replace with the intended scoped Guardian rule
+  createOwn: false,             // optional: staff set up all calendars
+  recurrence: true,
+  clinical: true,               // omit for ordinary appointments
+},
+```
+
+Any of `recurrence`, `clinical`, `selfBooking` or `reminders` selects the managed
+profile. Supply a zone, enable Jobs and leave Torrent available. Enabling one
+does **not** authorize another. Add [participants](./participants.md) before
+recipient-based reminders or self-booking. Set up resources, types, hours and
+grants through the [scoped facade](./facade.md), then bind the real IDs to an
+[intake](./self-booking.md). Avoid a circular bootstrap: enable the managed
+profile and create the catalog first, or explicitly prepare an existing core.
+No AI, third-party provider, application scheduler plugin or additional server
+is needed.
+
+For an existing core, stop writes, take a recoverable backup, and run the
+[offline inspection](../../cli/doctor/calendar.md). Follow the
+[owner preparation procedure](./integrations.md#upgrade-an-existing-installation)
+with explicit `migrate: true` and `calendar.prepareExisting: true` on the
+setup run only. Remove the setup flag after verification. Dropping back to
+a core-only configuration cannot reinterpret a managed file. Disabling Calendar
+does not settle or erase outstanding Jobs or deliveries; inventory and retire
+rules first and retain all evidence stores together.
+
 ## Placement and startup
 
-The SYSTEM database contains only the conditional `_calendar_owners` catalog.
+SYSTEM holds the conditional `_calendar_owners` catalog, wake metadata and any adoption journal, not appointments.
 Each application/tenant scope's resource, reservation, revision and receipt data
 lives in its own file-backed Fabric domain. An opaque owner identity and root/
 realm fingerprints prevent reinterpreting unrelated or missing retained files as
@@ -156,7 +162,7 @@ deployment and custom actor launch are not qualified public managed options.
 
 ## Existing-project checklist
 
-1. Wait for a qualified calendar archive selected by normal `zero-update`.
+1. Verify the exact Calendar-capable archive selected by normal `zero-update`.
 2. Keep the existing application topology, IDs, Storage, workflows, audit custody
    and public/authenticated themes unchanged. Use a feature branch and synthetic
    rehearsal first; no reconversion or account recreation is part of enablement.
@@ -166,7 +172,7 @@ deployment and custom actor launch are not qualified public managed options.
    normal migration path, not copied SQL or a private framework import.
 5. Create real resources through the scoped facade and assign grants deliberately.
    Owners/grantees are opaque existing identity references; this core does not
-   create accounts or invitations. The optional [native participant directory](./participants.md)
+   create accounts. Booking invitations are a separate scoped capability. The optional [native participant directory](./participants.md)
    uses a separate explicit trusted subject policy and scope-manager admission.
    Optional appointment types/policies use the same managed scope. Catalog/policy
    editing requires scope management; restrictive policy does not cancel existing

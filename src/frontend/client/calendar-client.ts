@@ -10,19 +10,27 @@ import type { CalendarAppointmentCreateInput, CalendarAppointmentIntervalInput, 
   CalendarAppointmentTypeView, CalendarAppointmentTypePageQuery, CalendarAppointmentTypePage, CalendarResourceTypesInput, CalendarResourceTypesView,
   CalendarLocationInput, CalendarLocationReplacement, CalendarLocationView, CalendarLocationPageQuery, CalendarLocationPage, CalendarResourceLocationsView,
   CalendarResourceLocationPolicyInput, CalendarResourceLocationPolicyView,
-  CalendarControlOptions, CalendarGrant, CalendarRangeQuery, CalendarReadOptions, CalendarRequestOptions, CalendarRescheduleInput, CalendarResourceInput,
+  CalendarControlOptions, CalendarGrant, CalendarResourceGrantsView, CalendarRangeQuery, CalendarReadOptions, CalendarRequestOptions, CalendarRescheduleInput, CalendarResourceInput,
   CalendarResourcePage, CalendarResourcePageQuery, CalendarResourceView, CalendarWatchOptions, CalendarWatchUpdate, ScopedCalendar } from '../../calendar/contracts';
 import type { FetchInit } from './sdk';
+import type { CalendarHorizons } from '../../calendar/series-api';
 import { calendarFailureDetails, calendarMutationFailure, CalendarReadError } from './calendar-mutation';
 import { watchCalendarRange } from './calendar-client-watch';
+import { CalendarLiveScope } from './calendar-client-live-scope';
 import { calendarAvailabilityPolicyInput, calendarAvailabilityPolicyView } from './calendar-client-availability-policy';
 import { calendarLocationPolicyInput, calendarLocationPolicyView } from './calendar-client-location-policy';
 import { calendarOverrideInput, calendarOverrideReview, calendarOverrideGrantsInput, calendarOverrideGrantsView } from './calendar-client-overrides';
 import type { CalendarAppointmentRequestOptions, CalendarAppointmentControlOptions, CalendarOverrideGrantInput, CalendarOverrideGrantView } from '../../calendar/contracts';
+import { createCalendarSelfBookingClient } from './self-booking-client';
+import { createCalendarOperationsClient } from './calendar-operations-client';
+import { calendarVisitStages, calendarWaitingRooms, calendarAttention, type CalendarClinicalInput } from '../../calendar/clinical-contracts';
 export interface CalendarClient extends ScopedCalendar { clear(): void }
+import type { CalendarSeries, CalendarSeriesChildEditIntent, CalendarSeriesChildEditReceipt, CalendarSeriesPlanStatus, CalendarTimedSeriesSourceView,
+  CalendarSeriesChangeReview, CalendarSeriesChangeSelection } from '../../calendar/series-api';
 export function createCalendarClient(fetch: <T = unknown>(path: string, init?: FetchInit) => Promise<T>,
   open?: (path: string, init: RequestInit) => Promise<Response>): CalendarClient {
   let generation = 0, boundary = new AbortController();
+  let live: CalendarLiveScope | undefined;
   async function call(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, dispatched?: () => void): Promise<unknown> {
     const epoch = generation, combined = AbortSignal.any([boundary.signal, ...(signal ? [signal] : [])]); combined.throwIfAborted();
     const captured = body === undefined ? undefined : structuredClone(body); dispatched?.();
@@ -46,21 +54,145 @@ export function createCalendarClient(fetch: <T = unknown>(path: string, init?: F
     catch (error) { if (!dispatched) throw error; throw calendarMutationFailure(error, key); }
   }
   function watch<T>(path: string, parse: (value: unknown) => T, listener: (value: T, update?: CalendarWatchUpdate) => void,
-    supplied: CalendarWatchOptions): () => void {
+    supplied: CalendarWatchOptions, query?: { path: string; body: unknown }): () => void {
     const o = record(supplied, ['signal', 'onError']);
     if (!open || typeof listener !== 'function' || o.signal !== undefined && !(o.signal instanceof AbortSignal)
       || o.onError !== undefined && typeof o.onError !== 'function') throw invalid();
     const accepted: CalendarWatchOptions = { ...(o.signal === undefined ? {} : { signal: o.signal as AbortSignal }),
       ...(o.onError === undefined ? {} : { onError: o.onError as (error: unknown) => void }) };
+    const discovery = path === '/capabilities/live';
+    if (discovery && !live) live = new CalendarLiveScope(boundary.signal, (publish, onError) =>
+      watchCalendarRange(open, '/api/calendar/capabilities/live', boundary.signal, publish, capabilityView, { onError }));
+    if (live && (discovery || live.active) && !path.includes('/participants/live')) {
+      return live.watch(signal => query
+        ? read(query.path, parse, 'POST', query.body, signal)
+        : read(path.replace(/\/live(?=\?|$)/, ''), parse, 'GET', undefined, signal),
+      listener, accepted, discovery ? parse : undefined);
+    }
     return watchCalendarRange(open, '/api/calendar' + path, boundary.signal, listener, parse, accepted);
   }
   function watchRange<T>(kind: 'appointments' | 'blocks' | 'holds', query: CalendarRangeQuery, parse: (value: unknown) => T,
     listener: (value: T, update?: CalendarWatchUpdate) => void, supplied: CalendarWatchOptions): () => void {
     const r = range(query), params = new URLSearchParams({ resourceIds: (r.resourceIds as string[]).join(','), startAt: String(r.startAt), endAt: String(r.endAt) });
     if (r.limit !== undefined) params.set('limit', String(r.limit));
-    return watch('/' + kind + '/live?' + params, parse, listener, supplied);
+    return watch('/' + kind + '/live?' + params, parse, listener, supplied, { path: '/' + kind + '/query', body: { query: r } });
   }
+  async function horizon<K extends keyof CalendarHorizons>(action: K, body: Record<string, unknown>, signal?: AbortSignal):
+    Promise<Awaited<ReturnType<CalendarHorizons[K]>>> {
+    const path = '/series/horizons/' + action;
+    type Output = Awaited<ReturnType<CalendarHorizons[K]>>;
+    const parse = (value: unknown): Output => {
+      const result = record(value, ['result']).result;
+      if (result === null && (action === 'get' || action === 'status' || action.endsWith('Receipt'))) return result as Output;
+      if (!result || typeof result !== 'object' || Array.isArray(result)) throw invalid();
+      const r = result as Record<string, unknown>;
+      requestKey(r.seriesId);
+      if (body.seriesId && r.seriesId !== body.seriesId) throw invalid();
+      if (action === 'get') {
+        if (r.snapshot !== 'separate-calendar-jobs-torrent-observations' || !Array.isArray(r.jobs)
+          || r.selection !== (body.runId ? 'exact-run' : 'current-frontier')) throw invalid();
+      } else if (action === 'redrive' || action === 'redriveReceipt') {
+        const intent = body.intent as Record<string, unknown> | undefined;
+        if (r.state !== 'accepted-for-dispatch' || intent && (r.seriesId !== intent.seriesId || r.previousRunId !== intent.previousRunId
+          || r.expectedEnrollmentRevision !== intent.expectedEnrollmentRevision || r.certificateDigest !== intent.certificateDigest)) throw invalid();
+        requestKey(r.receiptId); requestKey(r.replacementRunId);
+      } else {
+        requestKey(r.runId);
+        if (body.runId && r.runId !== body.runId) throw invalid();
+        if (action === 'stop' || action === 'stopReceipt') {
+          if (r.state !== 'stop-requested') throw invalid();
+          requestKey(r.receiptId); integer(r.enrollmentRevision, 1);
+        } else if (r.retry !== 'not-approved') throw invalid();
+      }
+      return result as Output;
+    };
+    if (action !== 'stop' && action !== 'redrive') return read(path, parse, 'POST', body, signal);
+    const key = requestKey(body.idempotencyKey);
+    let sent = false;
+    try { return parse(await call(path, 'POST', body, signal, () => { sent = true; })); }
+    catch (cause) { if (!sent) throw cause; throw calendarMutationFailure(cause, key); }
+  }
+  const horizons = Object.freeze<CalendarHorizons>({
+    get(id, opts) {
+      const { runId, ...rest } = record(opts ?? {}, ['runId', 'signal']);
+      return horizon('get', { seriesId: requestKey(id), ...(runId === undefined ? {} : { runId: requestKey(runId) }) }, readSignal(rest));
+    },
+    stop(id, run, opts) {
+      const { signal, ...fields } = record(opts, ['expectedEnrollmentRevision', 'expectedRunRevision', 'idempotencyKey', 'signal']);
+      integer(fields.expectedEnrollmentRevision, 1); if (fields.expectedRunRevision !== null) integer(fields.expectedRunRevision, 1);
+      return horizon('stop', { seriesId: requestKey(id), runId: requestKey(run), ...fields }, readSignal({ signal }));
+    },
+    stopReceipt: (key, opts) => horizon('stopReceipt', { key: requestKey(key) }, readSignal(opts)),
+    reconcile: (id, run, opts) => horizon('reconcile', { seriesId: requestKey(id), runId: requestKey(run) }, readSignal(opts)),
+    status: (id, run, opts) => horizon('status', { seriesId: requestKey(id), runId: requestKey(run) }, readSignal(opts)),
+    redrive: (intent, opts) => horizon('redrive', { intent: structuredClone(intent), ...options(opts) }, opts.signal),
+    redriveReceipt: (key, opts) => horizon('redriveReceipt', { key: requestKey(key) }, readSignal(opts)),
+  });
   return Object.freeze({
+    selfBooking: createCalendarSelfBookingClient(call),
+    operations: createCalendarOperationsClient({ call, read, record, requestKey, integer, values, readSignal }),
+    series: Object.freeze<CalendarSeries>({
+      horizons,
+      async create(series, supplied) {
+        const control = options(supplied), key = requestKey(control.idempotencyKey);
+        let sent = false;
+        try {
+          const result = await call('/series', 'POST', { series, options: control }, supplied.signal, () => { sent = true; });
+          return seriesPlan(result, key);
+        } catch (cause) { if (!sent) throw cause; throw calendarMutationFailure(cause, key); }
+      },
+      async reviewChange(input, supplied) {
+        const selection = seriesChangeSelection(input);
+        return read('/series/reviewChange', value => seriesChangeReview(value, selection),
+          'POST', { selection }, readSignal(supplied));
+      },
+      async change(input, series, supplied) {
+        const review = seriesChangeReview(input);
+        const control = options(supplied), key = requestKey(control.idempotencyKey);
+        let sent = false;
+        try {
+          const result = await call('/series/change', 'POST', { series, review, options: control }, supplied.signal, () => { sent = true; });
+          const plan = seriesPlan(result, key);
+          if (plan.acceptance.seriesId === review.selection.seriesId) throw invalid();
+          return plan;
+        } catch (cause) { if (!sent) throw cause; throw calendarMutationFailure(cause, key); }
+      },
+      receipt(key, supplied) {
+        return read('/series/receipts/' + encodeURIComponent(requestKey(key)), value => {
+          const result = record(value, ['receipt']).receipt;
+          return result === null ? null : seriesPlan(result, key);
+        }, 'GET', undefined, readSignal(supplied));
+      },
+      get(id, supplied) {
+        return read('/series/' + encodeURIComponent(requestKey(id)), value => {
+          const r = record(value, ['id', 'controlRevision', 'lifecycle', 'authoring', 'generationId', 'generation',
+            'publishedGenerationId', 'publishedPublicationId', 'plan', 'successor', 'predecessor']);
+          for (const link of [r.successor, r.predecessor]) {
+            if (link === undefined) continue;
+            const fields = record(link, ['seriesId', 'nominalKey']);
+            if (requestKey(fields.seriesId) === id || typeof fields.nominalKey !== 'string' ||
+              !/^timed-v1:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}$/.test(fields.nominalKey)) throw invalid();
+          }
+          if (r.id !== id || seriesPlan(r.plan).acceptance.seriesId !== id || !r.authoring) throw invalid();
+          return r as unknown as CalendarTimedSeriesSourceView;
+        }, 'GET', undefined, readSignal(supplied));
+      },
+      async editOne(intent, supplied) {
+        const control = options(supplied), key = requestKey(control.idempotencyKey);
+        let sent = false;
+        try {
+          const result = await call('/series/children/editOne', 'POST', { intent, options: control }, supplied.signal, () => { sent = true; });
+          return seriesChildReceipt(record(result, ['receipt']).receipt, key, intent);
+        } catch (cause) { if (!sent) throw cause; throw calendarMutationFailure(cause, key); }
+      },
+      reconcile(intent, supplied) {
+        const control = options(supplied), key = requestKey(control.idempotencyKey);
+        return read('/series/children/reconcile', value => {
+          const result = record(value, ['receipt']).receipt;
+          return result === null ? null : seriesChildReceipt(result, key, intent);
+        }, 'POST', { intent, options: control }, supplied.signal);
+      },
+    }),
     capabilities: Object.freeze({
       get(supplied?: CalendarReadOptions) { return read('/capabilities', capabilityView, 'GET', undefined, readSignal(supplied)); },
       watch(listener: (value: CalendarCapabilities, update?: CalendarWatchUpdate) => void, supplied: CalendarWatchOptions = {}) {
@@ -239,6 +371,16 @@ export function createCalendarClient(fetch: <T = unknown>(path: string, init?: F
         if (r.ownerId !== undefined && r.ownerId !== null) requestKey(r.ownerId);
         return mutation('/resources', { resource: r, options: options(supplied) }, supplied, 'resource.created');
       },
+      getGrants(id: string, userId: string, supplied?: CalendarReadOptions) {
+        const resource = requestKey(id), user = requestKey(userId);
+        return read('/resources/' + encodeURIComponent(resource) + '/grants/' + encodeURIComponent(user),
+          value => resourceGrants(value, resource, user), 'GET', undefined, readSignal(supplied));
+      },
+      watchGrants(id: string, userId: string, listener: (value: CalendarResourceGrantsView, update?: CalendarWatchUpdate) => void, supplied: CalendarWatchOptions = {}) {
+        const resource = requestKey(id), user = requestKey(userId);
+        return watch('/resources/' + encodeURIComponent(resource) + '/grants/' + encodeURIComponent(user) + '/live',
+          value => resourceGrants(value, resource, user), listener, supplied);
+      },
       setGrants(id: string, userId: string, grants: readonly CalendarGrant[], supplied: CalendarControlOptions) {
         requestKey(id); requestKey(userId);
         const accepted = values(grants, 4);
@@ -387,6 +529,11 @@ export function createCalendarClient(fetch: <T = unknown>(path: string, init?: F
         const targetId = requestKey(id);
         return read('/appointments/' + encodeURIComponent(targetId) + '/transitions', value => appointmentTransitions(value, targetId), 'GET', undefined, readSignal(readOptions));
       },
+      setClinical(id: string, input: CalendarClinicalInput, supplied: CalendarControlOptions) {
+        const targetId = requestKey(id), control = options(supplied, true);
+        return mutation('/appointments/' + encodeURIComponent(targetId) + '/clinical', { clinical: input, options: control },
+          supplied, 'appointment.clinical-changed', targetId, undefined, 'POST', control.expectedRevision as number);
+      },
       transition(id: string, input: CalendarAppointmentTransitionInput, supplied: CalendarControlOptions) {
         const targetId = requestKey(id), transition = appointmentTransitionInput(input), control = options(supplied, true);
         return mutation('/appointments/' + encodeURIComponent(targetId) + '/transition', { transition, options: control }, supplied,
@@ -402,7 +549,8 @@ export function createCalendarClient(fetch: <T = unknown>(path: string, init?: F
       watchDates(suppliedQuery: CalendarDateRangeQuery, listener: (page: CalendarAppointmentPage, update?: CalendarWatchUpdate) => void, supplied: CalendarWatchOptions = {}) {
         const query = dateRange(suppliedQuery), params = new URLSearchParams({ resourceIds: query.resourceIds.join(','), startDate: query.startDate, endDate: query.endDate });
         if (query.limit !== undefined) params.set('limit', String(query.limit));
-        return watch('/appointments/dates/live?' + params, value => appointmentDatePage(value, query), listener, supplied);
+        return watch('/appointments/dates/live?' + params, value => appointmentDatePage(value, query), listener, supplied,
+          { path: '/appointments/query-dates', body: { query } });
       },
     }),
     busy: Object.freeze({ query(query: CalendarRangeQuery, readOptions?: CalendarReadOptions) { return read('/busy/query', busyPage, 'POST', { query: range(query) }, readSignal(readOptions)); } }),
@@ -414,8 +562,43 @@ export function createCalendarClient(fetch: <T = unknown>(path: string, init?: F
         const accepted = calendarReceipt(r.receipt); if (accepted.requestId !== requestId) throw invalid(); return accepted;
       }, 'GET', undefined, readSignal(readOptions));
     } }),
-    clear() { generation++; boundary.abort(); boundary = new AbortController(); },
+    clear() { generation++; live = undefined; boundary.abort(); boundary = new AbortController(); },
   });
+}
+function seriesChangeSelection(input: unknown): CalendarSeriesChangeSelection {
+  const r = record(input, ['seriesId', 'scope', 'appointmentId', 'exceptions']);
+  if (r.scope !== 'following' && r.scope !== 'unstarted' || r.exceptions !== 'reject' && r.exceptions !== 'replace'
+    || Object.hasOwn(r, 'appointmentId') !== (r.scope === 'following')) throw invalid();
+  return Object.freeze({ seriesId: requestKey(r.seriesId), scope: r.scope, exceptions: r.exceptions,
+    ...(r.scope === 'following' ? { appointmentId: requestKey(r.appointmentId) } : {}) });
+}
+function seriesChangeReview(input: unknown, expected?: CalendarSeriesChangeSelection): CalendarSeriesChangeReview {
+  const r = record(input, ['selection', 'nominalKey', 'affected', 'exceptions', 'manifest']);
+  const selection = seriesChangeSelection(r.selection);
+  if (expected && (selection.seriesId !== expected.seriesId || selection.scope !== expected.scope ||
+    selection.appointmentId !== expected.appointmentId || selection.exceptions !== expected.exceptions)) throw invalid();
+  const affected = integer(r.affected, 1, 512), exceptions = integer(r.exceptions, 0, affected);
+  if (typeof r.manifest !== 'string' || !/^[a-f0-9]{64}$/.test(r.manifest)) throw invalid();
+  return Object.freeze({ selection, nominalKey: identifier(r.nominalKey, 64), affected, exceptions, manifest: r.manifest });
+}
+function seriesPlan(input: unknown, key?: string): CalendarSeriesPlanStatus {
+  const r = record(input, ['acceptance', 'state', 'blockedCode', 'publication']);
+  const a = record(r.acceptance, ['operation', 'requestId', 'seriesId', 'controlRevision', 'preparationId', 'basePublicationId']);
+  if (a.operation !== 'series.plan.accepted' || key !== undefined && a.requestId !== key
+    || !['preparing', 'blocked', 'expired', 'aborted', 'published', 'retired'].includes(String(r.state))) throw invalid();
+  requestKey(a.requestId); requestKey(a.seriesId); requestKey(a.preparationId); integer(a.controlRevision, 1);
+  if (r.publication !== null) {
+    const pub = record(r.publication, ['operation', 'id', 'generationId', 'manifestDigest', 'publishedAtMs']);
+    if (pub.operation !== 'series.publication.applied') throw invalid();
+    requestKey(pub.id); requestKey(pub.generationId); integer(pub.publishedAtMs, 0);
+  } else if (r.state === 'published') throw invalid();
+  return Object.freeze(r) as unknown as CalendarSeriesPlanStatus;
+}
+function seriesChildReceipt(input: unknown, key: string, intent: CalendarSeriesChildEditIntent): CalendarSeriesChildEditReceipt {
+  const r = record(input, ['operation', 'requestId', 'id', 'revision']);
+  if (r.operation !== (intent.operation === 'cancel' ? 'series.child.cancelled' : 'series.child.replaced')
+    || r.requestId !== key || r.id !== intent.appointmentId || r.revision !== intent.expectedChildRevision + 1) throw invalid();
+  return Object.freeze(r) as unknown as CalendarSeriesChildEditReceipt;
 }
 function options(value: unknown, control = false, allowOverride = false): Record<string, unknown> {
   const { signal, ...r } = record(value, ['idempotencyKey', 'signal', ...(control ? ['expectedRevision'] : []), ...(allowOverride ? ['override'] : [])]);
@@ -462,8 +645,12 @@ function appointmentLifecycle(value: unknown, appointment: Record<string, unknow
   return Object.freeze({ status, revision, policyRevision, reason });
 }
 function appointmentTransitions(value: unknown, targetId: string): CalendarAppointmentTransitions {
-  const r = record(value, ['id', 'revision', 'policyRevision', 'status', 'allowed']);
-  if (Object.keys(r).length !== 5 || requestKey(r.id) !== targetId) throw invalid();
+  const r = record(value, ['id', 'revision', 'policyRevision', 'status', 'allowed', 'clinical']);
+  const clinical = Object.hasOwn(r, 'clinical') ? record(r.clinical, ['stages', 'waitingRooms', 'attention', 'requiresReason']) : null;
+  if (clinical && (values(clinical.stages, 5).some(stage => !calendarVisitStages.includes(stage as CalendarClinicalInput['stage']))
+    || values(clinical.waitingRooms, 2).some(room => !calendarWaitingRooms.includes(room as CalendarClinicalInput['waitingRoom']))
+    || JSON.stringify(clinical.attention) !== JSON.stringify(calendarAttention) || clinical.requiresReason !== false)) throw invalid();
+  if (Object.keys(r).length !== (clinical ? 6 : 5) || requestKey(r.id) !== targetId) throw invalid();
   const revision = integer(r.revision, 1), policyRevision = integer(r.policyRevision, 1), status = lifecycleStatus(r.status);
   const allowed = values(r.allowed, 5).map(value => {
     const entry = record(value, ['status', 'requiresReason']), next = lifecycleStatus(entry.status);
@@ -473,7 +660,8 @@ function appointmentTransitions(value: unknown, targetId: string): CalendarAppoi
   });
   unique(allowed.map(entry => entry.status));
   if (['completed', 'no-show', 'cancelled'].includes(status) && allowed.length !== 0) throw invalid();
-  return Object.freeze({ id: targetId, revision, policyRevision, status, allowed: Object.freeze(allowed) });
+  return Object.freeze({ id: targetId, revision, policyRevision, status, allowed: Object.freeze(allowed),
+    ...(clinical ? { clinical: clinical as unknown as import('../../calendar/clinical-contracts').CalendarClinicalTransitions } : {}) });
 }
 function region(value: unknown): string {
   if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(value)) throw invalid(); return value;
@@ -614,11 +802,12 @@ function resourceLocationsView(value: unknown): CalendarResourceLocationsView {
   return Object.freeze({ resourceId: r.resourceId as string, resourceRevision: r.resourceRevision as number, locationIds: Object.freeze(locationIds) });
 }
 function capabilityView(value: unknown): CalendarCapabilities {
-  const r = record(value, ['timeZone', 'createOwn', 'manage', 'participants', 'limits', 'allDayAppointments', 'locationPolicies', 'appointmentOverrides', 'overrideGrants']), limits = record(r.limits, ['maxRangeDays', 'maxPageSize', 'maxResources', 'maxParticipants']);
-  if (Object.keys(r).length !== 5 + ['allDayAppointments', 'locationPolicies', 'appointmentOverrides', 'overrideGrants'].filter(field => Object.hasOwn(r, field)).length || Object.keys(limits).length !== 4 || typeof r.createOwn !== 'boolean'
+  const r = record(value, ['timeZone', 'createOwn', 'manage', 'participants', 'limits', 'allDayAppointments', 'locationPolicies', 'appointmentOverrides', 'overrideGrants', 'selfBooking', 'reminders', 'clinical', 'recurrence']), limits = record(r.limits, ['maxRangeDays', 'maxPageSize', 'maxResources', 'maxParticipants']);
+  if (Object.keys(r).length !== 5 + ['allDayAppointments', 'locationPolicies', 'appointmentOverrides', 'overrideGrants', 'selfBooking', 'reminders', 'clinical', 'recurrence'].filter(field => Object.hasOwn(r, field)).length || Object.keys(limits).length !== 4 || typeof r.createOwn !== 'boolean'
     || Object.hasOwn(r, 'allDayAppointments') && typeof r.allDayAppointments !== 'boolean'
     || Object.hasOwn(r, 'locationPolicies') && typeof r.locationPolicies !== 'boolean'
     || Object.hasOwn(r, 'appointmentOverrides') && typeof r.appointmentOverrides !== 'boolean'
+    || ['selfBooking', 'reminders', 'clinical', 'recurrence'].some(field => Object.hasOwn(r, field) && typeof r[field] !== 'boolean')
     || Object.hasOwn(r, 'overrideGrants') && typeof r.overrideGrants !== 'boolean'
     || typeof r.manage !== 'boolean' || typeof r.participants !== 'boolean' || r.participants && !r.manage) throw invalid();
   zone(r.timeZone);
@@ -626,6 +815,7 @@ function capabilityView(value: unknown): CalendarCapabilities {
     ...(Object.hasOwn(r, 'allDayAppointments') ? { allDayAppointments: r.allDayAppointments as boolean } : {}),
     ...(Object.hasOwn(r, 'locationPolicies') ? { locationPolicies: r.locationPolicies as boolean } : {}),
     ...(Object.hasOwn(r, 'appointmentOverrides') ? { appointmentOverrides: r.appointmentOverrides as boolean } : {}),
+    ...Object.fromEntries(['selfBooking', 'reminders', 'clinical', 'recurrence'].filter(field => Object.hasOwn(r, field)).map(field => [field, r[field]])),
     ...(Object.hasOwn(r, 'overrideGrants') ? { overrideGrants: r.overrideGrants as boolean } : {}),
     limits: Object.freeze({ maxRangeDays: integer(limits.maxRangeDays, 1, 31), maxPageSize: integer(limits.maxPageSize, 1, 100),
       maxResources: integer(limits.maxResources, 1, 16), maxParticipants: integer(limits.maxParticipants, 1, 100) }) });
@@ -823,14 +1013,36 @@ function pageBoundary(items: readonly { readonly id: string }[], truncated: bool
   }
 }
 function resourceView(value: unknown): CalendarResourceView {
-  const r = record(value, ['id', 'label', 'kind', 'ownerId', 'timeZone', 'revision', 'active']);
-  if (Object.keys(r).length !== 7 || r.kind !== 'person' && r.kind !== 'room' && r.kind !== 'equipment' || typeof r.active !== 'boolean') throw invalid();
+  const r = { ...record(value, ['id', 'label', 'kind', 'ownerId', 'timeZone', 'revision', 'active', 'allowed']) };
+  if (Object.hasOwn(r, 'allowed')) {
+    const rights = values(r.allowed, 4).map(value => {
+      if (value !== 'busy' && value !== 'details' && value !== 'book' && value !== 'manage') throw invalid();
+      return value;
+    });
+    unique(rights); r.allowed = Object.freeze(rights);
+  }
+  if (Object.keys(r).length !== (Object.hasOwn(r, 'allowed') ? 8 : 7) || r.kind !== 'person' && r.kind !== 'room' && r.kind !== 'equipment' || typeof r.active !== 'boolean') throw invalid();
   requestKey(r.id); identifier(r.label, 256); if (r.ownerId !== null) requestKey(r.ownerId); zone(r.timeZone); integer(r.revision, 1);
   return Object.freeze(r) as unknown as CalendarResourceView;
 }
 function appointmentView(value: unknown): CalendarAppointmentView {
-  const r = record(value, ['id', 'revision', 'resourceIds', 'title', 'startAt', 'endAt', 'timeZone', 'bufferBeforeMinutes', 'bufferAfterMinutes', 'status', 'createdBy', 'appointmentType', 'lifecycle', 'visit', 'interval']);
-  if (Object.keys(r).length !== 11 + (Object.hasOwn(r, 'interval') ? 1 : 0) + (Object.hasOwn(r, 'appointmentType') ? 1 : 0) + (Object.hasOwn(r, 'lifecycle') ? 1 : 0) + (Object.hasOwn(r, 'visit') ? 1 : 0)
+  const r = record(value, ['id', 'revision', 'resourceIds', 'title', 'startAt', 'endAt', 'timeZone', 'bufferBeforeMinutes', 'bufferAfterMinutes', 'status', 'createdBy', 'appointmentType', 'lifecycle', 'visit', 'interval', 'clinical', 'series']);
+  if (Object.hasOwn(r, 'clinical')) {
+    const c = record(r.clinical, ['stage', 'waitingRoom', 'attention', 'arrivedAt', 'reason']);
+    if (!calendarVisitStages.includes(c.stage as CalendarClinicalInput['stage'])
+      || !calendarWaitingRooms.includes(c.waitingRoom as CalendarClinicalInput['waitingRoom'])
+      || !calendarAttention.includes(c.attention as CalendarClinicalInput['attention'])
+      || (c.stage === 'waiting') !== (c.waitingRoom !== 'none') || (c.stage === 'scheduled') !== (c.arrivedAt === null)) throw invalid();
+    if (c.arrivedAt !== null) instant(c.arrivedAt);
+    if (c.reason !== null) lifecycleReason(c.reason);
+  }
+  if (Object.hasOwn(r, 'series')) {
+    const child = record(r.series, ['kind', 'seriesId', 'logicalSegmentId', 'nominalKey', 'sourceGeneration', 'exceptionRevision', 'editPolicy']);
+    if (child.kind !== 'series-child-v1' || child.editPolicy !== 'canonical-series-action') throw invalid();
+    requestKey(child.seriesId); requestKey(child.logicalSegmentId); identifier(child.nominalKey, 128);
+    integer(child.sourceGeneration, 1); integer(child.exceptionRevision, 0);
+  }
+  if (Object.keys(r).length !== 11 + Number(Object.hasOwn(r, 'clinical')) + Number(Object.hasOwn(r, 'series')) + (Object.hasOwn(r, 'interval') ? 1 : 0) + (Object.hasOwn(r, 'appointmentType') ? 1 : 0) + (Object.hasOwn(r, 'lifecycle') ? 1 : 0) + (Object.hasOwn(r, 'visit') ? 1 : 0)
     || r.status !== 'confirmed' && r.status !== 'cancelled') throw invalid();
   requestKey(r.id); integer(r.revision, 1); const resourceIds = ids(r.resourceIds); identifier(r.title, 512); requestKey(r.createdBy);
   instant(r.startAt); instant(r.endAt); if (Date.parse(String(r.endAt)) <= Date.parse(String(r.startAt))) throw invalid();
@@ -923,10 +1135,20 @@ function calendarReceipt(value: unknown): CalendarCommandReceipt {
     'location.created', 'location.updated', 'resource.override-grant-changed',
     'type.created', 'type.updated', 'resource.types-changed',
     'block.created', 'block.rescheduled', 'block.cancelled', 'hold.acquired', 'hold.released',
-    'appointment.created', 'appointment.rescheduled', 'appointment.updated', 'appointment.cancelled', 'appointment.transitioned', 'appointment.participants-changed', 'lifecycle.policy-changed'].includes(r.operation)
+    'appointment.created', 'appointment.rescheduled', 'appointment.updated', 'appointment.cancelled', 'appointment.transitioned', 'appointment.clinical-changed', 'appointment.participants-changed', 'lifecycle.policy-changed'].includes(r.operation)
     || r.operation === 'lifecycle.policy-changed' && r.id !== 'policy' || typeof r.changed !== 'boolean') throw invalid();
   if (r.operation === 'appointment.transitioned' && !r.changed) throw invalid();
   requestKey(r.requestId); requestKey(r.id); integer(r.revision, 1); return Object.freeze(r) as unknown as CalendarCommandReceipt;
+}
+function resourceGrants(value: unknown, resourceId: string, userId: string): CalendarResourceGrantsView {
+  const row = record(value, ['resourceId', 'userId', 'resourceRevision', 'grants']);
+  if (row.resourceId !== resourceId || row.userId !== userId) throw invalid();
+  const grants = values(row.grants, 4).map(grant => {
+    if (grant !== 'busy' && grant !== 'details' && grant !== 'book' && grant !== 'manage') throw invalid();
+    return grant;
+  });
+  unique(grants);
+  return { resourceId, userId, resourceRevision: integer(row.resourceRevision, 1), grants };
 }
 function record(value: unknown, fields: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw invalid();

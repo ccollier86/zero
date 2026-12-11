@@ -220,11 +220,13 @@ export class DatabaseWriterOperationEngine {
   /** Non-mutating, actor-code-owned aggregate projection, also available at capacity. */
   inspectAdmission(): DatabaseWriterAdmissionInspection {
     this.assertOpen();
-    return this.runtime.db.transaction(() => this.withAdmissionContext(context => Object.freeze({
+    // This writer-lane read does not carry a commit revision. A deferred
+    // snapshot keeps counts and projection together while forbidding writes.
+    return this.runtime.db.readAtCurrentSequence(() => this.withAdmissionContext(context => Object.freeze({
       policyFingerprint: this.writerPolicyFingerprint ?? null,
       receipts: context.receipts,
       admission: this.realm.writerAdmission ? synchronousAdmissionValue(this.realm.writerAdmission.project(context)) : null,
-    })));
+    }))).value;
   }
 
   private withAdmissionContext<T>(run: (context: DatabaseWriterAdmissionContext) => T): T {

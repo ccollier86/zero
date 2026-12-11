@@ -37,6 +37,7 @@ readiness.
 - [Check families](./check-families.md): which system owns each finding/remedy.
 - [Source audit](./source-audit.md): config-free AST migration inspection, legacy heuristics, roots, confidence and deliberate exceptions.
 - [Infrastructure inspection](./infrastructure-inspection.md): system/app planes and read-only existing SQLite.
+- [Calendar checks](./calendar.md): stopped owner files, adoption, registration and retirement evidence.
 - [Automation diagnostics](./database-automations.md): caller-supplied readiness/health/fingerprints.
 - [Worker diagnostics](../../backend/workers/index.md): foundation-branch entry existence,
   fixed launch-wrapper review and explicit environment findings; no process/task launch.

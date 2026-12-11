@@ -198,6 +198,7 @@ export function admitCalendarIntegrationEffect(context: DatabaseWriteCommandCont
   return calendarCommand(() => {
     const { r, owner } = owned(context, input, ['id', 'executionId', 'nonce', 'registration', 'workflow']);
     const stored = integrationContext(context, owner.scopeId, r.id), executionId = calendarKey(r.executionId), nonce = calendarKey(r.nonce);
+    if (stored.view().policy.adapter !== 'observation-v1') throw new CalendarError('CALENDAR_FORBIDDEN');
     const prior = context.db.get('_calendar_integration_effect_admissions', stored.intent.id) as IntegrationAdmissionRow | null;
     if (prior) return { admitted: false, effect: effectView(context, prior) };
     const now = calendarNow(), view = stored.view(now);

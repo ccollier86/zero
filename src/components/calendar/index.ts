@@ -1,4 +1,4 @@
-/** Experimental presentation family plus the opt-in connected one-off core workspace. Server authority is separate. */
+/** Experimental presentation family and managed calendar workspace. Server authority is separate. */
 import './styles/calendar-tokens.css';
 export { CalendarModal, CalendarManagedForm, CalendarDismiss, CalendarPopover } from './components/calendar-surfaces';
 export { CalendarSchedule } from './components/calendar-schedule';
@@ -57,6 +57,10 @@ export { AppointmentEditor } from './components/appointment-editor';
 export { AppointmentDetails } from './components/appointment-details';
 export { AppointmentAppearancePicker, AppointmentStatusPopover, AppointmentWorkflowFields, VisitIcon } from './components/appointment-controls';
 export { BookingPreview, BookingSettingsPanel } from './components/booking-preview';
+export { CalendarSelfBookingForm, CalendarBookingReviewPanel } from './components/calendar-self-booking';
+export { CalendarOperationsPanel } from './components/calendar-operations';
+export type { CalendarOperationsPanelProps } from './components/calendar-operations';
+export type { CalendarSelfBookingFormProps, CalendarBookingReviewPanelProps } from './components/calendar-self-booking';
 export type { BookingSettings, BookingSlot, BookingVisitor } from './models/booking-model';
 export type { AppointmentAppearance, AppointmentColor, AppointmentStatus, CalendarUiOptions, EventDraft, ScheduleEvent, VisitProgress, VisitStage, WaitingRoom } from './types';
 export type { CalendarResource, EventPresentation, GridColumn, MenuTarget, SlotTarget } from './types';

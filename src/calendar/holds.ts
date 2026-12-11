@@ -32,11 +32,11 @@ function intervalFields(interval: CalendarTimedInterval) {
     buffer_before: interval.bufferBeforeMinutes, buffer_after: interval.bufferAfterMinutes,
     occupied_start_ms: interval.occupiedStartMs, occupied_end_ms: interval.occupiedEndMs };
 }
-function assertLiveQuota(context: DatabaseWriteCommandContext, actor: CalendarActor, now: number): void {
-  const filters = [eq('scope_id', actor.scopeId), eq('status', 'held'), { type: 'field' as const, field: 'expires_ms', operator: 'gt' as const, value: now }];
+export function assertCalendarLiveHoldQuota(context: DatabaseWriteCommandContext, scopeId: string, principal: string, now: number): void {
+  const filters = [eq('scope_id', scopeId), eq('status', 'held'), { type: 'field' as const, field: 'expires_ms', operator: 'gt' as const, value: now }];
   const order = [{ field: 'expires_ms', direction: 'asc' as const }];
   // Indexed, bounded live probes: retained expired history never consumes active quota or requires a sweeping timer.
-  if (context.db.find('calendar_holds', { select: ['id'], filters: [...filters, eq('principal', actor.principal)], order, limit: CALENDAR_HOLD_LIMITS.principal }).length >= CALENDAR_HOLD_LIMITS.principal
+  if (context.db.find('calendar_holds', { select: ['id'], filters: [...filters, eq('principal', principal)], order, limit: CALENDAR_HOLD_LIMITS.principal }).length >= CALENDAR_HOLD_LIMITS.principal
     || context.db.find('calendar_holds', { select: ['id'], filters, order, limit: CALENDAR_HOLD_LIMITS.scope }).length >= CALENDAR_HOLD_LIMITS.scope) throw new CalendarError('CALENDAR_CAPACITY');
 }
 
@@ -71,7 +71,7 @@ export function acquireCalendarHold(context: DatabaseWriteCommandContext, input:
       assertCalendarBookingType(context, actor, resourceIds, acceptedInterval, appointmentType);
       assertCalendarResourceLocationCoverage(context, actor.scopeId, resourceIds, visitRef, acceptedInterval);
       const visit = assertCalendarBookingVisit(context, actor, resourceIds, visitRef);
-      assertLiveQuota(context, actor, now);
+      assertCalendarLiveHoldQuota(context, actor.scopeId, actor.principal, now);
       assertCalendarAvailability(context, actor.scopeId, resourceIds, acceptedInterval);
       assertCalendarResourcesAvailable(context, actor.scopeId, resourceIds, acceptedInterval, undefined, now);
       calendarBudget(context, 'holds');
@@ -93,12 +93,19 @@ export function acquireCalendarHold(context: DatabaseWriteCommandContext, input:
   });
 }
 
+// Guardian principals are bare SHA-256 digests. This separate private
+// namespace is assigned by the signed booking writer, never a supplied user ID.
+export function calendarReviewHoldPrincipal(principal: string) { return 'booking.review.v1:' + principal; }
+
 export function releaseCalendarHold(context: DatabaseWriteCommandContext, input: unknown) {
   return calendarCommand(() => {
     const r = calendarRecord(input, ['actor', 'requestId', 'id', 'expectedRevision', 'confirmed']), actor = calendarActor(r.actor);
     assertCalendarOwner(context, actor.scopeId);
     const { row, resourceIds, reservations } = calendarHold(context, actor, r.id), expectedRevision = calendarInteger(r.expectedRevision, 1);
     if (r.confirmed !== true) throw new CalendarError('CALENDAR_INPUT_INVALID');
+    // The review decision must release capacity and settle the pending request
+    // in the same transaction. A co-resource manager has no review authority.
+    if (/^booking\.review\.v1:[a-f0-9]{64}$/.test(row.principal)) throw new CalendarError('CALENDAR_NOT_FOUND');
     return calendarIntent(context, actor, r.requestId, ['hold.release', row.id, expectedRevision], 'hold', 'book', requestId => {
       calendarRevision(row, expectedRevision);
       if (row.status === 'confirmed') throw new CalendarError('CALENDAR_HOLD_STALE');

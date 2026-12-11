@@ -31,6 +31,11 @@ export interface CalendarIntegrationInspection {
   readonly rules: readonly CalendarIntegrationInspectionRule[];
   /** Existence, not exact totals, eligibility or an assertion that handoff is ready. */
   readonly dispatch: { readonly pending: boolean; readonly unknown: boolean; readonly blocked: boolean; readonly accepted: boolean; readonly claimed: boolean };
-  /** A cutoff exists without a source-local observation outcome; never provider success. */
-  readonly effects: { readonly admittedButUnsettled: boolean };
+  /** Existence flags only. Native acceptance is not delivery or attention. */
+  readonly effects: { readonly admittedButUnsettled: boolean; readonly reminders?: {
+    readonly nativeNotice: boolean; readonly emptyAudience: boolean; readonly unknown: boolean; readonly reviewRequired: boolean;
+    readonly email?: {
+      readonly accepted: boolean; readonly rejected: boolean; readonly partial: boolean; readonly suppressed: boolean; readonly unknown: boolean;
+    };
+  } };
 }

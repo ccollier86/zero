@@ -64,6 +64,16 @@ export function readCalendarOrdinaryAppointmentView(context: DatabaseReadQueryCo
 }
 const readAppointmentView = readCalendarOrdinaryAppointmentView;
 export function listCalendarResources(context: DatabaseReadQueryContext, input: unknown) {
+  if (calendarRecord(input).kind === 'grants') {
+    const r = calendarRecord(input, ['actor', 'kind', 'id', 'userId']), actor = calendarActor(r.actor);
+    owner(context, actor.scopeId);
+    const row = readCalendarResourceForRight(context, actor, calendarKey(r.id), 'manage'), userId = calendarKey(r.userId);
+    const selected = context.database.query<Record<CalendarGrant, number>>(
+      'SELECT busy,details,book,manage FROM _calendar_grants WHERE id=? AND scope_id=? AND resource_id=? AND user_id=?'
+    ).get(grantId(actor.scopeId, row.id, userId), actor.scopeId, row.id, userId);
+    const grants = (['busy', 'details', 'book', 'manage'] as const).filter(key => selected?.[key] === 1);
+    return { resourceId: row.id, userId, resourceRevision: row.revision, grants };
+  }
   const r = calendarRecord(input, ['actor', 'limit', 'after', 'locationIds', 'regions']), actor = calendarActor(r.actor), limit = calendarInteger(r.limit ?? 25, 1, CALENDAR_LIMITS.page);
   const after = r.after === undefined ? '' : calendarKey(r.after); owner(context, actor.scopeId);
   const locationIds = calendarLocationSelection(r.locationIds ?? []), regions = calendarRegionSelection(r.regions ?? []);
@@ -74,7 +84,14 @@ export function listCalendarResources(context: DatabaseReadQueryContext, input: 
   const predicates = [...(locationIds.length ? [`m.location_id IN (${locationIds.map(() => '?').join(',')})`] : []),
     ...(regions.length ? [`h.region IN (${regions.map(() => '?').join(',')})`] : [])];
   const rows = context.database.query<CalendarResourceRow>(`SELECT r.* FROM calendar_resources r WHERE r.scope_id=? AND r.id>? AND ${right.sql}${predicates.length ? ' AND ' + membership(predicates.join(' AND ')) : ''} ORDER BY r.id LIMIT ?`).all(actor.scopeId, after, ...right.params, ...locationIds, ...regions, limit + 1);
-  return { items: rows.slice(0, limit).map(resourceView), truncated: rows.length > limit, nextAfter: rows.length > limit ? rows[limit - 1]!.id : null };
+  const page = rows.slice(0, limit);
+  const delegated = actor.manageAll ? [] : page.filter(row => row.owner_id !== actor.userId);
+  const grants = new Map((delegated.length ? context.database.query<Record<string, string | number>>(
+    'SELECT * FROM _calendar_grants WHERE scope_id=? AND user_id=? AND resource_id IN (' + delegated.map(() => '?').join(',') + ')'
+  ).all(actor.scopeId, actor.userId, ...delegated.map(row => row.id)) : []).map(row => [row.resource_id, row]));
+  const items = page.map(row => ({ ...resourceView(row), allowed: (['busy', 'details', 'book', 'manage'] as const)
+    .filter(right => hasCalendarRight(actor, row, grants.get(row.id) ?? null, right)) }));
+  return { items, truncated: rows.length > limit, nextAfter: rows.length > limit ? rows[limit - 1]!.id : null };
 }
 export function admitCalendarReadRange(context: DatabaseReadQueryContext, input: unknown, right: 'busy' | 'details') {
   const r = calendarRecord(input, ['actor', 'resourceIds', 'startAt', 'endAt', 'limit']), actor = calendarActor(r.actor), ids = calendarSelection(r.resourceIds);

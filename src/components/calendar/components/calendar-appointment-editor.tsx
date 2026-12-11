@@ -28,6 +28,11 @@ import { CalendarVisitFields } from './calendar-visit-fields';
 import { useCalendarParticipantSelection } from './calendar-connected-participant-fields';
 import { useCalendarDraftMutation } from './use-calendar-draft-mutation';
 import { TimePicker } from './time-picker';
+import { RepeatPicker } from './repeat-picker';
+import { CalendarSelect } from './calendar-select';
+import type { RepeatRule } from '../models/recurrence-model';
+import { calendarSeriesAuthoring } from '../models/calendar-series-model';
+import type { CalendarTimedSeriesAuthoring } from '../../../calendar/series-authoring';
 import { Button, Checkbox, Group, Stack, Switch, Text, TextInput, Textarea } from './calendar-ui';
 
 export interface CalendarAppointmentEditorProps {
@@ -45,6 +50,10 @@ export interface CalendarAppointmentEditorProps {
   readonly appointmentOverrides?: boolean;
   readonly maxResources?: number;
   readonly maxParticipants?: number;
+  /** Controlled series review. A repeat selection never dispatches an ordinary appointment. */
+  readonly onReviewSeries?: (authoring: CalendarTimedSeriesAuthoring, trigger?: HTMLElement) => void;
+  readonly clinical?: boolean;
+  readonly reminders?: boolean;
   onAuthorityLost(): void;
   onClose(): void;
   onUnknown(request: CalendarPendingRequest): void;
@@ -67,7 +76,7 @@ export function CalendarAppointmentEditor(props: CalendarAppointmentEditorProps)
   const currentKey = useRef(key); currentKey.current = key;
   const admitted = contextClient === props.client && calendarScopeReadable(props.client, props.scopeKey);
   useEffect(() => { if (!admitted) props.onAuthorityLost(); }, [admitted, props.onAuthorityLost]);
-  if (!admitted) return null;
+  if (!admitted || props.session.record?.series) return null;
   return <CurrentCalendarAppointmentEditor key={key} {...props} isOwnerCurrent={() => owner.current === selectedOwner && currentKey.current === key} />;
 }
 function CurrentCalendarAppointmentEditor(props: CalendarAppointmentEditorProps & { readonly isOwnerCurrent: () => boolean }) {
@@ -79,6 +88,8 @@ function CurrentCalendarAppointmentEditor(props: CalendarAppointmentEditorProps 
     ...(session.record.visit ? { visit: session.record.visit.mode === 'in-person'
       ? { ...session.record.visit, location: { ...session.record.visit.location } } : { ...session.record.visit } } : {}) } : undefined).current;
   const timeZone = useRef(session.timeZone).current;
+  const [rule, setRule] = useState<RepeatRule | null>(null), [fold, setFold] = useState<'earlier' | 'later'>('earlier');
+  const currentRule = useRef(rule); currentRule.current = rule;
   const contextClient = useClientMaybe(), owner = useRef({ client, contextClient, scopeKey }); owner.current = { client, contextClient, scopeKey };
   const initial = useRef(copyDraft(session.initial)).current;
   const [draft, setDraft] = useState(initial), draftRef = useRef(draft); draftRef.current = draft;
@@ -217,6 +228,14 @@ function CurrentCalendarAppointmentEditor(props: CalendarAppointmentEditorProps 
       record, participantsEnabled: participantMode.enabled, initialParticipants: participantBase,
       maxResources: props.maxResources, maxParticipants: props.maxParticipants });
     if ('error' in shaped) { setValidationError(shaped.error); return; }
+    if (currentRule.current !== rule) return;
+    if (rule) {
+      if (state.phase !== 'editing' || !props.onReviewSeries || reviewEngaged || shaped.kind !== 'create' || shaped.input.startAt === undefined) {
+        setValidationError('Review repeat settings on an eligible timed appointment. No booking was sent.'); return;
+      }
+      props.onReviewSeries(calendarSeriesAuthoring(shaped.input, rule, fold), session.trigger);
+      return;
+    }
     const selectedReview = review.submission(context, reviewBasis ?? 'invalid');
     if (!selectedReview) { setValidationError('Review the current draft explicitly or cancel exception review before saving.'); return; }
     const request: CalendarPendingRequest = { key: selectedReview.key ?? 'calendar-ui:' + crypto.randomUUID(),
@@ -234,7 +253,7 @@ function CurrentCalendarAppointmentEditor(props: CalendarAppointmentEditorProps 
     participantsEnabled: participantMode.enabled, initialParticipants: participantBase, maxResources: props.maxResources, maxParticipants: props.maxParticipants });
   const baseDisabled = detailPending || stale || ended || !catalogCurrent || !newResourcesCurrent
     || !participantReady || !exactInterval || 'error' in shaped || !!record && !changed;
-  const reviewBasis = props.appointmentOverrides === true && !baseDisabled && 'input' in shaped ? JSON.stringify([scopeKey, session.key,
+  const reviewBasis = !rule && props.appointmentOverrides === true && !baseDisabled && 'input' in shaped ? JSON.stringify([scopeKey, session.key,
     record?.id ?? null, record?.revision ?? null, shaped.kind, shaped.input, readRevision ?? null,
     resources.filter(resource => draft.resourceIds.includes(resource.id)).map(resource => [resource.id, resource.revision, resource.active])]) : null;
   const currentReviewBasis = useRef(reviewBasis); currentReviewBasis.current = reviewBasis;
@@ -259,14 +278,14 @@ function CurrentCalendarAppointmentEditor(props: CalendarAppointmentEditorProps 
   const expiredReview = reviewState.result?.status === 'reviewable' && Date.parse(reviewState.result.expiresAt) <= Date.now();
   const reviewedSaveReady = !reviewEngaged || reviewReady && (reviewState.result?.status === 'clear'
     || reviewState.result?.status === 'reviewable' && reviewState.selected && validReason && !expiredReview);
-  const disabled = state.phase !== 'editing' || baseDisabled || !reviewedSaveReady;
+  const disabled = state.phase !== 'editing' || baseDisabled || !reviewedSaveReady || !!rule && (!props.onReviewSeries || allDay || reviewEngaged);
   const buffers = { before: draft.bufferBeforeMinutes ?? record?.bufferBeforeMinutes ?? typeSelection.snapshot?.bufferBeforeMinutes ?? 0,
     after: draft.bufferAfterMinutes ?? record?.bufferAfterMinutes ?? typeSelection.snapshot?.bufferAfterMinutes ?? 0 };
   const times = Array.from({ length: 96 }, (_, index) => index * 15);
   const error = state.error ?? validationError;
   if (authorityLost) return null;
   return <ControlledModal<CalendarCommandReceipt> open identityKey={session.key} busy={state.busy}
-    dirty={changed || reviewState.selected || !!reviewState.reason || state.phase === 'unknown' || state.phase === 'accepted'} error={error}
+    dirty={changed || !!rule || reviewState.selected || !!reviewState.reason || state.phase === 'unknown' || state.phase === 'accepted'} error={error}
     onOpenChange={open => { if (!open) props.onClose(); }} descriptor={{ title: record ? 'Edit appointment' : 'New appointment', trigger: session.trigger,
       allowEditingWhilePending: true,
       size: 'sm', customSize: { width: 'var(--calendar-size-420)' }, className: 'calendar-managed-dialog calendar-managed-radius-md',
@@ -327,13 +346,21 @@ function CurrentCalendarAppointmentEditor(props: CalendarAppointmentEditorProps 
                 <Group gap="xs"><Button size="xs" variant="default" disabled={state.phase !== 'editing' || baseDisabled || props.appointmentOverrides !== true || reviewState.phase === 'loading'} onClick={() => beginReview(context)}>Review exception availability</Button>
                   {reviewEngaged && <Button size="xs" variant="subtle" disabled={state.phase !== 'editing'} onClick={() => { if (phaseRef.current === 'editing' && current(context)) review.cancel(); }}>Cancel exception review</Button>}</Group>
               </Stack> : undefined,
-              repeatControl: <Text size="xs" c="dimmed">One-off appointment · recurrence unavailable</Text>,
-              appearanceControl: <Text size="xs" c="dimmed">Per-appointment appearance and attention unavailable</Text>,
+              repeatControl: !record && props.onReviewSeries && (!allDay || rule) && state.phase === 'editing' ? <Stack gap="xs">
+                <RepeatPicker value={rule} start={draft.date} onChange={next => { controller.edit(); setRule(next); }} />
+                {rule && <>
+                  <CalendarSelect label="When local time repeats" data={['earlier', 'later']} value={fold}
+                    onChange={value => { if (value === 'earlier' || value === 'later') setFold(value); }} />
+                  <Text size="xs" c="dimmed">{allDay ? 'All-day series are unavailable. Clear repeat or switch to timed.' :
+                    'Dates are a pattern preview, not a reservation. Missing local times are skipped.'}</Text>
+                </>}
+              </Stack> : <Text size="xs" c="dimmed">{rule ? 'Series review' : 'One-off appointment · recurrence unavailable'}</Text>,
+              appearanceControl: <Text size="xs" c="dimmed">{props.clinical ? 'Manage attention from visit details.' : 'Per-appointment appearance and attention unavailable'}</Text>,
               notesControl: <Textarea aria-label="Notes unavailable" disabled value="" placeholder="Notes unavailable · not saved" size="xs" variant="unstyled" />,
-              reminderControl: <Text size="xs" c="dimmed">Automatic reminders unavailable</Text>,
+              reminderControl: <Text size="xs" c="dimmed">{props.reminders ? 'Reminders follow server policy.' : 'Automatic reminders unavailable'}</Text>,
               sendReminderControl: <Switch label="Send reminder · unavailable" checked={false} disabled />,
               telehealthControl: draft.visitMode === 'video' ? <Text size="xs" c="dimmed">Video visit mode only · no provider call link is configured</Text> : null,
-              workflowControl: <Text size="xs" c="dimmed">Clinical progress, lobby and attention unavailable. Status changes use current authorized transition actions, separately from this scheduling save.</Text>,
+              workflowControl: <Text size="xs" c="dimmed">{props.clinical ? 'Visit progress, lobby and attention are reviewed in details. Status changes use current authorized transition actions.' : 'Clinical progress, lobby and attention unavailable. Status changes use current authorized transition actions, separately from this scheduling save.'}</Text>,
               notice: `Scheduling timezone · ${timeZone}. One atomic save reserves the complete resource set and supported fields. No invitation is sent.`,
               warning: stale ? 'The appointment changed. Your draft is preserved without rebasing; close and review current details.'
                 : !exactInterval ? 'This exact-instant appointment cannot be represented by the minute-precision editor. Use the native API; no time will be clipped.' : undefined,
@@ -341,7 +368,7 @@ function CurrentCalendarAppointmentEditor(props: CalendarAppointmentEditorProps 
               <Group gap="xs">{state.phase === 'unknown' && state.request && <Text size="xs">Original request · {state.request.key}</Text>}
                 {state.phase === 'unknown' ? <Button size="xs" disabled={state.busy} onClick={() => { void controller.reconcile(context); }}>Reconcile original request</Button>
                   : <Button size="xs" type="submit" disabled={disabled}>{state.phase === 'submitting' ? 'Submitting…' : state.phase === 'accepted' ? 'Submitted revision accepted'
-                    : reviewReady && reviewState.result?.status === 'reviewable' && reviewState.selected ? 'Save with reviewed overlap' : record ? 'Save appointment' : 'Create appointment'}</Button>}</Group></>} />
+                    : rule ? 'Review series…' : reviewReady && reviewState.result?.status === 'reviewable' && reviewState.selected ? 'Save with reviewed overlap' : record ? 'Save appointment' : 'Create appointment'}</Button>}</Group></>} />
         </form>,
     }} />;
 }

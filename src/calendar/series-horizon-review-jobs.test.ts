@@ -58,7 +58,7 @@ test('stop recovery reads every original Jobs key through missing creates and st
     expect(memory.commands).toHaveLength(initialWrites);
 
     const first = await scheduleCalendarSeriesHorizon(native.api, registration, input);
-    const firstWithoutStart = { slice: 0, createAccepted: true, scheduleId: first.id, scheduleControl: 'active' };
+    const firstWithoutStart = { slice: 0, createAccepted: true, scheduleId: first.id, scheduleControl: 'active' } as const;
     const afterSeedWrites = memory.commands.length;
     expect(await defaultRead()).toEqual([firstWithoutStart]);
     expect(keys.splice(0)).toEqual(allKeys.slice(0, 1));

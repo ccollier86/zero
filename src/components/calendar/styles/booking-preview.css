@@ -1,3 +1,5 @@
+/* Production visitors must see the timezone and hold terms before committing on a phone. */
+.booking-summary.booking-policy p, .booking-summary.booking-policy .booking-local-notice { display: block; }
 .booking-modal-body { padding-top: 0; }
 .booking-preview-toolbar { display: flex; justify-content: space-between; gap: var(--calendar-size-10); align-items: center; flex-wrap: wrap; padding: var(--calendar-size-4) 0 var(--calendar-size-12); border-bottom: var(--calendar-size-1) solid var(--calendar-color-gray-2); }
 .booking-visitor-preview { display: flex; align-items: center; flex-wrap: wrap; gap: var(--calendar-size-10); font-size: var(--calendar-size-11); color: var(--calendar-muted); padding: var(--calendar-size-13) 0; }

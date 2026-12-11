@@ -8,7 +8,6 @@ import { JobsRuntime } from '../../jobs/runtime';
 import { JobsService } from '../../jobs/service';
 import { createJobsHttp } from '../../jobs/http';
 import { workflowDeferredStarts } from '../../workflows/workflow-deferred-start-bridge';
-import type { WorkflowService } from '../../workflows/workflow-service';
 import { emitPlatformCodeTo } from '../../observability/sink';
 import { OBS_CODES } from '../../observability/codes';
 import { installJobsLogging } from '../../jobs/logging';
@@ -37,6 +36,8 @@ export interface ManagedJobsOwner {
   sealDependencies(): void;
   /** Failure/cancellation inside the unsealed beforeRecovery factory only. */
   cancelPreparation(): Promise<void>;
+  /** Lease loss: the workflow owner itself is already retiring. Never join its own stop. */
+  retire(): Promise<void>;
   start(scheduler: SchedulerService): void;
   close(): Promise<void>;
 }
@@ -45,7 +46,7 @@ export interface ManagedJobsOwner {
  * Evidence stays alive until dependent Torrent activities have stopped.
  */
 export async function prepareManagedJobs(app: Elysia, runtime: ZeroAppRuntime, config: ResolvedConfig,
-  workflows: WorkflowService, stopWorkflows: () => Promise<void>): Promise<ManagedJobsOwner | null> {
+  workflows: WorkflowService, stopWorkflows: () => Promise<void>, routesMounted = false): Promise<ManagedJobsOwner | null> {
   if (!config.jobs) return null;
   const manager = runtime.require(ZERO_DATABASE_MANAGER), logging = runtime.get(ZERO_LOGGING_RUNTIME), authority = runtime.require(ZERO_DATABASE_COMMIT_AUTHORITY);
   const bridge = workflowDeferredStarts(workflows); bridge.assertRuntimeCurrent();
@@ -90,6 +91,7 @@ export async function prepareManagedJobs(app: Elysia, runtime: ZeroAppRuntime, c
         const failures = [...await physicalShutdown];
         try { await dependency?.closeProvider(); } catch (error) { providerFailed = true; failures.push(error); }
         if (failures.length) throw new AggregateError(failures, 'Managed Jobs/dependent workflow shutdown failed.');
+        unregister?.();
       });
       closeTask = task;
       // Retry only a failed dependent final provider. Completed physical joins
@@ -105,7 +107,7 @@ export async function prepareManagedJobs(app: Elysia, runtime: ZeroAppRuntime, c
     const close = () => beginClose(true);
     unregister = runtime.addCleanup(close);
     runtime.set(ZERO_JOBS_SERVICE, selected);
-    app.use(await createJobsHttp(runtime));
+    if (!routesMounted) app.use(await createJobsHttp(runtime));
     return Object.freeze({ service: selected,
       assertDependency(owner: WorkflowService, definition: JobDefinition) {
         if (phase !== 'preparing' || owner !== workflows) throw new JobsError('JOBS_NOT_READY');
@@ -124,6 +126,7 @@ export async function prepareManagedJobs(app: Elysia, runtime: ZeroAppRuntime, c
         if (phase === 'closing') throw new JobsError('JOBS_NOT_READY');
         if (phase === 'preparing') phase = 'sealed';
       },
+      retire: () => beginClose(false),
       cancelPreparation() {
         if (phase !== 'preparing') return Promise.reject(new JobsError('JOBS_NOT_READY'));
         // This factory has not admitted recovery. Never recursively stop the

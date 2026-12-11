@@ -236,7 +236,7 @@ test('shared indexed traversal agrees with reviewed expander across patterns, bo
   for (const example of examples) {
     const range = example.start.startsWith('0000') ? { from: '0000-01-01', until: '0000-01-25' } : { from: '2026-01-02', until: '2027-01-02' };
     const value = input({ source: source({ localStart: example.start + 'T09:00:00.000', rule: example.rule }), range });
-    expect(drain(value, 2, 1).occurrences).toEqual(materializeCalendarRecurrence({ ...value.source, range, limit: 1000 }).occurrences);
+    expect(drain(value, 2, 1).occurrences).toEqual([...materializeCalendarRecurrence({ ...value.source, range, limit: 1000 }).occurrences]);
   }
 });
 

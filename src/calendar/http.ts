@@ -9,11 +9,16 @@ import type { CalendarAppointmentCreateInput, CalendarAppointmentUpdateInput, Ca
   CalendarRangeQuery, CalendarRequestOptions, CalendarRescheduleInput, CalendarResourcePageQuery, CalendarVisitLocationQuery, CalendarParticipantReference, CalendarAvailabilityPolicyInput,
   CalendarResourceLocationPolicyInput, CalendarOverrideGrantInput, CalendarAppointmentRequestOptions, CalendarAppointmentControlOptions } from './contracts';
 import { CalendarError } from './error';
+import { ZERO_CALENDAR_SERVICE } from '../runtime/service-keys';
+import { calendarPublicBookingRouters, calendarSelfBookingEndpoints } from './self-booking-http';
+import { calendarOperationsEndpoints } from './operations-http';
+import { calendarHorizonEndpoints } from './series-horizon-http';
+import type { CalendarSeriesChangeReview, CalendarSeriesChangeSelection, CalendarTimedSeriesAuthoring } from './series-api';
 import { calendarRecord } from './validation';
 import { calendarAppointmentStream, calendarAvailabilityStream, calendarBlockStream, calendarHoldStream, calendarLocationStream, calendarResourceStream,
   calendarLocationDetailStream, calendarResourceLocationsStream, calendarTypeStream, calendarTypeDetailStream, calendarResourceTypesStream,
   calendarLifecycleStream, calendarAppointmentTransitionsStream, calendarVisitLocationStream, calendarParticipantDirectoryStream, calendarParticipantsStream, calendarCapabilitiesStream, calendarAvailabilityPolicyStream,
-  calendarAppointmentDateStream, calendarResourceLocationPolicyStream, calendarOverrideGrantStream } from './stream';
+  calendarAppointmentDateStream, calendarResourceLocationPolicyStream, calendarOverrideGrantStream, calendarResourceGrantsStream } from './stream';
 
 const key = t.String({ minLength: 1, maxLength: 128 });
 // Query strings stay wire strings through composed native validators; convert
@@ -63,6 +68,45 @@ function attributed(endpoint: AnyZeroEndpointDefinition): AnyZeroEndpointDefinit
 export async function createCalendarHttp(runtime: ZeroAppRuntime) {
   return createServerExtensionApp({ runtime, name: 'zero.calendar.http', extensions: [defineRouter({ name: 'zero.calendar', prefix: '/api/calendar',
     auth: { user: 'required', credentials: ['session'] }, endpoints: [
+      ...calendarSelfBookingEndpoints,
+      ...calendarOperationsEndpoints,
+      ...calendarHorizonEndpoints,
+      defineEndpoint({ method: 'POST', path: '/series', body: t.Unknown(), async handler({ zero, request, body }) {
+        if (!zero.calendar) throw new CalendarError('CALENDAR_NOT_READY'); admitQueryKeys(request, []);
+        const r = calendarRecord(body, ['series', 'options']);
+        const options = calendarRecord(r.options, ['idempotencyKey']);
+        return zero.calendar.series.create(r.series as CalendarTimedSeriesAuthoring,
+          { idempotencyKey: options.idempotencyKey as string, signal: request.signal });
+      } }),
+      defineEndpoint({ method: 'POST', path: '/series/reviewChange', body: t.Unknown(), async handler({ zero, request, body }) {
+        if (!zero.calendar) throw new CalendarError('CALENDAR_NOT_READY'); admitQueryKeys(request, []);
+        const r = calendarRecord(body, ['selection']);
+        return zero.calendar.series.reviewChange(r.selection as CalendarSeriesChangeSelection, { signal: request.signal });
+      } }),
+      defineEndpoint({ method: 'POST', path: '/series/change', body: t.Unknown(), async handler({ zero, request, body }) {
+        if (!zero.calendar) throw new CalendarError('CALENDAR_NOT_READY'); admitQueryKeys(request, []);
+        const r = calendarRecord(body, ['series', 'review', 'options']);
+        if (r.review == null) throw new CalendarError('CALENDAR_INPUT_INVALID');
+        const options = calendarRecord(r.options, ['idempotencyKey']);
+        return zero.calendar.series.change(r.review as CalendarSeriesChangeReview, r.series as CalendarTimedSeriesAuthoring,
+          { idempotencyKey: options.idempotencyKey as string, signal: request.signal });
+      } }),
+      defineEndpoint({ method: 'GET', path: '/series/receipts/:key', params: t.Object({ key }), async handler({ zero, request, params }) {
+        if (!zero.calendar) throw new CalendarError('CALENDAR_NOT_READY'); admitQueryKeys(request, []);
+        return { receipt: await zero.calendar.series.receipt(params.key) };
+      } }),
+      defineEndpoint({ method: 'GET', path: '/series/:id', params: t.Object({ id: key }), async handler({ zero, request, params }) {
+        if (!zero.calendar) throw new CalendarError('CALENDAR_NOT_READY'); admitQueryKeys(request, []);
+        return zero.calendar.series.get(params.id);
+      } }),
+      ...(['editOne', 'reconcile'] as const).map(action => defineEndpoint({ method: 'POST', path: '/series/children/' + action,
+        body: t.Unknown(), async handler({ zero, request, body }) {
+          if (!zero.calendar) throw new CalendarError('CALENDAR_NOT_READY'); admitQueryKeys(request, []);
+          const r = calendarRecord(body, ['intent', 'options']);
+          const options = calendarRecord(r.options, ['idempotencyKey']);
+          return { receipt: await zero.calendar.series[action](r.intent as import('./series-api').CalendarSeriesChildEditIntent,
+            { idempotencyKey: options.idempotencyKey as string }) };
+        } })),
       ...([false, true] as const).map(live => defineEndpoint({ method: 'GET', path: '/capabilities' + (live ? '/live' : ''), async handler({ zero, request }) {
         if (!zero.calendar) throw new CalendarError('CALENDAR_NOT_READY'); admitQueryKeys(request, []);
         const value = await zero.calendar.capabilities.get();
@@ -236,6 +280,16 @@ export async function createCalendarHttp(runtime: ZeroAppRuntime) {
         return zero.calendar.resources.setGrants(params.id, r.userId as string, r.grants as CalendarGrant[], r.options as CalendarControlOptions);
       } }),
       ...([false, true] as const).map(live => defineEndpoint({ method: 'GET',
+        path: '/resources/:id/grants/:userId' + (live ? '/live' : ''), params: t.Object({ id: key, userId: key }),
+        async handler({ zero, params, request }) {
+          if (!zero.calendar) throw new CalendarError('CALENDAR_NOT_READY'); admitQueryKeys(request, []);
+          const value = await zero.calendar.resources.getGrants(params.id, params.userId);
+          return live ? new Response(calendarResourceGrantsStream(zero.calendar, params.id, params.userId, request.signal), {
+            headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' },
+          }) : value;
+        },
+      })),
+      ...([false, true] as const).map(live => defineEndpoint({ method: 'GET',
         path: '/resources/:id/override-grants/:userId' + (live ? '/live' : ''), params: t.Object({ id: key, userId: key }),
         async handler({ zero, params, request }) {
           if (!zero.calendar) throw new CalendarError('CALENDAR_NOT_READY'); admitQueryKeys(request, []);
@@ -354,6 +408,11 @@ export async function createCalendarHttp(runtime: ZeroAppRuntime) {
           headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' },
         });
       } }),
+      defineEndpoint({ method: 'POST', path: '/appointments/:id/clinical', params: t.Object({ id: key }), body: t.Unknown(), async handler({ zero, params, body, request }) {
+        if (!zero.calendar) throw new CalendarError('CALENDAR_NOT_READY'); admitQueryKeys(request, []);
+        const r = calendarRecord(body, ['clinical', 'options']);
+        return zero.calendar.appointments.setClinical(params.id, r.clinical as import('./clinical-contracts').CalendarClinicalInput, r.options as CalendarControlOptions);
+      } }),
       defineEndpoint({ method: 'POST', path: '/appointments/:id/transition', params: t.Object({ id: key }), body: t.Unknown(), async handler({ zero, params, body, request }) {
         if (!zero.calendar) throw new CalendarError('CALENDAR_NOT_READY'); admitQueryKeys(request, []);
         const r = calendarRecord(body, ['transition', 'options']);
@@ -391,5 +450,6 @@ export async function createCalendarHttp(runtime: ZeroAppRuntime) {
         if (!zero.calendar) throw new CalendarError('CALENDAR_NOT_READY'); return { receipt: await zero.calendar.receipts.get(params.key) };
       } }),
     ].map(attributed),
-  })] });
+  }), ...(runtime.get(ZERO_CALENDAR_SERVICE)?.publicBooking()
+    ? calendarPublicBookingRouters(() => runtime.get(ZERO_CALENDAR_SERVICE)?.publicBooking()) : [])] });
 }

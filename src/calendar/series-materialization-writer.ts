@@ -72,12 +72,15 @@ function prior(context: DatabaseWriteCommandContext, frame: CalendarSeriesNative
   return { id, semantic, row };
 }
 /** No Temporal expansion or session reconstruction occurs in this transaction. */
+import { successors } from './series-change-schema';
+
 function current(context: DatabaseWriteCommandContext, s: Source, run?: Row, operation: 'prepare' | 'commit' = 'prepare',
   exceptionAware = false): ReturnType<typeof normalizeCalendarTimedSeriesAuthoring> {
   const now = calendarNow(), series = required(context.db.get('calendar_series', s.seriesId), s.scopeId);
   const generation = required(context.db.get('_calendar_series_generations', s.generationId), s.scopeId);
   const grant = required(context.db.get('_calendar_series_grants', s.grant.grantId), s.scopeId);
   const acceptance = required(context.db.get('_calendar_series_receipts', String(generation.acceptance_receipt_id)), s.scopeId);
+  if (context.db.hasTable(successors) && context.db.get(successors, s.seriesId)) return reject('CALENDAR_REVISION_CONFLICT');
   if (series.lifecycle !== 'active' || series.owner_id !== s.ownerId || series.source_id !== s.sourceId || series.control_revision !== s.controlRevision
     || series.current_grant_id !== s.grant.grantId || series.grant_epoch !== s.grant.grantEpoch
     || generation.series_id !== s.seriesId || generation.generation !== s.sourceGeneration || generation.authoring_digest !== s.authoringDigest
@@ -189,7 +192,7 @@ function admit(context: DatabaseWriteCommandContext, s: Source, versionId: strin
   // physical step. All ordinary/peer/staged series reservations remain visible.
   const read = { db: context.db, query(name: string, input: DatabaseSerializableValue) {
     if (name !== CALENDAR_SERIES_OCCUPANCY_QUERY) return reject();
-    return context.query(name, { ...(input as Record<string, DatabaseSerializableValue>), excludeVersionIds: [versionId] });
+    return context.query(name, { ...(input as Record<string, DatabaseSerializableValue>), excludeVersionIds: [versionId], projectingSeries: s.seriesId });
   } };
   return admitCalendarBookingCandidate(read, s.scopeId, candidate, { type: true, visit: true, availabilityResourceIds: candidate.resourceIds, occupancy: { now: calendarNow() } });
 }
@@ -406,7 +409,22 @@ function abortMaterialization(context: DatabaseWriteCommandContext, input: unkno
     const previous = head.progress_id === null ? null : required(context.db.get(t.progress, String(head.progress_id)), s.scopeId);
     const next = { ...head, revision: number(head.revision) + 1, state: publishedCleanup ? 'published' : 'aborted', phase: publishedCleanup ? head.phase : 'retiring', last_receipt_id: claim.id,
       receipt_base_json: calendarJson(Object.fromEntries(Object.keys(COUNTERS).map(name => [name, number(head[name])]))), updated_ms: calendarNow() };
-    context.db.updateIfCurrent(t.runState, runId, next, head);
+    if (!context.db.updateIfCurrent(t.runState, runId, next, head)) return reject('CALENDAR_REVISION_CONFLICT');
+    // Only the first managed cutover owns this human preparation. A horizon
+    // abort must never withdraw a published series or its predecessor.
+    if (!publishedCleanup && head.state !== 'aborted' && run.kind === 'cutover' && context.db.hasTable(successors)) {
+      const preparation = required(context.db.get('_calendar_series_preparations', s.preparationId), s.scopeId);
+      const series = required(context.db.get('calendar_series', s.seriesId), s.scopeId);
+      if (preparation.series_id !== s.seriesId || preparation.id !== run.source_preparation_id ||
+        preparation.generation_id !== s.generationId || series.active_preparation_id !== s.preparationId ||
+        series.published_publication_id !== null || series.grant_epoch !== s.grant.grantEpoch ||
+        !context.db.updateIfCurrent('_calendar_series_preparations', s.preparationId, {
+          state: 'aborted', revision: number(preparation.revision) + 1, blocked_code: null, claim_nonce: null, claim_until_ms: null,
+        }, preparation) || !context.db.updateIfCurrent('calendar_series', s.seriesId, {
+          lifecycle: 'retired', control_revision: number(series.control_revision) + 1,
+          grant_epoch: number(series.grant_epoch) + 1, active_preparation_id: null,
+        }, series)) return reject('CALENDAR_REVISION_CONFLICT');
+    }
     let deleted = 0;
     for (const table of [t.claims, t.cellBuilders]) for (const row of context.db.find(table, { filters: [{ type: 'field', field: 'run_id', operator: 'eq', value: runId }], order: [{ field: 'id', direction: 'asc' }], limit: Math.min(limit, 256 - deleted) })) {
       if (row.scope_id !== s.scopeId) return reject(); context.db.delete(table, String(row.id)); deleted++;

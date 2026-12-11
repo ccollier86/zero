@@ -1,4 +1,5 @@
 /** One atomic rich edit. Shared readonly preparation never confers mutation authority. */
+import { clearCalendarArrival } from './clinical';
 import type { DatabaseWriteCommandContext } from '../databases/database-realm';
 import type { CalendarAppointmentTypeReference, CalendarVisitInput } from './contracts';
 import { CalendarError, calendarCommand } from './error';
@@ -66,6 +67,7 @@ export function updateCalendarAppointment(context: DatabaseWriteCommandContext, 
       replaceCalendarAppointmentResourceCurrent(context, actor.scopeId, row.id, revision, p.resourceIds);
       if (p.typeChanged) bindCalendarAppointmentType(context, actor.scopeId, row.id, revision, p.appointmentType);
       if (p.visitChanged) bindCalendarAppointmentVisit(context, actor.scopeId, row.id, revision, p.visit);
+      if (p.visitChanged || p.interval.startMs !== row.start_ms || p.participantsChanged) clearCalendarArrival(context, row.id);
       if (p.participantsChanged) bindCalendarAppointmentParticipants(context, actor.scopeId, row.id, revision, p.participants ?? []);
       if (row.time_kind !== undefined) bindCalendarAppointmentTime(context, actor.scopeId, row.id, revision, p.fact);
       appendCalendarAppointmentUpdateHistory(context, actor.scopeId, row.id, revision, before, snapshot(p.title, p.resourceIds, p.fact, p.appointmentType, p.visit, p.participants));

@@ -18,7 +18,10 @@ export function resolveCalendarSeriesPersistenceConfig(projectRoot: string, trus
     let entry = fileURLToPath(new URL('./' + selected.actorEntrypoint, import.meta.url));
     if (!existsSync(entry)) try { entry = join(dirname(Bun.resolveSync('@zero/framework/calendar/server', projectRoot)), selected.actorEntrypoint); }
     catch { /* Missing matching package remains unavailable; never boot the app. */ }
-    const actors = trustedActors === undefined ? { launch: { kind: 'source' as const, entrypoint: entry }, env: {} }
+    // Cold loading the pinned series registry and proving its migration chain
+    // can exceed the ordinary actor's boot budget on a busy host.
+    const actors = trustedActors === undefined ? { launch: { kind: 'source' as const, entrypoint: entry }, env: {},
+      executor: { startupTimeoutMs: 30_000 } }
       : calendarRecord(trustedActors, ['launch', 'env', 'executor']);
     return Object.freeze({ createExecutor: createSubprocessDatabaseExecutorFactory({ ...actors, actorFlag: selected.actorFlag } as SubprocessDatabaseExecutorFactoryOptions),
       defaultActorEntrypoint: trustedActors === undefined ? entry : null });

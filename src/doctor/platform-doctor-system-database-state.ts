@@ -53,7 +53,7 @@ export function inspectSystemDatabaseState(
         findings,
       );
     }
-  });
+  }, !!resolved.calendar);
 
   if (resolved.auth === false && projection.referenceCount === 0) return;
   withDoctorDatabase(resolved.systemDb, projectRoot, 'systemDb', findings, (system) => {
@@ -62,7 +62,7 @@ export function inspectSystemDatabaseState(
     if (projection.referenceCount > 0) {
       checkSystemIdentityProjectionState(system, findings, projection, applicationState);
     }
-  });
+  }, !!resolved.calendar);
 }
 
 function checkApplicationGuardianReferenceStorage(

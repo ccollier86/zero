@@ -48,7 +48,7 @@ export function CalendarCoreEditor(props: CalendarCoreEditorProps) {
   const selectedOwner = owner.current, key = JSON.stringify([selectedOwner.generation, props.scopeKey, props.session.key,
     props.session.record?.id ?? null, props.session.record?.revision ?? null]);
   const currentKey = useRef(key); currentKey.current = key;
-  if (!admitted) return null;
+  if (!admitted || props.session.record?.series) return null;
   return <CurrentCalendarCoreEditor key={key} {...props} isOwnerCurrent={() => owner.current === selectedOwner && currentKey.current === key} />;
 }
 function CurrentCalendarCoreEditor({ session, resources, client, scopeKey, readRevision, participants, maxParticipants, onAuthorityLost, onClose, onUnknown, onRejected, onAccepted,

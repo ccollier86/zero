@@ -8,6 +8,9 @@ import { CALENDAR_SERIES_MATERIALIZATION_TABLES as n } from './realm-series-mate
 import { CALENDAR_SERIES_CHILD_TABLES as t, CALENDAR_SERIES_CHILD_LIMITS } from './realm-series-children-migration';
 import { calendarSeriesCurrentChildHeadSql, calendarSeriesQualifiedChildViewSql } from './series-child-selection-sql';
 import { calendarOverlapSearchStart } from './time';
+import { currentSelectionSql } from './series-change';
+import { changePlans } from './series-change-schema';
+import { sparseSeriesOccupancy } from './series-sparse-coverage';
 
 const DAY_MS = 86_400_000;
 export function readCalendarSelectedSeriesOccupancy(context: DatabaseReadQueryContext, requested: unknown): CalendarSeriesOccupancyResult {
@@ -23,6 +26,12 @@ export function readCalendarSelectedSeriesOccupancy(context: DatabaseReadQueryCo
     WHERE d.scope_id=? AND d.resource_id IN (${marks}) AND ${calendarSeriesQualifiedChildViewSql(t, 's')}
     ORDER BY d.resource_id,d.view_id LIMIT ?`).all(r.scopeId, ...r.resourceIds, CALENDAR_SERIES_CHILD_LIMITS.selectedPartitionsPerRead + 1);
   if (partitions.length > CALENDAR_SERIES_CHILD_LIMITS.selectedPartitionsPerRead) throw new CalendarError('CALENDAR_CAPACITY');
+  const active = currentSelectionSql(context);
+  // A pending replacement may overlap only the unstarted suffix named by
+  // its signed source. Final publication rechecks all reviewed revisions.
+  const pending = active && r.projectingSeries
+    ? ` AND NOT EXISTS (SELECT 1 FROM ${changePlans} p WHERE p.id=? AND p.scope_id=h.scope_id
+        AND p.predecessor=h.series_id AND h.nominal_key>=p.cut)` : '';
   let selected = false;
   for (const part of partitions) {
     selected = context.database.query(`SELECT 1 AS present FROM ${t.resources} m CROSS JOIN ${t.heads} h
@@ -30,8 +39,9 @@ export function readCalendarSelectedSeriesOccupancy(context: DatabaseReadQueryCo
         AND m.occupied_from_ms>=? AND m.occupied_from_ms<? AND m.occupied_until_ms>?
         AND h.id=m.head_id AND h.scope_id=m.scope_id AND h.view_id=m.view_id AND h.appointment_id=m.appointment_id
         AND h.status='confirmed' AND h.version_id=m.version_id AND h.selection_revision=m.selection_revision
-        AND ${calendarSeriesCurrentChildHeadSql(t, 'h', 'm')}${exclusion('m')} LIMIT 1`)
-      .get(r.scopeId, part.view_id, part.resource_id, calendarOverlapSearchStart(r.occupiedStartMs), r.occupiedEndMs, r.occupiedStartMs, ...excluded) !== null;
+        AND ${calendarSeriesCurrentChildHeadSql(t, 'h', 'm')}${active}${pending}${exclusion('m')} LIMIT 1`)
+      .get(r.scopeId, part.view_id, part.resource_id, calendarOverlapSearchStart(r.occupiedStartMs), r.occupiedEndMs, r.occupiedStartMs,
+        ...(pending ? [r.projectingSeries!] : []), ...excluded) !== null;
     if (selected) break;
   }
   // An admitted but not yet promoted021 source retains its existing occupancy.
@@ -81,6 +91,8 @@ export function readCalendarSelectedSeriesOccupancy(context: DatabaseReadQueryCo
     .get(...params, r.nowMs, r.nowMs) !== null;
   const childReconcile = context.database.query(`SELECT 1 AS present ${childPending} AND (p.state='aborted' OR c.expires_ms<=? OR p.expires_ms<=?) LIMIT 1`)
     .get(...params, r.nowMs, r.nowMs) !== null;
-  return Object.freeze({ currentConflict: selected || legacy, pendingConflict: nativeConflict || childConflict,
+  const sparse = selected || legacy || nativeConflict || childConflict ? false : sparseSeriesOccupancy(context, r);
+  return Object.freeze({ currentConflict: selected || legacy || sparse === true, pendingConflict: nativeConflict || childConflict,
+    ...(sparse === 'checking' ? { checking: true as const } : {}),
     reconciliationNeeded: nativeReconcile || stalePublished || childReconcile });
 }

@@ -77,13 +77,32 @@ test('query and actor/database ceilings are finite integers and explicitly bound
   rejects({ maxActiveDatabases: 8, maxDatabaseFiles: 7 });
 });
 
-test('the current internal stage never advertises recurrence, reminders or self-booking as available', () => {
+test('email rules require a live Guardian profile and explicit contact proof support, not a login timestamp', () => {
+  const input = { timezone: 'UTC', participants: { userEligibility: 'user' }, reminders: { mode: 'active',
+    rules: [{ id: 'mail', version: '1', channel: 'email', dueOffsetMs: -60_000, maxLatenessMs: 60_000 }] } };
+  rejects(input, 'CALENDAR_NOT_READY');
+  const contacts = { enabled: true, email: { verify: true } };
+  rejects(input, 'CALENDAR_NOT_READY', resolveAuthBehaviorConfig({ userProfile: { enabled: false, contacts } }));
+  expect(enabled(input, resolveAuthBehaviorConfig({ userProfile: { contacts } })).reminders).toEqual(input.reminders);
+});
+
+test('optional calendar services require explicit configuration and a scheduling zone', () => {
+  expect(enabled({ timezone: 'UTC', reminders: { mode: 'evidence-only', rules: [] } }).reminders).toMatchObject({ mode: 'evidence-only' });
+  expect(enabled({ prepareExisting: false }).prepareExisting).toBeUndefined();
+  rejects({ timezone: 'UTC', prepareExisting: true });
+  rejects({ timezone: 'UTC', clinical: true, prepareExisting: 'yes' });
+  expect(enabled({ timezone: 'UTC', clinical: true, prepareExisting: true }).prepareExisting).toBe(true);
   for (const key of ['recurrence', 'reminders', 'selfBooking']) {
     expect(enabled({ [key]: false })[key as 'recurrence']).toBe(false);
-    for (const value of [true, {}, { enabled: true }, { enabled: false }]) rejects({ [key]: value }, 'CALENDAR_NOT_READY');
+    for (const value of [true, {}]) rejects({ [key]: value }, 'CALENDAR_NOT_READY');
     for (const value of [null, 'enabled', 1, []]) rejects({ [key]: value });
   }
-  // A separate malformed field cannot be hidden by an unsupported capability.
+  expect(enabled({ timezone: 'UTC', recurrence: true }).recurrence).toMatchObject({ windowDays: 28 });
+  expect(enabled({ timezone: 'UTC', recurrence: { windowDays: 15 } }).recurrence).toMatchObject({ windowDays: 15 });
+  rejects({ timezone: 'UTC', recurrence: { enabled: false } });
+  rejects({ timezone: 'UTC', recurrence: { windowDays: 32 } });
+  rejects({ clinical: true }, 'CALENDAR_NOT_READY');
+  rejects({ timezone: 'UTC', clinical: 'enabled' });
   rejects({ recurrence: true, maxPageSize: 0 });
   rejects({ recurrence: true, reminders: null });
 });

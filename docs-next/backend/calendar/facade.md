@@ -15,7 +15,7 @@ maturity: experimental
 [Calendar index](./index.md) · [Configuration](./configuration.md) ·
 [Server request services](../runtime/server-services.md)
 
-Unreleased source API. The same scoped `ScopedCalendar` contract powers native
+The same scoped `ScopedCalendar` contract powers native
 handlers (`context.zero.calendar`) and the browser (`client.calendar`). No app
 should copy private realm commands, query SQL, owner/actor handles or authority.
 The server member is null when disabled, anonymous, unscoped, native/API-key or
@@ -52,10 +52,13 @@ identity are rejected, not normalized away.
 | `lifecycle.get(options?)` | Current versioned scope lifecycle/reason policy; scope calendar manager only |
 | `lifecycle.replace(policy, control)` | Complete policy replacement with exact revision; scope calendar manager only |
 | `lifecycle.watch(listener, options?)` | Live manager-only policy with normal authority retirement |
+| `operations.inspect()`, `operations.requests.get(key)` | [Managed reminders](./integrations.md), scope manager only. Read separate Calendar and Jobs facts or an original principal-bound acceptance receipt. |
+| `operations.retire(ruleId, { expected, idempotencyKey })`, `operations.reactivate(...)` | Use a current rule selection and reconcile unknown outcomes before another change. A local receipt never proves delivery or safe removal. |
 | `resources.list({limit?, after?, locationIds?, regions?}, {signal?}?)` | Authorized resource page narrowed by current location facets; follow `nextAfter` while truncated |
 | `resources.watch(query, listener, options?)` | Authorized live resource pages, including current assignments and grant changes |
 | `resources.create(input, {idempotencyKey, signal?})` | Safe accepted receipt; own-person or delegated manager |
 | `resources.setGrants(id, userId, grants, control)` | Full explicit grant set, `[]` revokes; current manage right |
+| `resources.getGrants(id, userId, {signal?}?)`, `resources.watchGrants(id, userId, listener, options?)` | Managers of that resource only. Returns its current `resourceRevision` and the exact assigned rights for one user, not effective access inherited from ownership or management. Reuse this revision as the write's `expectedRevision`. |
 | `overrides.grants.get(resourceId, userId, options?)` / `watch(resourceId, userId, listener, options?)` | Separate exception grants; ordinary resource manage and independent grant administration |
 | `overrides.grants.replace(resourceId, userId, {categories}, control)` | Exact resource revision; independent administrator and finalized current-scope target; `[]` revokes |
 | `resources.setLocations(id, locationIds, control)` | Replace location set; current resource manage and expected resource revision |
@@ -88,6 +91,11 @@ identity are rejected, not normalized away.
 | `availability.watch(resourceId, listener, {signal?, onError?}?)` | Current authorized policy snapshots; returns unsubscribe |
 | `appointments.query(range, {signal?}?)` | Authorized confirmed-appointment page; all co-resources must allow details |
 | `appointments.queryDates(query, options?)` | Authorized all-day appointment page matched on authored dates, not viewer-zone midnight |
+| `appointments.setClinical(id, input, control)` | [Visit progress and waiting rooms](./lifecycle.md#visit-progress-and-waiting-rooms); use the current policy and detail revision |
+| `series.create(input, options)`, `series.receipt(key)`, `series.get(id)` | [Recurring plan, publication and reconciliation](./recurrence.md) |
+| `series.editOne(intent, options)`, `series.reconcile(intent, options)` | Replace or cancel exactly one selected occurrence |
+| `series.horizons` | [Manager extension progress and recovery](./recurrence.md#review-and-recovery) |
+| `selfBooking` | [Scoped intake, offer and decision contracts](./self-booking.md) |
 | `appointments.get(id, {signal?}?)` | Current detail, including cancelled state; denied/missing concealed alike |
 | `appointments.create(input, options)` | Atomic capacity-one reservation on every selected resource |
 | `appointments.reschedule(id, input, control)` | Exact revision, instants, zone and both buffers required |
@@ -590,8 +598,8 @@ ambiguous/nonexistent local times instead of choosing an offset. Overnight,
 sub-minute, DST-transition and outside-7-AM–7-PM records remain available in an
 exact-instant companion list; the current grid cannot faithfully edit them.
 Unknown submissions retain their original identity and offer explicit
-reconciliation. Current core UI does not administer resource grants; use the
-scoped facade in an app-owned setup surface until native management ships.
+reconciliation. Calendar management reads the selected account's explicit
+resource grants and requires confirmation before replacing the complete set.
 
 Catalog Previous/Next controls use native resource continuation, retain only the
 current authorized page and explicitly clear selection on a page change. The
@@ -617,6 +625,6 @@ The connected workspace remains the supported one-off appointment UI. Availabili
 block and authenticated-hold management use the scoped facades above until a
 dedicated native management surface is implemented. Rich connected composition does
 not turn the standalone local editor or self-booking preview into a backend client,
-nor change the approved hosted demo. Private
-effect-reference intents remain handoff groundwork, not dispatch, reminder or
-notification work.
+nor change the approved hosted demo. Private effect-reference intents alone
+do not dispatch notifications. [Managed reminders](./integrations.md) require
+their own explicit policy, authority and delivery evidence.

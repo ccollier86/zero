@@ -26,6 +26,9 @@ reviewed_against:
 These guides connect system contracts in the order a developer or coding agent
 needs them. They do not replace each system's exact reference.
 
+- [Adopt Calendar](./calendar.md): configure scheduling, grant staff permissions,
+  open the connected workspace and qualify self-service in a real application.
+
 - [First app](./first-app.md): create a new package-mode project, inspect the
   starter and choose safe startup checks.
 - [Mode selection](./choose-modes.md): choose tenancy, RBAC, physical topology

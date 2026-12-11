@@ -26,6 +26,11 @@ export interface DatabaseRealmMigrationTableStage {
   readonly prepare?: 'create-added-tables';
 }
 const admitted = new WeakSet<object>();
+// Derived native realms reuse their parent's detached, deeply frozen stages.
+// Identity only: neither Object.freeze(userInput) nor a structural copy carries
+// this proof. Version, cumulative history bytes, predecessor and final schema
+// checks remain specific to each new manifest.
+const verifiedStages = new WeakMap<object, { bytes: number; hash: string }>();
 /** Code-owned cumulative schema history, not one actor/client operation. Every
  * individual stage still passes the existing canonical payload/SQL validators. */
 export const DATABASE_REALM_MIGRATION_HISTORY_MAX_BYTES = 16 * 1024 * 1024;
@@ -47,6 +52,13 @@ function detachStages(input: unknown, expected: number): readonly unknown[] {
   for (let index = 0; index < input.length; index++) {
     const descriptor = descriptors[String(index)];
     if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) return config();
+    const prior = verifiedStages.get(descriptor.value);
+    if (prior) {
+      bytes += prior.bytes;
+      if (bytes > DATABASE_REALM_MIGRATION_HISTORY_MAX_BYTES) return config();
+      result.push(descriptor.value);
+      continue;
+    }
     let detached: unknown;
     try { detached = cloneDatabaseSerializableValue(descriptor.value); } catch { return config(); }
     bytes += Buffer.byteLength(stableStringify(detached)) + 1;
@@ -91,10 +103,15 @@ export function admitDatabaseRealmMigrationTableStages(input: unknown, migration
     const value = record(raw);
     if (Object.keys(value).some(key => !['version', 'tables', 'prepare'].includes(key)) || value.version !== migrations[index]!.version
       || Object.hasOwn(value, 'prepare') && value.prepare !== 'create-added-tables') return config();
-    const schema = tables(value.tables);
+    const existing = verifiedStages.has(value) ? raw as DatabaseRealmMigrationTableStage : null;
+    const schema = existing?.tables ?? tables(value.tables);
     if (value.prepare && Object.entries(prior).some(([name, declaration]) => stableStringify(declaration) !== stableStringify(schema[name]))) return config();
     prior = schema;
-    return Object.freeze({ version: value.version as string, tables: schema, ...(value.prepare ? { prepare: 'create-added-tables' as const } : {}) });
+    if (existing) return existing;
+    const stage = Object.freeze({ version: value.version as string, tables: schema, ...(value.prepare ? { prepare: 'create-added-tables' as const } : {}) });
+    verifiedStages.set(stage, { bytes: Buffer.byteLength(stableStringify(stage)) + 1,
+      hash: hashSchemaSnapshot(snapshotDeclaredTables(schema as Record<string, TableSchema>)) });
+    return stage;
   });
   if (latest) {
     let admittedLatest: Readonly<Record<string, TableSchema>>;
@@ -104,7 +121,8 @@ export function admitDatabaseRealmMigrationTableStages(input: unknown, migration
   const result = Object.freeze(stages); admitted.add(result); return result;
 }
 export function databaseRealmMigrationTableStagesFingerprint(stages: readonly DatabaseRealmMigrationTableStage[]): readonly unknown[] {
-  return Object.freeze(stages.map(stage => Object.freeze({ version: stage.version, schema: hashSchemaSnapshot(snapshotDeclaredTables(stage.tables as Record<string, TableSchema>)),
+  return Object.freeze(stages.map(stage => Object.freeze({ version: stage.version, schema: verifiedStages.get(stage)?.hash
+    ?? hashSchemaSnapshot(snapshotDeclaredTables(stage.tables as Record<string, TableSchema>)),
     ...(stage.prepare ? { prepare: stage.prepare } : {}) })));
 }
 /** Raw Migrator also admits/detaches its native option; no caller can manufacture a trusted brand. */

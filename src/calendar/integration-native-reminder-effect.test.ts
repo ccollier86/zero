@@ -35,9 +35,9 @@ function fixture() {
     assertCaptureCurrent() { if (!captureCurrent) throw notCurrent; },
     assertExecutionCurrent() { executionChecks++; if (!executionCurrent) throw notCurrent; afterExecutionCheck(); },
     assertDestinationEvidence() { receiptChecks++; if (!receiptCurrent) throw notCurrent; } };
-  const notifyRule: CalendarNativeReminderRuleBinding = { id: 'native-notice', version: '1', epoch: 4,
+  const notifyRule = { id: 'native-notice', version: '1', epoch: 4,
     source: { domain: 'calendar.native-reminder', databaseId: 'calendar:' + calendarHash(scopeId), ownerId, scopeId, rootHash: 'a'.repeat(64) },
-    sourceGeneration: 8, policyHash: 'b'.repeat(64), workflowHash: 'c'.repeat(64), dueOffsetMs: -30_000, maxLatenessMs: 5_000 };
+    sourceGeneration: 8, policyHash: 'b'.repeat(64), workflowHash: 'c'.repeat(64), dueOffsetMs: -30_000, maxLatenessMs: 5_000 } satisfies CalendarNativeReminderRuleBinding;
   try {
     raw.run('PRAGMA temp_store=MEMORY'); raw.run('PRAGMA foreign_keys=ON');
     const adapt = <T>(value: T) => value as unknown as DatabaseSerializableValue;

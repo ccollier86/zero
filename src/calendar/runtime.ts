@@ -72,6 +72,7 @@ export interface CalendarRuntimeOptions {
   readonly persistence: ResolvedCalendarPersistenceConfig;
   readonly system: ReactiveDB;
   readonly installAllowed: boolean;
+  readonly setupSignal?: AbortSignal;
   readonly authority: { coordinator: AuthorityCommitCoordinator; actorContext: DatabaseActorAuthorityContext | null };
   readonly observability?: PlatformObservabilityRuntime;
   readonly source?: (coordinator: DatabaseCoordinator) => CalendarRuntimeSource | Promise<CalendarRuntimeSource>;
@@ -86,8 +87,8 @@ export interface CalendarRuntimeOptions {
     assertSeriesPolicyCurrent(scope: ServiceDataScope, policyGeneration: string): void;
   };
 }
-const QUERIES = new Set(['calendar.resources', 'calendar.busy', 'calendar.appointments', 'calendar.appointmentsByDate', 'calendar.appointment',
-  'calendar.overrideGrant', 'calendar.appointmentReviewCreate', 'calendar.appointmentReviewUpdate',
+const QUERIES = new Set(['calendar.series.reviewChange', 'calendar.series.plan', 'calendar.series.source', 'calendar.resources', 'calendar.busy', 'calendar.appointments', 'calendar.appointmentsByDate', 'calendar.appointment',
+  'calendar.overrideGrant', 'calendar.resourceGrants', 'calendar.appointmentReviewCreate', 'calendar.appointmentReviewUpdate',
   'calendar.locations', 'calendar.location', 'calendar.resourceLocations', 'calendar.resourceLocationPolicy', 'calendar.locationAssignmentWitnesses', 'calendar.visitLocations',
   'calendar.types', 'calendar.type', 'calendar.resourceTypes', 'calendar.lifecycle', 'calendar.appointmentTransitions',
   'calendar.availability', 'calendar.availabilityPolicy', 'calendar.blocks', 'calendar.block', 'calendar.holds', 'calendar.hold', 'calendar.receipt',
@@ -95,7 +96,7 @@ const QUERIES = new Set(['calendar.resources', 'calendar.busy', 'calendar.appoin
 const COMMANDS = new Set(['calendar.resource.create', 'calendar.resource.grant', 'calendar.resource.availability', 'calendar.resource.availability-policy',
   'calendar.resource.override-grant',
   'calendar.location.create', 'calendar.location.replace', 'calendar.resource.locations', 'calendar.resource.location-policy',
-  'calendar.type.create', 'calendar.type.replace', 'calendar.resource.types', 'calendar.lifecycle.replace', 'calendar.appointment.transition',
+  'calendar.type.create', 'calendar.type.replace', 'calendar.resource.types', 'calendar.lifecycle.replace', 'calendar.appointment.transition', 'calendar.appointment.clinical',
   'calendar.block.create', 'calendar.block.reschedule', 'calendar.block.cancel',
   'calendar.hold.acquire', 'calendar.hold.release', 'calendar.hold.confirm',
   'calendar.appointment.create', 'calendar.appointment.reschedule', 'calendar.appointment.update', 'calendar.appointment.cancel', 'calendar.appointment.participants']);
@@ -128,7 +129,11 @@ export class CalendarRuntime implements CalendarServiceBroker {
     // The fixed native profile must use its matching source actor and actual
     // durable SYSTEM revision fence; a callback-only fallback is not supported.
     const profile = options.series ? calendarSeriesNativeProfile(options.series.profile) : null;
-    const realm = profile?.id === 'horizon-redrive-v1' ? (await import('./series-horizon-redrive-realm')).calendarSeriesHorizonRedriveRealm
+    if (options.config.prepareExisting && (!options.installAllowed || profile?.id !== 'managed-v1' || !options.integrationWake)) {
+      throw new CalendarError('CALENDAR_CONFIG_INVALID');
+    }
+    const realm = profile?.id === 'managed-v1' ? (await import('./managed-realm')).managedCalendarRealm
+      : profile?.id === 'horizon-redrive-v1' ? (await import('./series-horizon-redrive-realm')).calendarSeriesHorizonRedriveRealm
       : profile?.id === 'horizon-settlement-v1' ? (await import('./series-horizon-settlement-realm')).calendarSeriesHorizonSettlementRealm
       : profile?.id === 'horizon-recovery-v1' ? (await import('./series-horizon-recovery-realm')).calendarSeriesHorizonRecoveryRealm
       : profile?.id === 'horizon-cutoff-v1' ? (await import('./series-horizon-cutoff-realm')).calendarSeriesHorizonCutoffRealm
@@ -179,7 +184,18 @@ export class CalendarRuntime implements CalendarServiceBroker {
     } : undefined);
     prepared = runtime;
     try {
+      // Existing-only setup runs before logging delivery, policy hydration or
+      // any user request can acquire a lease. Never relax the live opener.
+      if (options.config.prepareExisting) {
+        const { prepareCalendarManagedOwners } = await import('./managed-adoption');
+        await prepareCalendarManagedOwners(options, runtime.records(), runtime.wakeCatalog!, options.setupSignal ?? runtime.stop.signal);
+      }
       const records = runtime.startupOwners();
+      if (records.length && (!profile && records.some(r => r.realm_fingerprint !== realm.fingerprint)
+        || options.system.prepare("SELECT 1 FROM sqlite_schema WHERE name='_calendar_managed_adoptions' COLLATE NOCASE").get())) {
+        const { assertCalendarManagedOwnerContinuity } = await import('./managed-adoption');
+        assertCalendarManagedOwnerContinuity(options.system, records, realm);
+      }
       runtime.source = await options.source?.(owner) ?? null;
       for (const record of records) runtime.source?.prepare(record);
       // The native owner alone announces actual commits, including commits whose
@@ -203,6 +219,32 @@ export class CalendarRuntime implements CalendarServiceBroker {
     }
   }
 
+  selfBooking<T>(scope: ServiceDataScope, kind: 'command' | 'query',
+    prepare: (owner: { scopeId: string; ownerId: string; rootHash: string }) => object,
+    assertCurrent: () => void, signal: AbortSignal, finalCommitGuard?: () => void): Promise<T> {
+    return this.track(async () => {
+      const operationSignal = AbortSignal.any([this.stop.signal, signal]);
+      const guard = this.guard(assertCurrent, operationSignal); guard();
+      const setup = this.options.series;
+      if (!this.options.config.selfBooking || setup?.profile !== 'managed-v1') throw new CalendarError('CALENDAR_NOT_READY');
+      const scopeId = calendarScope(serviceDataScopeKey(scope)), record = this.record(calendarDatabaseId(scopeId));
+      if (!record || !record.established) throw new CalendarError('CALENDAR_NOT_FOUND');
+      this.assertIntegrationOwner(record);
+      const owner = Object.freeze({ scopeId, ownerId: record.owner_id, rootHash: this.rootHash });
+      const body = { owner, input: prepare(owner) };
+      if (kind === 'query') {
+        const result = await this.execute<T>(record, 'query', 'calendar.selfBooking.inspect', body, guard, undefined, false, operationSignal);
+        guard(); return result;
+      }
+      await this.readySourceOwner(record);
+      const { sealCalendarBookingPacket } = await import('./self-booking-realm');
+      guard();
+      const packet = sealCalendarBookingPacket(setup.transport.writerPolicy, body);
+      return this.execute<T>(record, 'command', 'calendar.selfBooking', packet.envelope, guard, packet.transportKey, false, operationSignal,
+        finalCommitGuard ? this.guard(finalCommitGuard, operationSignal) : undefined);
+    });
+  }
+
   read<T>(scope: ServiceDataScope, name: string, input: unknown, assertCurrent: () => void, signal?: AbortSignal): Promise<T> {
     return this.track(async () => {
       const operationSignal = signal ? AbortSignal.any([this.stop.signal, signal]) : this.stop.signal;
@@ -219,8 +261,20 @@ export class CalendarRuntime implements CalendarServiceBroker {
       }
       this.assertRetained(record);
       if (record.established !== 1 || record.realm_fingerprint !== this.realm.fingerprint) throw new CalendarError('CALENDAR_NOT_READY');
-      const result = await this.execute<T>(record, 'query', name, body, guard, undefined, false, operationSignal);
-      guard(); return result;
+      // Reuse the original resource projection registry; this read requires no
+      // migration or realm identity rotation for an existing core Calendar.
+      const result = name === 'calendar.resourceGrants'
+        ? await this.execute<T>(record, 'query', 'calendar.resources', { ...body, kind: 'grants' }, guard, undefined, false, operationSignal)
+        : await this.execute<T>(record, 'query', name, body, guard, undefined, false, operationSignal);
+      guard();
+      if (this.options.series?.profile === 'managed-v1' && !this.options.config.clinical && result && typeof result === 'object') {
+        const view = result as Record<string, unknown>;
+        const withoutClinical = ({ clinical: _omitted, ...visible }: Record<string, unknown>) => visible;
+        if (name === 'calendar.appointment' || name === 'calendar.appointmentTransitions') return withoutClinical(view) as T;
+        if ((name === 'calendar.appointments' || name === 'calendar.appointmentsByDate') && Array.isArray(view.items))
+          return { ...view, items: view.items.map(withoutClinical) } as T;
+      }
+      return result;
     });
   }
 
@@ -455,7 +509,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
     }): Promise<CalendarSeriesHorizonRedriveReceipt | null> {
     return this.track(async () => {
       const setup = this.options.series, actorContext = this.options.authority.actorContext;
-      if (setup?.profile !== 'horizon-redrive-v1' || !actorContext || !this.wakeCatalog) throw new CalendarError('CALENDAR_NOT_READY');
+      if (!setup || setup.profile !== 'horizon-redrive-v1' && setup.profile !== 'managed-v1' || !actorContext || !this.wakeCatalog) throw new CalendarError('CALENDAR_NOT_READY');
       const signal = AbortSignal.any([this.stop.signal, supplied]), guard = this.guard(assertCurrent, signal);
       guard();
       const actor = calendarActor(input.actor), requestId = calendarKey(input.requestId);
@@ -662,6 +716,26 @@ export class CalendarRuntime implements CalendarServiceBroker {
 
   /** @internal Native series only. The facade is never returned by the request
    * Calendar service. Reuses this provider's exact physical coordinator/root. */
+  createSeries(authority: import('./authority').CalendarRequestAuthority, input: unknown, key: string, review?: unknown) {
+    return this.track(async () => {
+      const owner = this.integrationOwnerForScope(authority.scope), setup = this.options.series;
+      if (!owner || setup?.profile !== 'managed-v1' || !this.options.config.recurrence) throw new CalendarError('CALENDAR_NOT_READY');
+      const guard = this.guard(authority.guard, authority.signal);
+      guard(); await this.readySourceOwner(owner); guard();
+      const { publishInitialCalendarSeries } = await import('./series-managed');
+      const native = this.forSeriesOwner(owner);
+      try {
+        return await publishInitialCalendarSeries({ owner, authority, native, config: this.options.config, transport: setup.transport,
+          read: async <T>(name: string, fields: object) => {
+            guard();
+            const result = await this.execute<T>(owner, 'query', name, { ...fields, actor: authority.actor }, guard, undefined, false, authority.signal);
+            await authority.confirm();
+            return result;
+          },
+        }, input, key, review);
+      } finally { native.close(); }
+    });
+  }
   forSeriesOwner(owner: CalendarOwnerRecord, attempt?: CalendarSeriesNativeAttemptAuthority): CalendarSeriesNativeOwner {
     const setup = this.options.series;
     if (!setup || !this.options.authority.actorContext) throw new CalendarError('CALENDAR_NOT_READY');
@@ -968,6 +1042,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
     const actor = calendarActor(body.actor);
     if (actor.scopeId !== scopeId) throw new CalendarError('CALENDAR_FORBIDDEN');
     const { actor: _actor, ...query } = body;
+    if (name === 'calendar.appointment.clinical' && !this.options.config.clinical) throw new CalendarError('CALENDAR_FORBIDDEN');
     if (name === 'calendar.appointment.update') {
       const { requestId, id, expectedRevision, override, ...patch } = query;
       calendarKey(requestId); calendarKey(id); calendarInteger(expectedRevision, 1);
@@ -993,7 +1068,7 @@ export class CalendarRuntime implements CalendarServiceBroker {
       calendarKey(requestId); calendarKey(id); calendarKey(userId); calendarInteger(expectedRevision, 1);
       Object.assign(body, normalizeCalendarOverrideGrant(grant));
     }
-    if (name === 'calendar.overrideGrant') {
+    if (name === 'calendar.overrideGrant' || name === 'calendar.resourceGrants') {
       const selected = calendarRecord(query, ['id', 'userId']);
       return { actor, id: calendarKey(selected.id), userId: calendarKey(selected.userId) };
     }
@@ -1054,7 +1129,8 @@ export class CalendarRuntime implements CalendarServiceBroker {
       'calendar-owner:' + record.owner_id + ':' + this.realm.fingerprint, record.established === 0, signal);
     await withReactiveDBCommitAdmission(this.options.system, () => this.options.system.transaction(() => {
       guard(); const current = this.record(id);
-      if (!current || current.owner_id !== record.owner_id || current.scope_id !== scopeId || current.root_hash !== this.rootHash) throw new CalendarError('CALENDAR_STATE_INVALID');
+      if (!current || current.owner_id !== record.owner_id || current.scope_id !== scopeId || current.root_hash !== this.rootHash
+        || current.realm_fingerprint !== record.realm_fingerprint || current.established !== record.established) throw new CalendarError('CALENDAR_STATE_INVALID');
       this.options.system.prepare('UPDATE _calendar_owners SET established=1,realm_fingerprint=? WHERE id=? AND owner_id=?').run(this.realm.fingerprint, id, record.owner_id);
       this.wakeCatalog?.seedEstablishedInTransaction({ ...record, established: 1, realm_fingerprint: this.realm.fingerprint }, Date.now());
     }), signal ? { signal } : {});
@@ -1112,9 +1188,21 @@ export class CalendarRuntime implements CalendarServiceBroker {
       const data = createAsyncDatabaseClient({ executor: lease as AsyncDatabaseOperationExecutor, assertReadAuthority: () => { guard(); return undefined; } });
       if (!provision) await this.verifyOwner(lease, record, guard, signal);
       guard();
-      const result = kind === 'query'
-        ? await data.query(name, input as DatabaseSerializableValue, { consistency: { mode: 'strong' }, ...(signal ? { signal } : {}) })
-        : await data.command(name, input as DatabaseSerializableValue, { idempotencyKey: requestId!, ...(signal ? { signal } : {}) });
+      const attempt = () => kind === 'query'
+        ? data.query(name, input as DatabaseSerializableValue, { consistency: { mode: 'strong' }, ...(signal ? { signal } : {}) })
+        : data.command(name, input as DatabaseSerializableValue, { idempotencyKey: requestId!, ...(signal ? { signal } : {}) });
+      // Only a positive native rejection (read not started or transaction
+      // rolled back) permits a new attempt after detached UTC qualification.
+      // The same intent and final authority fences apply to every attempt.
+      let result;
+      for (let n = 0; ; n++) {
+        try { result = await attempt(); break; }
+        catch (error) {
+          if (readCalendarRejection(error)?.code !== 'CALENDAR_SERIES_CHECKING') throw error;
+          if (n >= 3) throw new CalendarError('CALENDAR_NOT_READY', kind === 'query' ? 'not-started' : 'not-committed');
+          guard();
+        }
+      }
       accepted = kind === 'command';
       guard();
       if (kind === 'query') return result.value as T;
@@ -1205,7 +1293,7 @@ export function emptyCalendarRead(name: string, input: unknown): unknown {
     throw new CalendarError('CALENDAR_NOT_FOUND');
   }
   const fields = name === 'calendar.resources' ? ['actor', 'limit', 'after', 'locationIds', 'regions']
-    : name === 'calendar.overrideGrant' ? ['actor', 'id', 'userId']
+    : name === 'calendar.overrideGrant' || name === 'calendar.resourceGrants' ? ['actor', 'id', 'userId']
     : name === 'calendar.locations' ? ['actor', 'limit', 'after']
     : name === 'calendar.types' ? ['actor', 'limit', 'after', 'resourceIds']
     : name === 'calendar.visitLocations' ? ['actor', 'resourceIds', 'limit', 'after', 'interval']
@@ -1216,7 +1304,7 @@ export function emptyCalendarRead(name: string, input: unknown): unknown {
     : name === 'calendar.busy' || name === 'calendar.appointments' || name === 'calendar.blocks' || name === 'calendar.holds' ? ['actor', 'resourceIds', 'startAt', 'endAt', 'limit'] : null;
   if (!fields) throw new CalendarError('CALENDAR_INPUT_INVALID');
   const r = calendarRecord(input, fields); calendarActor(r.actor);
-  if (name === 'calendar.overrideGrant') { calendarKey(r.id); calendarKey(r.userId); throw new CalendarError('CALENDAR_NOT_FOUND'); }
+  if (name === 'calendar.overrideGrant' || name === 'calendar.resourceGrants') { calendarKey(r.id); calendarKey(r.userId); throw new CalendarError('CALENDAR_NOT_FOUND'); }
   if (name === 'calendar.appointmentParticipants' || name === 'calendar.holdParticipants') {
     calendarKey(r.id); requireCalendarParticipantManager(calendarActor(r.actor)); throw new CalendarError('CALENDAR_NOT_FOUND');
   }

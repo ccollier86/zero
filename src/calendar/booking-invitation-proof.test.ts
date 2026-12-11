@@ -19,7 +19,7 @@ test('an opaque invitation reveals only purpose and expiry; storage and issue se
   expect(otherToken).not.toBe(token);
   expect(issued.record.id).not.toBe(second.record.id);
   expect(issued.takeDeliveryToken()).toBeNull();
-  expect(issued.record.tokenDigest).toBe(calendarBookingInvitationTokenDigest(token));
+  expect(calendarBookingInvitationTokenDigest(token)).toBe(issued.record.tokenDigest);
   expect(issued.record.bindingDigest).toBe(second.record.bindingDigest);
   expect(Object.isFrozen(issued.record)).toBe(true);
   const volume = JSON.stringify(issued);

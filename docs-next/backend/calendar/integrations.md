@@ -6,9 +6,9 @@ owner: calendar
 status: draft
 visibility: internal
 system: calendar
-feature: private-source-integration-protocol
+feature: managed-reminders
 maturity: experimental
-applies_to: ["feature/calendar-backend-foundation; internal source protocol, not activated or selected for zero-update"]
+applies_to: ["feature/calendar-backend-foundation; opt-in source feature, not selected for zero-update"]
 ---
 
 # Calendar integration handoff and effect admission
@@ -16,16 +16,188 @@ applies_to: ["feature/calendar-backend-foundation; internal source protocol, not
 [Calendar index](./index.md) · [Source-owned Jobs](../scheduler/source-owned-jobs.md) ·
 [Qualification](./qualification.md) · [Full plan](../../_work/calendar-integration-plan.md)
 
-This is the **private protocol foundation**, not a supported application reminder
-configuration. It connects the canonical calendar writer, an owner-bound native
-dispatcher, source-owned Jobs, original sealed Torrent execution evidence and a
-source-local effect cutoff. The only effect adapter is an internal observation;
-it does not send messages or call providers. A fixed native catalog, readiness
-hook, durable policy controller and bounded native coordinator are implemented
-internally. Managed Jobs now constructs dormant evidence before Torrent recovery;
-automatic calendar mounting and public configuration/operator routes remain
-pending. Do not import these internal modules into an application to bypass that
-boundary.
+## Enable in-app reminders
+
+With Guardian and the managed Calendar file runtime configured, opt in on the
+server. The ordinary `calendar: true` path does not send reminders.
+
+```ts
+{
+  jobs: true,
+  workflows: {},
+  calendar: {
+    timezone: 'UTC',
+    participants: { userEligibility: 'user' },
+    reminders: {
+      mode: 'active',
+      rules: [{
+        id: 'one-hour-before', version: '1', channel: 'notification',
+        dueOffsetMs: -3_600_000, maxLatenessMs: 300_000,
+      }],
+    },
+  },
+}
+```
+
+Use one to eight distinct stable rule IDs. Each offset is an integer from
+−31 days through zero in milliseconds relative to the accepted appointment
+start. The example permits at most five minutes of lateness after the computed
+due time. Lateness is an integer from zero through 31 days in milliseconds.
+The source transaction freezes the rule and the current native Guardian
+participant IDs for that revision. It does not backfill existing appointments,
+select a resource owner by default or address external guests. The initial
+implementation handles canonical appointments; timed series projection alone
+does not schedule reminders for its generated children.
+
+The notification channel publishes a native in-app **Appointment reminder**.
+It contains no appointment text, patient name, link, address or phone number.
+Email is a separate opt-in channel below. There is no SMS, billing or app
+callback adapter.
+
+The fixed source-only Job `zero.calendar.reminder` starts the registered
+`zero.calendar.reminder.v1` Torrent workflow. The sealed execution, pinned
+policy, original source registration, due window, live revision and candidate
+set must agree before Calendar records admission. Cancellation or supersession
+**before** this cutoff prevents publication. After it, cancellation is not
+a recall. SYSTEM checks live Guardian eligibility again inside its commit,
+then records one immutable notice receipt or a distinct empty-audience receipt.
+Acceptance proves neither device delivery nor human attention.
+
+An interrupted attempt after admission stays unknown until original SYSTEM
+evidence proves the result. Reconciliation never republishes. Starting after
+30 seconds, bounded wake passes inspect at most 16 candidates; eight misses
+with backoff leave a visible review flag, not a fabricated success or failure.
+Managed migration `032` adds the source effect ledger and indexed recovery
+queue. It is part of the cumulative managed profile, not a standalone script.
+
+## Enable email reminders
+
+Keep the Jobs, Torrent, timezone and participant settings above. Configure
+Guardian contact verification and a working Zero Email sender, then select
+`channel: 'email'` on a rule. To use both channels, give each a distinct ID.
+For example, with the SMTP connection already configured on the server:
+
+```ts
+{
+  app: { publicUrl: 'https://appointments.example.org' },
+  auth: { userProfile: { contacts: { enabled: true, email: { verify: true } } } },
+  email: { provider: 'smtp', from: 'reminders@example.org' },
+  jobs: true,
+  workflows: {},
+  calendar: {
+    timezone: 'UTC',
+    participants: { userEligibility: 'user' },
+    reminders: { mode: 'active', rules: [
+      { id: 'email-one-hour', version: '1', channel: 'email',
+        dueOffsetMs: -3_600_000, maxLatenessMs: 300_000 },
+    ] },
+  },
+}
+```
+
+Use the application's own public URL, sender and configured SMTP, Resend or
+delivery-capable Zero Email provider. Noop, memory and console do not qualify.
+Missing sender, delivery configuration or Guardian contact schema blocks this
+opt-in. Evidence-only recovery needs neither a sender nor mailbox access.
+
+After each queue wait Calendar checks the original appointment revision,
+rule, expiry, active Guardian account, scope membership and participant policy.
+Only Guardian possession proof for the **current primary email generation**
+qualifies. A login verification timestamp or administrator attestation is
+insufficient. No external guests or unverified replacements receive email.
+Each participant gets a separate generic message with no appointment detail,
+patient name or link. Calendar sends neither CC nor BCC. The recipient list
+is bounded by the configured participant limit (at most 100).
+
+The app owner permits eight concurrent email calls, at most two per Calendar
+owner and 32 queued. The queue budget is two seconds; each worker gets eight
+seconds, with an 18-second shared dispatch deadline. Timeouts do not release
+an occupied physical slot early. Custom providers must honor cancellation
+and settle on shutdown. The cutoff precedes Zero Email handoff: cancellation
+can stop later unsent recipients but cannot recall a call already in progress.
+
+The private ledger binds each outcome to the original intent, nonce and
+candidate position. It stores no mailbox, message body, raw provider reply
+or error. Accepted means provider acceptance, not delivery. A failed sent-copy
+save never authorizes another send. Mixed known acceptance and refusal or
+suppression are partial. Unknown outcomes remain unresolved even when other
+recipients have positive receipts. The manager's inspection reports presence
+flags at `effects.reminders.email`, never contact data. Reconciliation reads
+only original receipts. Zero Email has no general SMTP receipt lookup; an
+interrupted send without durable evidence requires investigation. Neither a
+retry, a changed rule nor manual review resends it or invents a result.
+
+## Upgrade an existing installation
+
+An existing core Calendar is not upgraded by a read, background reminder,
+or scope manager. The only supported setup transition here is **established
+core 019 → managed 033**. The same profile covers all managed add-ons.
+
+1. Stop the previous Calendar and its integrations. Preserve SYSTEM and all
+   private databases as one recoverable installation. Run Platform Doctor
+   against the stopped deployment with the intended managed settings. Resolve
+   missing, foreign, unreadable or unrecognized owner files first.
+2. At a controlled installation start, explicitly set top-level `migrate: true`
+   and `calendar.prepareExisting: true` in addition to the intended managed
+   features. Both are required. Startup checks every retained owner declaration
+   before it starts preparing any old file. Unestablished old owners, other
+   private profiles and downgrade attempts are not setup candidates.
+3. The setup owner holds the Fabric root and liveness fence, verifies the
+   existing owner row, file and exact 019 ledger through a query-only handle,
+   then journals the original database and physical instance in SYSTEM.
+   A pinned existing-only actor prepares the cumulative stages. Only after
+   the actor releases the file and current 033 admission succeeds does SYSTEM
+   switch the exact owner fingerprint, retain the applied checkpoint and seed
+   the integration wake. No business command, rule backfill or rebinding runs.
+4. Stop and re-run Doctor. A prepared checkpoint is not an applied upgrade.
+   On interruption resume with the same configuration, files and setup
+   authority. Only the pinned file may resume an intermediate ledger or
+   complete an already prepared 033 installation. A copied replacement is
+   refused even if it contains the same logical IDs. Owners settle individually;
+   there is no all-files rollback. Do not edit the journal or downgrade to
+   work around a refusal.
+5. Remove `prepareExisting` once all owners are current. Keep the managed
+   profile and required evidence owners. A current SYSTEM record paired with
+   a stale physical ledger does not grant repair permission.
+
+## Manage rules
+
+Scope managers can inspect, retire and reactivate in the workspace or with
+`client.calendar.operations`. Resource ownership alone is insufficient.
+
+```ts
+const operations = client.calendar.operations!;
+const facts = await operations.inspect();
+const rule = facts?.rules.find(item => item.ruleId === 'one-hour-before');
+if (rule && rule.state !== 'retired') {
+  // Retain this key and selection before submitting.
+  const idempotencyKey = crypto.randomUUID();
+  await operations.retire(rule.ruleId, { expected: rule.selection, idempotencyKey });
+}
+```
+
+If the reply is lost, read `operations.requests.get(idempotencyKey)` as the
+original principal. A missing receipt is not proof of failure. Reconcile the
+same request; never use a new key merely because the first outcome is unknown.
+An accepted request proves only the local state (`retired` or `activating`).
+Inspect again for downstream state, pending registration control and capacity.
+The source and Jobs observations are separate. A retired, still-configured rule
+can be reactivated with `operations.reactivate(ruleId, { expected, idempotencyKey })`
+using its fresh selection and a new key after retirement settles.
+
+Session-authenticated endpoints under `/api/calendar`:
+
+- `GET /operations` returns `{ inspection }`; null means no established owner.
+- `GET /operations/requests/:requestId` returns `{ receipt }` or a null receipt.
+- `POST /operations/rules/:ruleId/retire` and `.../reactivate` accept exactly
+  `{ expected, idempotencyKey }` and return the local acceptance receipt.
+
+To stop intake, retire each rule first. Keep Jobs, Torrent, Guardian, the same
+storage roots, timezone and participant policy attached. With
+`reminders: { mode: 'evidence-only', rules: [] }` the coordinator can still
+reconcile existing evidence without enabling new reminders. Removing a rule
+from configuration alone does not prove retirement. An empty queue, a receipt,
+or a retired rule is never a safe-to-delete or safe-to-disable certificate.
 
 ## Source truth and retained identities
 
@@ -91,7 +263,7 @@ provenance, never the source's execution authority.
 | Dispatch row | Bounded mutable claim, eligibility, retry time, safe blocked code and handoff state |
 | Jobs receipt association | Exact durable create/cancel result; not proof of workflow execution or delivery |
 | Effect admission | Unique source-local cutoff for one intent/execution; not proof an effect completed |
-| Effect outcome | Separate immutable observation result; retained after later cancellation or retirement |
+| Effect outcome | Immutable observation, notice or per-recipient email result; retained after cancellation or retirement |
 
 ## Native readiness and registration lifecycle
 
@@ -193,9 +365,9 @@ The private managed owner now also offers `operatorForAuthority(request)` with:
 - `retire(ruleId, {idempotencyKey, expected, signal?})` and `reactivate(...)`:
   source-local actor acceptance, **not** direct projection of native controls.
 
-These contracts remain private and unmounted: no public configuration, HTTP route
-or SDK member is enabled. Do not import this internal API into an application to
-bypass activation or qualification gates.
+The internal authority factory stays private. The managed `operations` facade
+exposes the actor-bound methods above, projecting only the safe capacity subset
+to applications. It never exposes native Jobs controls or source contracts.
 
 For a fresh request the existing-only writer verifies current Guardian management,
 the captured SYSTEM owner and same-lease physical owner, then checks exact
@@ -258,12 +430,15 @@ Jobs/Torrent physical joins and Calendar evidence drainage still precede provide
 disposal. Setting `calendar:false` is not a replacement for that procedure.
 
 Historical source contracts retain their original realm fingerprint. Recovery
-accepts only the current realm or the pinned genuine `010`–`015` native realms,
+accepts only the current realm or the pinned genuine `010`–`019` native realms,
 while still matching every physical identity, catalog and semantic field against
 the freshly proven current owner. New policy installation still requires the
 current realm. No old policy or Jobs receipt is rewritten to make an upgrade fit.
 
-## Fixed native observation catalog
+## Historical qualification: fixed native observation catalog
+
+The observation prototype below is not a managed reminder channel. The active
+reminder graph and current operator procedures are described above.
 
 `zero.calendar.observation.v1` is a closed versioned Torrent graph with one
 code-only observation activity and one total attempt. Its source-only Job is
@@ -332,18 +507,18 @@ source identities or duplicating accepted schedules. Captured failed callbacks
 remain inert. A supervisor timeout still requires containment
 and unknown-outcome handling; it is not a successful drain.
 
-Automatic calendar composition/configuration is not enabled by this source pass.
 The existing `calendar: true` core remains independent of Jobs/Torrent, and false
-remains inert. Installed-file upgrades, actual managed workers/browser/Linux
-execution and normal updater selection remain unqualified.
+remains inert. Managed reminders use the fixed reminder graph, not the private
+observation graph. Installed-file upgrades, broader platform qualification
+and normal updater selection remain separate.
 
 ### Private managed composition checkpoint
 
-The subsequent native factory now composes the actual Calendar core and logging
-source with the coordinator and exact dormant Jobs/Torrent owners. It is not
-selected by public configuration or mounted automatically. Framework composition
-registers the fixed observation graph purely, prepares Jobs with the exact
-branded source-only definition, and prepares Calendar inside the unpublished
+The native factory composes the actual Calendar core and logging
+source with the coordinator and exact dormant Jobs/Torrent owners. Managed
+configuration selects this path. Framework composition registers the fixed
+graphs, prepares Jobs with the exact branded source-only definitions, and
+prepares Calendar inside the unpublished
 Torrent owner's before-recovery hook. It explicitly seals dependency attachment
 before permitting recovery. After publication, coordinator hydration precedes
 automatic Jobs dispatch. Disabled and ordinary core/logging-only Calendar keep
@@ -374,10 +549,9 @@ publication. A refused final provider close may retry that same retired owner;
 completed physical joins, their failures and Workflow stop are not replayed.
 
 The source-owned Jobs capacity projection and separate finite recovery receipt
-headroom support this native lifetime. They do not finish public operator
-retire/reactivate/adoption, sustained retained-history capacity or large-catalog
-hydration. Those gates, actual managed authentication/logging, actors, browser,
-Linux deployment and exact-package/updater qualification remain open.
+headroom support this native lifetime. See the setup and operator procedures
+above. Sustained retained-history capacity, large-catalog hydration, installed
+deployment and exact-package/updater qualification remain separate gates.
 
 ## Bounded claim → Jobs → acknowledgment
 
@@ -443,9 +617,9 @@ Torrent start key. Its safe result contains IDs, pin/hash, source epoch and
 workflow status—not the seal or private input. It works before Jobs records its
 dispatch acknowledgment and remains available after source retirement.
 
-The fixed observation adapter requires a real nonlegacy SYSTEM activity context
+Both the historical observation adapter and the reminder adapter require a real nonlegacy SYSTEM activity context
 with the correct source principal/scope, original input and permanent graph pin.
-It then matches that activity's instance ID against the exact Jobs execution
+Each matches that activity's instance ID against the exact Jobs execution
 evidence. Another native SYSTEM start with the same principal, graph and input
 but a different start key does not qualify. A browser or workflow administrator's
 ordinary actor execution cannot impersonate the native source.
@@ -471,7 +645,7 @@ effect identity remains the immutable intent. Otherwise a transport replay could
 return its old `admitted:true` and be mistaken for new execution permission.
 An existing admission instead returns evidence-only `admitted:false`.
 
-Observation results distinguish:
+Historical observation results (not reminder receipts) distinguish:
 
 - `observed`: the separate source-local observation outcome exists.
 - `admitted`: the cutoff exists, but its outcome is unsettled/unknown. This is
@@ -494,21 +668,21 @@ Native cold-open admission now proves established owner/binding and current
 ledger/schema through a read-only handle before the writer service can prepare
 that file. Staged creation and explicit older-schema preparation remain separate
 contracts; source effects do not gain migration permission. Same-lease owner and
-final authority checks remain required. Actual file/actor ordering still needs
-physical qualification before activation; MEMORY doubles are not that proof.
+final authority checks remain required. Local file/actor checks do not qualify
+every installed deployment.
 
 Logging and dispatch sources can be composed with independent advisory wakes,
 partial-start cleanup and full reverse-order close. Managed composition must
 still mount dormant before recovery, hydrate after Jobs/Torrent are ready, stop
 source intake before those dependencies, and keep the owner alive for their
-drain. The shared managed Jobs preparation/stop sequence is now implemented;
-automatic calendar coordinator mounting remains disabled.
+drain. The shared managed Jobs preparation/stop sequence and automatic
+coordinator mounting implement this order for opted-in applications.
 
 Local retirement must happen before Jobs retirement and its exact acknowledgment;
 even that acknowledgment does not declare safe-to-disable. A later
 reactivation must create a new epoch. `calendar:false` remains entirely inert and
-cannot retrospectively record an unobserved A → disabled → A transition. The
-public operator-facing retirement/adoption procedure is not yet implemented.
+cannot retrospectively record an unobserved A → disabled → A transition. See
+**Manage rules** and **Upgrade an existing installation** above.
 
 ### Durable wake metadata and resident capability ownership
 
@@ -577,10 +751,9 @@ Jobs now distinguishes working occupancy from retained history and final-writer
 settlement reserve. Its finite configurable retained defaults remain 1,000
 schedules/source, 10,000 schedules/file and 100,000 ordinary intents/occurrences;
 configured changes do not delete history or manufacture physical headroom. See
-[source-owned capacity](../scheduler/source-owned-jobs.md). This bridge is **not
-yet an enabled automatic reminder service**. Public managed configuration, final native catalog
-mounting, public audited operator retirement/adoption,
-capacity management,
-provider-specific uncertainty handling and physical/browser/Linux/package/updater
-qualification remain explicit gates. Current source/memory evidence and test
-paths are recorded in the qualification guide.
+[source-owned capacity](../scheduler/source-owned-jobs.md). The synthetic
+`calendar-reminders.integration.test.ts` exercises the actual managed app,
+Guardian sessions and contact proof, Calendar and Jobs file actors, Torrent,
+SYSTEM notices and Zero Email with a local synthetic transport.
+This does not qualify third-party destinations, installed upgrades, Linux,
+packaging or updater selection. Those remain separate gates.

@@ -79,8 +79,8 @@ function fixture(configOverrides: Partial<ResolvedCalendarConfig> = {}) {
       authority: { coordinator: new AuthorityCommitCoordinator(), actorContext: null } };
     // Private constructor seam only; open() is intentionally not called because
     // its real root lock/liveness lifecycle requires disk qualification.
-    const Constructor = CalendarRuntime as unknown as new (options: CalendarRuntimeOptions, owner: DatabaseCoordinator) => CalendarRuntime;
-    const runtime = new Constructor(options, owner as unknown as DatabaseCoordinator);
+    const Constructor = CalendarRuntime as unknown as new (options: CalendarRuntimeOptions, owner: DatabaseCoordinator, realm: typeof calendarRealm) => CalendarRuntime;
+    const runtime = new Constructor(options, owner as unknown as DatabaseCoordinator, calendarRealm);
     // The physical coordinator and its path probe are both explicitly mocked.
     // No mock result is claimed as proof of native file/inode safety.
     (runtime as unknown as { filePresent(id: string): boolean }).filePresent = () => simulatedFilePresent;

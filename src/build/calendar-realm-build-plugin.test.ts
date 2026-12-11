@@ -79,6 +79,9 @@ test('fixed private 021 through 030 transforms preserve inherited pins and sourc
     { version: '028', description: 'horizon recovery', up() { throw new Error('source-only up 028'); } },
     { version: '029', description: 'horizon settlement', up() { throw new Error('source-only up 029'); } },
     { version: '030', description: 'horizon redrive', up() { throw new Error('source-only up 030'); } },
+    { version: '031', description: 'booking', up() { throw new Error('source-only up 031'); } },
+    { version: '032', description: 'reminders', up() { throw new Error('source-only up 032'); } },
+    { version: '033', description: 'managed scheduling', up() { throw new Error('source-only up 033'); } },
   ] satisfies Migration[];
   const sources = (count: number) => Object.fromEntries(sourceMigrations.slice(0, count).map(migration => [migration.version, {
     up: migration.up.toString(), down: migration.down?.toString() ?? null,
@@ -121,6 +124,13 @@ test('fixed private 021 through 030 transforms preserve inherited pins and sourc
   expectChecksums(adopted, 6); expectChecksums(forward, 7);
   expectChecksums(horizon, 8); expectChecksums(cutoff, 9); expectChecksums(recovery, 10); expectChecksums(settlement, 11);
   expectChecksums(redrive, 12);
+  const managed = transformedProfile('managed-realm.ts', 'managedCalendarRealm', `[
+    ...prior.migrations, { version: '031', description: 'booking', up() {} },
+    { version: '032', description: 'reminders', up() {} },
+    { version: '033', description: 'managed scheduling', up() { return 'bundled managed ran' } }
+  ]`, sources(15), redrive);
+  expectChecksums(managed, 15);
+  expect(Reflect.apply(managed.migrations[14]!.up, undefined, [])).toBe('bundled managed ran');
   expect(edit.migrations[0]!.up).toBe(ordinary.migrations[0]!.up);
   expect(edit.migrations[0]!.down).toBe(ordinary.migrations[0]!.down);
   expect(edit.migrations[2]!.up).toBe(native.migrations[2]!.up);

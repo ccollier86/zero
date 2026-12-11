@@ -1,6 +1,7 @@
 /** Native MEMORY writer + closed binding/capability tests. No physical fixture. */
 import { expect, test } from 'bun:test';
 import { createPlatformSQLiteService } from '../persistence';
+import { registerReactiveDBCommitGuard } from '../sync/reactive-db';
 import { DatabaseRuntime } from './database-runtime';
 import { DatabaseWriterOperationEngine } from './database-writer-engine';
 import { defineDatabaseRealm } from './database-realm';
@@ -35,12 +36,13 @@ const realm = defineDatabaseRealm({ ...base, writerAdmission: admission, command
   noop() { return true; },
   settle(context) { context.db.update('obligations', 'owed', { units: 0 }); return true; },
 } });
-function fixture() {
+function fixture(projection?: DatabaseWriterAdmissionDefinition['project']) {
   const sqlite = createPlatformSQLiteService({ mode: 'ephemeral', emitTelemetry: false });
   let runtime: DatabaseRuntime | undefined;
   try {
     sqlite.raw.run('PRAGMA temp_store=MEMORY'); runtime = DatabaseRuntime.open({ id: 'synthetic-writer-admission', role: 'named', sqlite, ownsSQLite: true, tables: realm.tables });
-    const engine = new DatabaseWriterOperationEngine({ runtime, realm });
+    const engine = new DatabaseWriterOperationEngine({ runtime, realm: projection
+      ? defineDatabaseRealm({ ...base, writerAdmission: { ...admission, project: projection }, commands: realm.commands }) : realm });
     return { runtime, engine, write(name: string, key: string = crypto.randomUUID()) { return engine.execute({ type: 'command', name, input: null, idempotencyKey: key }); },
       close() { try { engine.close(); } finally { runtime!.close(); } } };
   } catch (error) { if (runtime) runtime.close(); else sqlite.close(); throw error; }
@@ -64,6 +66,39 @@ test('native writer denies new-key retry spending atomically, but exact transpor
     f.write('settle'); expect(f.engine.inspectAdmission().receipts.totalKeys).toBe(3);
     expect(() => f.write('settle')).toThrow(); expect(f.engine.inspectAdmission().receipts.totalKeys).toBe(3);
     expect(validateDatabaseWriterAdmissionInspection(f.engine.inspectAdmission())).toEqual(f.engine.inspectAdmission());
+  } finally { f.close(); }
+});
+
+test('capacity is read-only even under a mandatory protected writer commit fence', () => {
+  const f = fixture();
+  try {
+    f.write('admit');
+    const snapshot = f.engine.inspectAdmission();
+    let attempts = 0;
+    const remove = registerReactiveDBCommitGuard(f.runtime.db, {
+      capture() { attempts++; throw new Error('Write requires a commit revision'); }, beforeCommit() { return undefined; },
+    });
+    try {
+      expect(f.engine.inspectAdmission()).toEqual(snapshot);
+      expect(attempts).toBe(0);
+      expect(() => f.write('settle')).toThrow();
+      expect(attempts).toBe(1);
+      expect(f.engine.inspectAdmission()).toEqual(snapshot);
+    } finally { remove(); }
+  } finally { f.close(); }
+});
+
+test('an admission projector cannot turn its snapshot into a write through another captured reference', () => {
+  let db: DatabaseRuntime['db'];
+  const f = fixture(() => {
+    db.update('obligations', 'owed', { units: 0 });
+    return null;
+  });
+  try {
+    db = f.runtime.db;
+    f.write('admit');
+    expect(() => f.engine.inspectAdmission()).toThrow();
+    expect(db.get('obligations', 'owed')?.units).toBe(1);
   } finally { f.close(); }
 });
 

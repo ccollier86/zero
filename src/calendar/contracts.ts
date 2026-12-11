@@ -21,6 +21,10 @@ export interface CalendarActor {
 export type CalendarResourceKind = 'person' | 'room' | 'equipment';
 /** Current scoped UI discovery only; individual resource/command admission remains authoritative. */
 export interface CalendarCapabilities {
+  readonly recurrence?: boolean;
+  readonly reminders?: boolean;
+  readonly selfBooking?: boolean;
+  readonly clinical?: boolean;
   readonly timeZone: string;
   readonly createOwn: boolean;
   readonly manage: boolean;
@@ -88,6 +92,7 @@ export interface CalendarAppointmentTransitionInput {
   readonly reason?: string;
 }
 export interface CalendarAppointmentTransitions {
+  readonly clinical?: import('./clinical-contracts').CalendarClinicalTransitions;
   readonly id: string;
   readonly revision: number;
   readonly policyRevision: number;
@@ -163,6 +168,7 @@ export interface CalendarResourceLocationsView {
   readonly locationIds: readonly string[];
 }
 export interface CalendarResourceView {
+  readonly allowed?: readonly CalendarGrant[];
   readonly id: string;
   readonly label: string;
   readonly kind: CalendarResourceKind;
@@ -172,6 +178,13 @@ export interface CalendarResourceView {
   readonly active: boolean;
 }
 export type CalendarGrant = 'busy' | 'details' | 'book' | 'manage';
+/** Explicit per-user grants; not inherited rights from ownership or management. */
+export interface CalendarResourceGrantsView {
+  readonly resourceId: string;
+  readonly userId: string;
+  readonly resourceRevision: number;
+  readonly grants: readonly CalendarGrant[];
+}
 /** Explicit UTC windows, not recurring working-hours rules. Empty windows mode is closed. */
 export interface CalendarAvailabilityWindow { readonly startAt: string; readonly endAt: string }
 export interface CalendarAvailabilityInput {
@@ -235,6 +248,7 @@ export interface CalendarHoldView {
 }
 export interface CalendarHoldPage { readonly items: readonly CalendarHoldView[]; readonly truncated: boolean }
 export interface CalendarAppointmentView {
+  readonly clinical?: import('./clinical-contracts').CalendarClinicalView;
   /** Selected accepted child facts, never a grant to call legacy appointment writers. */
   readonly series?: CalendarSeriesChildMetadata;
   /** Authoritative LocalDate fact; ordinary timed JSON retains its original shape. */
@@ -273,7 +287,7 @@ export interface CalendarCommandReceipt {
     | 'resource.availability-policy-changed'
     | 'location.created' | 'location.updated'
     | 'type.created' | 'type.updated' | 'resource.types-changed'
-    | 'appointment.created' | 'appointment.rescheduled' | 'appointment.updated' | 'appointment.cancelled' | 'appointment.transitioned' | 'appointment.participants-changed'
+    | 'appointment.created' | 'appointment.rescheduled' | 'appointment.updated' | 'appointment.cancelled' | 'appointment.transitioned' | 'appointment.participants-changed' | 'appointment.clinical-changed'
     | 'lifecycle.policy-changed'
     | 'block.created' | 'block.rescheduled' | 'block.cancelled' | 'hold.acquired' | 'hold.released';
   readonly id: string;
@@ -412,6 +426,9 @@ export interface CalendarWatchOptions extends CalendarReadOptions {
   readonly onError?: (error: unknown) => void;
 }
 export interface ScopedCalendar {
+  readonly series: import('./series-api').CalendarSeries;
+  readonly selfBooking?: import('./self-booking-contracts').CalendarSelfBooking;
+  readonly operations?: import('./operations-contracts').CalendarOperations;
   readonly overrides: {
     readonly grants: {
       get(resourceId: string, userId: string, options?: CalendarReadOptions): Promise<CalendarOverrideGrantView>;
@@ -489,6 +506,9 @@ export interface ScopedCalendar {
   readonly resources: {
     list(query?: CalendarResourcePageQuery, options?: CalendarReadOptions): Promise<CalendarResourcePage>;
     create(input: CalendarResourceInput, options: CalendarRequestOptions): Promise<CalendarCommandReceipt>;
+    getGrants(id: string, userId: string, options?: CalendarReadOptions): Promise<CalendarResourceGrantsView>;
+    watchGrants(id: string, userId: string, listener: (value: CalendarResourceGrantsView, update?: CalendarWatchUpdate) => void,
+      options?: CalendarWatchOptions): () => void;
     setGrants(id: string, userId: string, grants: readonly CalendarGrant[], options: CalendarControlOptions): Promise<CalendarCommandReceipt>;
     setLocations(id: string, locationIds: readonly string[], options: CalendarControlOptions): Promise<CalendarCommandReceipt>;
     setAppointmentTypes(id: string, types: CalendarResourceTypesInput, options: CalendarControlOptions): Promise<CalendarCommandReceipt>;
@@ -530,6 +550,7 @@ export interface ScopedCalendar {
     cancel(id: string, options: CalendarCancellationOptions): Promise<CalendarCommandReceipt>;
     transitions(id: string, options?: CalendarReadOptions): Promise<CalendarAppointmentTransitions>;
     transition(id: string, input: CalendarAppointmentTransitionInput, options: CalendarControlOptions): Promise<CalendarCommandReceipt>;
+    setClinical(id: string, input: import('./clinical-contracts').CalendarClinicalInput, options: CalendarControlOptions): Promise<CalendarCommandReceipt>;
     watchTransitions(id: string, listener: (transitions: CalendarAppointmentTransitions, update?: CalendarWatchUpdate) => void,
       options?: CalendarWatchOptions): () => void;
     watch(query: CalendarRangeQuery, listener: (page: CalendarAppointmentPage, update?: CalendarWatchUpdate) => void,

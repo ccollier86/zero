@@ -9,6 +9,7 @@ import type { CalendarParticipantDirectory } from './participants-directory';
 import type { CalendarOwnerRecord } from './owner-schema';
 import type { ResolvedCalendarConfig } from './config';
 import type { CalendarTimedInterval } from './time';
+import { normalizeSeriesChange } from './series-change';
 import { admitCalendarTimedSeriesAuthoring, normalizeCalendarTimedSeriesAuthoring } from './series-authoring';
 import { calendarRecurrenceTraversal } from './recurrence-engine';
 import { calendarResource, requireCalendarRight } from './realm-model';
@@ -53,13 +54,15 @@ export function inspectCalendarInitialSeriesRequest(handle: CalendarInitialSerie
 
 /** Structural normalization only: exact replay can be resolved before touching Temporal or current selected catalogs. */
 export function prepareCalendarInitialSeriesRequest(authority: CalendarRequestAuthority, requestInput: string, input: unknown,
-  limits: Pick<ResolvedCalendarConfig, 'maxResources' | 'maxParticipants'>): CalendarInitialSeriesRequest {
+  limits: Pick<ResolvedCalendarConfig, 'maxResources' | 'maxParticipants'>, review?: unknown): CalendarInitialSeriesRequest {
   synchronous(authority.guard);
   const actor = authority.actor, scopeId = calendarScope(serviceDataScopeKey(authority.scope));
   if (!actor.manageAll || actor.scopeId !== scopeId) return forbidden();
   const principal = calendarText(actor.principal, 256), userId = calendarKey(actor.userId), requestId = calendarKey(requestInput);
   const seriesId = calendarHash(['calendar.series.v1', scopeId, principal, requestId]), authoring = normalizeCalendarTimedSeriesAuthoring(input, { maxResources: limits.maxResources, maxParticipants: limits.maxParticipants });
-  const value = Object.freeze({ scopeId, principal, userId, requestId, seriesId, authoring, digest: calendarHash(['series.create.v1', seriesId, authoring]) });
+  const change = review === undefined ? undefined : normalizeSeriesChange(review);
+  const value = Object.freeze({ scopeId, principal, userId, requestId, seriesId, authoring, ...(change ? { change } : {}),
+    digest: calendarHash(change ? ['series.change.v1', seriesId, change, authoring] : ['series.create.v1', seriesId, authoring]) });
   synchronous(authority.guard); return opaque(requests, value) as CalendarInitialSeriesRequest;
 }
 

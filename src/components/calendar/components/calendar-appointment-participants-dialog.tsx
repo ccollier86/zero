@@ -29,6 +29,7 @@ export interface CalendarAppointmentParticipantsDialogProps {
 export function CalendarAppointmentParticipantsDialog(props: CalendarAppointmentParticipantsDialogProps) {
   const owner = useRef({ client: props.client, generation: 0 });
   if (owner.current.client !== props.client) owner.current = { client: props.client, generation: owner.current.generation + 1 };
+  if (props.record.series) return null;
   return <ParticipantsDialog key={`${owner.current.generation}:${props.scopeKey}:${props.record.id}:${props.record.revision}`} {...props} />;
 }
 function ParticipantsDialog(props: CalendarAppointmentParticipantsDialogProps) {

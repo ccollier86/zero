@@ -9,7 +9,7 @@ import { integrationPolicy, integrationTime, CALENDAR_INTEGRATION_LIMITS, type C
 import type { CalendarIntegrationControlEvidence, CalendarIntegrationControlResult, CalendarIntegrationControlView } from './integration-controls';
 import type { CalendarIntegrationCommand, CalendarIntegrationOwner } from './integration-runtime';
 import { calendarHash, calendarJson, calendarKey, calendarRecord, calendarInteger } from './validation';
-import { calendarObservationPinInput } from './integration-catalog';
+import { calendarIntegrationPinInput } from './integration-catalog';
 
 export interface CalendarIntegrationEligibilityGuards { assertEligible(): void; confirmEligible(): Promise<void> }
 /** Native operator selection only. This is neither Jobs data nor a request actor. */
@@ -156,7 +156,7 @@ export class CalendarIntegrationPolicyController {
           // A rejected replacement preparation quiesces A. If A's original
           // receipt exists, finish evidence without reviving its live source.
           const registration = original && this.cells.get(ruleId)?.quiesced ? original : await jobs.registration.activate({ expectedRevision: control.expectedJobsRevision,
-            idempotencyKey: control.jobsKey, pinInput: calendarObservationPinInput(control.epoch), signal });
+            idempotencyKey: control.jobsKey, pinInput: calendarIntegrationPinInput(control.policy, control.epoch), signal });
           const actual = await jobs.registration.get();
           const exact = actual !== null && sameRegistration(actual, registration) && actual.state === 'active';
           if (!exact || this.retirementPending(ruleId, selected.id)) await this.retireLocalIfCurrent(selected);

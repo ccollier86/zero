@@ -1,6 +1,7 @@
 /** Private bounded preparation plus one atomic native publication. No sparse
  * UTC coverage certificate, public activation, timer or SYSTEM authority is
  * introduced here. The managed owner's actual COMMIT fence remains mandatory. */
+import { publishSeriesChange } from './series-change';
 import type { DatabaseWriteCommandContext } from '../databases/database-realm';
 import type { DatabaseSerializableValue } from '../databases/database-operations';
 import { appendDatabaseCommandSourceAudit } from '../databases/database-command-source-audit';
@@ -244,6 +245,7 @@ function publishMaterialization(context: DatabaseWriteCommandContext, input: unk
     if (selected) deriveCalendarSeriesSelectedMaterialization(context, { phase: 'publish', source: s, run, head: finalHead, receiptId: claim.id, logicalKey: frame.logicalKey, semanticDigest: claim.semantic, budget: 0 });
     const receipt = receiptRow(frame, run, finalHead, claim, 'publish', zeros(), rows, String(progress.after_digest), String(progress.after_digest), checkpointDigest(head), checkpointDigest(head));
     context.db.createStrict(t.receipts, receipt);
+    if (run.kind === 'cutover') publishSeriesChange(context, s.scopeId, s.seriesId, now);
     appendDatabaseCommandSourceAudit(context, { id: 'calendar:' + h(['calendar-series-native-publication-v1', publication.table, publication.rowId, publication.seq]), family: 'workflow',
       action: 'calendar.series.materialization.published', outcome: 'succeeded', occurredAt: publication.ts, target: { type: 'calendar.series', id: s.seriesId },
       metadata: { sourceGeneration: s.sourceGeneration, occurrenceCount: n(head.candidate_count), resourceCount: n(head.resource_count), cellCount: rows } });

@@ -11,6 +11,7 @@ import {
   type PlatformDoctorFindingSink,
 } from './platform-doctor-contracts';
 import { SYSTEM_DATABASE_DOCS } from './platform-doctor-system-database-config';
+import { inspectOfflineDoctorDatabase } from './platform-doctor-offline-database';
 
 export type DoctorDatabasePlane = 'db' | 'systemDb';
 
@@ -21,6 +22,7 @@ export function withDoctorDatabase(
   path: DoctorDatabasePlane,
   findings: PlatformDoctorFindingSink,
   inspect: (database: Database) => void,
+  offline = false,
 ): void {
   if (config.sqlite) {
     inspectSafely(config.sqlite.raw, path, findings, inspect);
@@ -32,6 +34,11 @@ export function withDoctorDatabase(
   }
   const file = inspectableDatabaseFile(config, projectRoot);
   if (!file) return;
+  if (offline) {
+    try { inspectOfflineDoctorDatabase(file, inspect); }
+    catch { addDatabaseInspectionUnavailable(findings, path); }
+    return;
+  }
 
   let database: Database | null = null;
   let failed = false;

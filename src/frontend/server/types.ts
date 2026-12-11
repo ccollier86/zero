@@ -23,7 +23,7 @@ import { resolveWorkersConfig, type WorkersConfig, type ResolvedWorkersConfig } 
 import { resolveJobsConfig, type JobsConfig, type ResolvedJobsConfig } from '../../jobs/config';
 import { assertJobsDirectoryIsolation } from '../../jobs/isolation';
 import { assertMessagingDirectoryIsolation } from '../../messaging/isolation';
-import { resolveCalendarConfig, type CalendarConfig, type ResolvedCalendarConfig } from '../../calendar/config';
+import { calendarUsesManagedRealm, resolveCalendarConfig, type CalendarConfig, type ResolvedCalendarConfig } from '../../calendar/config';
 import { assertCalendarDirectoryIsolation, calendarOtherFeatureRoots } from '../../calendar/isolation';
 import { resolveSeoConfig } from '../../seo/runtime';
 import type { EphemeralTopicPolicy } from '../../sync/ephemeral-policy';
@@ -724,12 +724,19 @@ export function resolveConfig(
   const workflows = config.workflows === false || auth === false
     ? false
     : config.workflows ?? {};
+  const managedCalendar = calendarUsesManagedRealm(calendar);
+  if (managedCalendar && (!config.jobs || workflows === false)) throw new Error('[calendar] Calendar automation requires Jobs and Torrent.');
+  if (calendar && calendar.prepareExisting && config.migrate !== true) throw new Error('[calendar] Explicit existing-owner preparation requires migrate: true.');
   const jobs = resolveJobsConfig(config.jobs, projectRoot, authBehavior, workflows !== false);
   const email = config.email === true
     ? {}
     : config.email === false || config.email === undefined
       ? false
       : config.email;
+  if (calendar && calendar.reminders && calendar.reminders.rules.some(rule => rule.channel === 'email')
+    && (!email || typeof email.provider === 'string' && ['memory', 'console', 'noop'].includes(email.provider))) {
+    throw new Error('[calendar] Email reminders require an enabled delivery provider.');
+  }
   const ai = resolveAIConfig(config.ai, env);
   if (messaging && (Object.keys(messaging.assistants).length > 0 || messaging.notifications) && workflows === false) throw new Error('[messaging] Assistant and notification jobs require Torrent workflows.');
   if (messaging && Object.keys(messaging.assistants).length > 0 && ai === false) throw new Error('[messaging] An assistant requires the configured Zero AI service.');

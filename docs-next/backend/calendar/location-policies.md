@@ -15,7 +15,6 @@ maturity: experimental
 [Calendar index](./index.md) · [Visit bindings](./visits.md) ·
 [Facade](./facade.md) · [Qualification](./qualification.md)
 
-This is **unreleased feature-branch source**, not an updater-selected archive.
 Calendar assignments express an application's scheduling policy. They are not
 medical credentials, patient-state rules, jurisdiction verification or additional
 Guardian permissions. Ordinary location/region facets remain directory filters.

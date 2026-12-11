@@ -35,12 +35,11 @@ This section is developer-agent guidance; application AI agents belong to
 [Torrent](../backend/torrent/index.md).
 
 For Calendar work, first check [availability in normal projects](../backend/calendar/configuration.md#availability-in-normal-projects)
-and the installed package's version, commit and archive provenance. Released
-experimental UI and shared Jobs/workers do not imply a released Calendar backend;
-neither normal project creation nor update selects its feature branch. Use the
-[completion ledger](../_work/calendar-integration-plan.md#finish-line-execution-ledger)
-to distinguish implemented one-off source contracts from remaining recurrence,
-public booking, reminders, management/clinical UI and release work.
+and the installed package's version, commit and archive provenance.
+[Adopt Calendar](../guides/calendar.md) connects the scoped API to the staff
+workspace, visitor intake, Jobs and Torrent. Use the current
+[feature reference](../backend/calendar/index.md) for contracts; the original
+UI-only archive and planning notes are not a server API.
 
 This is the primary coding-agent guidance entrance. It does not install AGENTS.md, Codex/
 Claude hooks, skills or an MCP server into applications. Preserve the user's

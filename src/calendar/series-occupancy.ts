@@ -21,11 +21,14 @@ export interface CalendarSeriesOccupancyInput {
    * own already staged version while binding its next resource). No series-wide
    * exclusion exists. Ordinary Calendar wrappers never accept this field. */
   readonly excludeVersionIds?: readonly string[];
+  /** Signed native staging only; never excludes a live reservation. */
+  readonly projectingSeries?: string;
 }
 export interface CalendarSeriesOccupancyResult {
   readonly currentConflict: boolean;
   readonly pendingConflict: boolean;
   readonly reconciliationNeeded: boolean;
+  readonly checking?: true;
 }
 function invalid(): never { throw new CalendarError('CALENDAR_INPUT_INVALID'); }
 function notReady(): never { throw new CalendarError('CALENDAR_NOT_READY'); }
@@ -36,7 +39,7 @@ export function admitCalendarSeriesOccupancyInput(value: unknown): CalendarSerie
   // 32KiB per-value cap. Use the existing bounded actor payload validator, then
   // explicit field/list bounds; never serialize getters/proxies for validation.
   let r: Record<string, unknown>;
-  try { r = calendarRecord(cloneDatabaseSerializableValue(value), ['scopeId', 'resourceIds', 'occupiedStartMs', 'occupiedEndMs', 'nowMs', 'excludeVersionIds']); }
+  try { r = calendarRecord(cloneDatabaseSerializableValue(value), ['scopeId', 'resourceIds', 'occupiedStartMs', 'occupiedEndMs', 'nowMs', 'excludeVersionIds', 'projectingSeries']); }
   catch { return invalid(); }
   if (!Array.isArray(r.resourceIds) || r.resourceIds.length < 1 || r.resourceIds.length > 16) return invalid();
   const resourceIds = r.resourceIds.map(value => calendarKey(value)).sort();
@@ -49,6 +52,7 @@ export function admitCalendarSeriesOccupancyInput(value: unknown): CalendarSerie
   const excludeVersionIds = exclude === undefined ? [] : (exclude as unknown[]).map(value => calendarKey(value)).sort();
   if (new Set(excludeVersionIds).size !== excludeVersionIds.length) return invalid();
   return Object.freeze({ scopeId: calendarScope(r.scopeId), resourceIds: Object.freeze(resourceIds), occupiedStartMs, occupiedEndMs,
+    ...(r.projectingSeries === undefined ? {} : { projectingSeries: calendarKey(r.projectingSeries) }),
     nowMs: calendarInteger(r.nowMs, 0), excludeVersionIds: Object.freeze(excludeVersionIds) });
 }
 
@@ -98,9 +102,11 @@ export function assertCalendarSeriesResourcesAvailable(context: CalendarReadCont
   try {
     const value = context.seriesOccupancy ? context.seriesOccupancy(requested)
       : context.query ? context.query(CALENDAR_SERIES_OCCUPANCY_QUERY, requested) : notReady();
-    result = calendarRecord(value, ['currentConflict', 'pendingConflict', 'reconciliationNeeded']);
-    if (Object.keys(result).length !== 3 || Object.values(result).some(value => typeof value !== 'boolean')) return notReady();
+    result = calendarRecord(value, ['currentConflict', 'pendingConflict', 'reconciliationNeeded', 'checking']);
+    if (!['currentConflict', 'pendingConflict', 'reconciliationNeeded'].every(key => typeof result[key] === 'boolean')
+      || Object.hasOwn(result, 'checking') && result.checking !== true) return notReady();
   } catch { return notReady(); }
   if (result.reconciliationNeeded) return notReady();
   if (result.currentConflict || result.pendingConflict) throw new CalendarError('CALENDAR_BOOKING_CONFLICT');
+  if (result.checking) throw new CalendarError('CALENDAR_SERIES_CHECKING');
 }

@@ -1,5 +1,5 @@
-/** Standalone private 032 candidate. Do not register until the fixed reminder
- * actor, source policy/admission and destination evidence authority exist. */
+/** Effect sub-ledger composed by the managed Calendar 032 migration, never
+ * registered independently of its admission and recovery authority. */
 import type { Migration } from '../migrations/migrator';
 import type { TableSchema } from '../sync/types';
 import { CalendarError } from './error';
@@ -26,8 +26,8 @@ export const calendarNativeReminderEffectTables: Readonly<Record<string, TableSc
     admitted_ms: time('admitted_ms') }),
   [accepted]: Object.freeze({ id: hash('id') + ` PRIMARY KEY REFERENCES ${admissions}(id)`, scope_id: scope,
     owner_id: seriesKey('owner_id'), nonce: seriesKey('nonce'), effect_id: seriesKey('effect_id', 200) + ' UNIQUE',
-    acceptance: "TEXT NOT NULL CHECK(acceptance IN ('native-notice','empty-audience'))",
-    notification_id: "TEXT UNIQUE CHECK(notification_id IS NULL OR length(notification_id) BETWEEN 1 AND 128) CHECK((acceptance='empty-audience')=(notification_id IS NULL))",
+    acceptance: "TEXT NOT NULL CHECK(acceptance IN ('native-notice','empty-audience','email-accepted','email-rejected','email-partial','email-suppressed'))",
+    notification_id: "TEXT UNIQUE CHECK(notification_id IS NULL OR length(notification_id) BETWEEN 1 AND 128) CHECK((acceptance='native-notice')=(notification_id IS NOT NULL))",
     accepted_ms: time('accepted_ms') }),
 });
 

@@ -4,6 +4,20 @@ All notable Zero Platform changes are tracked here.
 
 ## Unreleased
 
+## 2.13.0 - 2026-12-11
+
+- Add [Calendar](docs-next/backend/calendar/index.md), opt-in scheduling on a
+  private Fabric file per current scope, with Guardian grants, bounded live
+  queries, native reservation enforcement and scoped audit evidence.
+- Mount the [staff workspace](docs-next/frontend/calendar/connected-workspace.md)
+  for day/week/month/list, calendar management, optional visit progress and
+  recurring appointments. Configure [self-booking](docs-next/backend/calendar/self-booking.md)
+  separately. The local demo is not a data source.
+- Jobs and Torrent drive recurrence extension and enabled reminders. Keep
+  worker entries and dependencies installed alongside the server bundle.
+  [Inspect existing owners first](docs-next/cli/doctor/calendar.md); package
+  installation neither enables the service nor converts a Calendar file.
+
 ## 2.12.0 - 2026-12-11
 
 - Guardian contains browser refresh replay to a proven family by default.

@@ -15,20 +15,22 @@ import { assertDatabaseCommitAuthorityCurrent, type DatabaseCommitAuthority } fr
 import type { DatabaseCoordinator } from '../../databases/database-coordinator';
 import { notifyDatabaseCoordinatorCommit, observeDatabaseCoordinatorCommits } from '../../databases/database-coordinator-commit-notifications';
 import { DatabaseError } from '../../databases/database-error';
-import { createDatabaseRef } from '../../databases/database-file';
+import { canonicalDatabaseRootIdentity, createDatabaseRef } from '../../databases/database-file';
 import type { DatabaseCommitResult, DatabaseOperation, DatabaseOperationExecutionOptions, DatabaseReadResult } from '../../databases/database-operations';
 import { cloneDatabaseSerializableValue } from '../../databases/database-operations';
 import { createDatabaseReadQuerySession, withDatabaseReadQuerySession } from '../../databases/database-read-query-capability';
-import { runDatabaseRealmCommand, runDatabaseRealmQuery } from '../../databases/database-realm';
+import { runDatabaseRealmCommand, runDatabaseRealmQuery, type DatabaseRealm } from '../../databases/database-realm';
+import { Migrator } from '../../migrations/migrator';
 import { createReactiveDB, type ReactiveDB } from '../../sync/reactive-db';
 import type { CalendarAuthority } from '../authority';
 import { resolveCalendarConfig, type CalendarConfig } from '../config';
 import type { ScopedCalendar } from '../contracts';
 import { installCalendarOwnerSchema } from '../owner-schema';
 import { resolveCalendarPersistenceConfig } from '../persistence-config';
-import { calendarRealm } from '../realm';
+import { calendarRealm as coreRealm } from '../realm';
 import { calendarDatabaseId, CalendarRuntime, type CalendarRuntimeOptions } from '../runtime';
 import { CalendarService } from '../service';
+import { createCalendarSeriesNativeTransport } from '../series-native-transport';
 import { calendarHash } from '../validation';
 import type { CalendarParticipantDirectory } from '../participants-directory';
 import type { CalendarOverrideGrantTargets } from '../override-grant-targets';
@@ -48,15 +50,23 @@ export interface MemoryCalendarSession {
 }
 
 export function memoryCalendarServiceFixture(options: { tenancy?: 'single' | 'multi'; config?: CalendarConfig;
+  /** Synthetic staged profiles must run their own migration registry before declaring latest tables. */
+  realm?: DatabaseRealm;
   participantDirectory?: CalendarParticipantDirectory; beforeDispatch?: (operation: DatabaseOperation) => void;
   afterCommand?: (operation: DatabaseOperation) => void; overrideTargets?: CalendarOverrideGrantTargets } = {}) {
   const tenancy = options.tenancy ?? 'multi', project = '/synthetic-memory-calendar-service-never-created';
+  const calendarRealm = options.realm ?? coreRealm;
   const auth = resolveAuthBehaviorConfig({ tenancy }), kernel = createAuthorizationKernel(auth);
   const config = resolveCalendarConfig({ timezone: 'UTC', ...options.config }, project, auth);
   if (config === false) throw new Error('Synthetic calendar configuration missing.');
   const system = createReactiveDB({ mode: 'memory' }), authorityCoordinator = new AuthorityCommitCoordinator();
   const lifetime = new AbortController(), planes = new Map<string, MemoryPlane>();
   const queryCounts = new Map<string, number>();
+  // Exercise the signed booking command through the real native registry. No
+  // new production fallback: the synthetic lease still substitutes for IPC.
+  const transport = options.realm && config.selfBooking ? createCalendarSeriesNativeTransport({
+    rootHash: calendarHash(canonicalDatabaseRootIdentity(config.rootDirectory)), realmFingerprint: calendarRealm.fingerprint,
+    policyGeneration: calendarHash('memory-booking-policy') }) : undefined;
   const syntheticAccounts = new Set<string>();
   let acquisitions = 0, releases = 0, activeLeases = 0, closed = false;
   let runtime: CalendarRuntime | undefined, service: CalendarService | undefined, removeCommit: (() => void) | undefined;
@@ -68,8 +78,13 @@ export function memoryCalendarServiceFixture(options: { tenancy?: 'single' | 'mu
       const db = createReactiveDB({ mode: 'memory' });
       try {
         db.getRawDatabase().run('PRAGMA temp_store=MEMORY');
+        if (options.realm) {
+          const migrator = new Migrator({ database: db.getRawDatabase(), dbPath: ':memory:', migrations: calendarRealm.migrations,
+            migrationTableStages: calendarRealm.migrationTableStages, createBackups: false, log() {} });
+          try { migrator.run(); } finally { migrator.dispose(); }
+        }
         for (const [name, schema] of Object.entries(calendarRealm.tables)) db.defineTable(name, schema);
-        for (const migration of calendarRealm.migrations) migration.up(db.getRawDatabase());
+        if (!options.realm) for (const migration of calendarRealm.migrations) migration.up(db.getRawDatabase());
         const plane = { db, transport: new Map<string, { fingerprint: string; result: DatabaseCommitResult }>() };
         planes.set(id, plane); return plane;
       } catch (error) { db.dispose(); throw error; }
@@ -104,7 +119,8 @@ export function memoryCalendarServiceFixture(options: { tenancy?: 'single' | 'mu
               { outcome: 'not-committed', details: { conflictType: 'idempotency-key-reused' } });
             return { ...prior.result, replayed: true };
           }
-          const before = db.currentSeq, output = runDatabaseRealmCommand(calendarRealm, db, operation.name, operation.input);
+          const before = db.currentSeq, output = runDatabaseRealmCommand(calendarRealm, db, operation.name, operation.input,
+            transport ? cloneDatabaseSerializableValue(transport.writerPolicy) : undefined);
           options.afterCommand?.(operation);
           const result: DatabaseCommitResult = { value: { kind: 'command', name: operation.name, output },
             sequence: { seq: db.currentSeq }, replayed: false, idempotencyKey: operation.idempotencyKey };
@@ -126,6 +142,7 @@ export function memoryCalendarServiceFixture(options: { tenancy?: 'single' | 'mu
       async close() { closed = true; disposePlanes(); },
     };
     const runtimeOptions: CalendarRuntimeOptions = { config, persistence: resolveCalendarPersistenceConfig(config, project), system,
+      ...(transport ? { series: { profile: 'managed-v1' as const, transport, assertSeriesPolicyCurrent() { throw new CalendarError('CALENDAR_FORBIDDEN'); } } } : {}),
       installAllowed: true, authority: { coordinator: authorityCoordinator, actorContext: null } };
     const Constructor = CalendarRuntime as unknown as new (config: CalendarRuntimeOptions, owner: DatabaseCoordinator, realm: typeof calendarRealm) => CalendarRuntime;
     runtime = new Constructor(runtimeOptions, owner as unknown as DatabaseCoordinator, calendarRealm);
@@ -186,7 +203,7 @@ export function memoryCalendarServiceFixture(options: { tenancy?: 'single' | 'mu
         }
       },
     };
-  } catch (error) { lifetime.abort(); removeCommit?.(); disposePlanes(); system.dispose(); void authorityCoordinator.drain(); throw error; }
+  } catch (error) { lifetime.abort(); transport?.close(); removeCommit?.(); disposePlanes(); system.dispose(); void authorityCoordinator.drain(); throw error; }
 }
 
 /** Bounded polling uses only completed short waits; no pending timer remains when this helper settles. */

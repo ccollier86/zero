@@ -16,6 +16,7 @@ export const CALENDAR_REJECTIONS = [
   // Append only: actor transport domainCode ordinals are retained evidence.
   'CALENDAR_SERIES_ACTION_REQUIRED',
   'CALENDAR_NOT_READY',
+  'CALENDAR_SERIES_CHECKING',
 ] as const;
 export type CalendarErrorCode = typeof CALENDAR_REJECTIONS[number]
   | 'CALENDAR_CONFIG_INVALID' | 'CALENDAR_OUTCOME_UNKNOWN';

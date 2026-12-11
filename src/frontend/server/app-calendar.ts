@@ -18,6 +18,7 @@ import { CalendarRuntime, type CalendarRuntimeOptions } from '../../calendar/run
 import type { CalendarSeriesHorizonProfile } from '../../calendar/series-native-profile';
 import { resolveCalendarPersistenceConfig } from '../../calendar/persistence-config';
 import { CalendarService } from '../../calendar/service';
+import { createManagedCalendarSeries } from './app-calendar-series';
 import { ManagedCalendarParticipantDirectory } from '../../calendar/participants-directory';
 import { createCalendarHttp } from '../../calendar/http';
 import { installCalendarLogging } from '../../calendar/logging';
@@ -30,6 +31,7 @@ export interface ManagedCalendarInput {
   readonly runtime: ZeroAppRuntime;
   readonly config: ResolvedConfig;
   readonly signal?: AbortSignal;
+  readonly routesMounted?: boolean;
   startAuth(): Promise<void>;
 }
 
@@ -43,7 +45,10 @@ export interface ManagedCalendarProviderOwner {
   closeProvider(): Promise<void>;
   close(): Promise<void>;
 }
-export interface ManagedCalendarCoreOwner extends ManagedCalendarProviderOwner { readonly service: CalendarService }
+export interface ManagedCalendarCoreOwner extends ManagedCalendarProviderOwner {
+  readonly service: CalendarService;
+  readonly directory?: ManagedCalendarParticipantDirectory;
+}
 
 /** @internal Shared core construction. The private integration supplies only its
  * native source and shared teardown owner; ordinary Calendar pays no readiness cost.
@@ -52,6 +57,9 @@ export async function prepareManagedCalendarCore(input: ManagedCalendarInput, na
   readonly source?: CalendarRuntimeSourceFactory;
   readonly closeWith?: () => Promise<void>;
   readonly integrationWake?: true;
+  readonly horizons?: (authority: import('../../calendar/authority').CalendarAuthority) => import('../../calendar/series-api').CalendarHorizons;
+  readonly operatorForAuthority?: (authority: import('../../calendar/authority').CalendarAuthority) =>
+    import('../../calendar/integration-operator-request-service').CalendarIntegrationScopedOperatorRequests;
   /** Fixed private composition, never an authored CalendarConfig setting. */
   readonly series?: NonNullable<CalendarRuntimeOptions['series']> & { readonly profile: CalendarSeriesHorizonProfile };
   /** Capture exact ownership before participant/route publication can fail. */
@@ -63,11 +71,18 @@ export async function prepareManagedCalendarCore(input: ManagedCalendarInput, na
   input.signal?.throwIfAborted();
   await input.startAuth();
   input.signal?.throwIfAborted();
+  if (config.calendar.reminders && config.calendar.reminders.rules.some(rule => rule.channel === 'email')) {
+    const { inspectUserContactSchema } = await import('../../auth/auth-user-contact-schema');
+    runtime.require(ZERO_AUTH_STORE).assertCurrentUserProfilePolicy();
+    if (inspectUserContactSchema(runtime.require(ZERO_SYSTEM_DB)) !== 'ready') throw new Error('[calendar] Guardian contact proof is unavailable.');
+    input.signal?.throwIfAborted();
+  }
   const manager = runtime.require(ZERO_DATABASE_MANAGER);
   const logging = runtime.get(ZERO_LOGGING_RUNTIME), authority = runtime.require(ZERO_DATABASE_COMMIT_AUTHORITY);
   const loggingSource: CalendarRuntimeSourceFactory | undefined = logging
     ? coordinator => installCalendarLogging(logging, coordinator, authority.coordinator) : undefined;
   const source = native.source ? composeCalendarRuntimeSources(...(loggingSource ? [loggingSource] : []), native.source) : loggingSource;
+  let directory: ManagedCalendarParticipantDirectory | undefined;
   const persistence = await CalendarRuntime.open({
     config: config.calendar,
     persistence: native.series
@@ -75,14 +90,19 @@ export async function prepareManagedCalendarCore(input: ManagedCalendarInput, na
       : resolveCalendarPersistenceConfig(config.calendar, config.projectRoot),
     system: runtime.require(ZERO_SYSTEM_DB),
     installAllowed: config.migrate || manager.systemRuntime.sqlite.mode === 'ephemeral',
+    ...(input.signal ? { setupSignal: input.signal } : {}),
     authority,
     observability: runtime.require(ZERO_OBSERVABILITY_RUNTIME),
     ...(source ? { source } : {}),
     ...(native.integrationWake ? { integrationWake: true } : {}),
-    ...(native.series ? { series: native.series } : {}),
+    ...(native.series ? { series: native.series.profile === 'managed-v1' && config.calendar.participants
+      ? { ...native.series, participants: { assertBindable(scope, references) {
+        if (!directory) throw new Error('Calendar participant authority unavailable');
+        return directory.assertBindable(scope, references);
+      } } } : native.series } : {}),
   });
   const lifetime = new AbortController();
-  let directory: ManagedCalendarParticipantDirectory | undefined, overrideTargets: ManagedCalendarParticipantDirectory | undefined,
+  let overrideTargets: ManagedCalendarParticipantDirectory | undefined,
     service: CalendarService | undefined;
   let providerClose: Promise<void> | null = null, unregister: (() => void) | undefined;
   const quiesce = () => {
@@ -99,6 +119,7 @@ export async function prepareManagedCalendarCore(input: ManagedCalendarInput, na
       try { overrideTargets?.close(); } catch (error) { failures.push(error); }
       try { await persistence.close(); } catch (error) { failures.push(error); }
       if (failures.length) throw new AggregateError(failures, 'Managed Calendar provider shutdown failed.');
+      unregister?.();
     })();
     providerClose = task;
     // Keep the same quarantined native provider, with permanently retired
@@ -130,13 +151,16 @@ export async function prepareManagedCalendarCore(input: ManagedCalendarInput, na
       config: { ...config.calendar, participants: { userEligibility: 'user' } },
       assertCurrent: () => runtime.require(ZERO_AUTH_TOKEN_SERVICE).assertCurrentProfile(),
     }) : undefined;
-    service = new CalendarService(persistence, config.calendar, lifetime.signal, directory, overrideTargets);
+    const calendarConfig = config.calendar;
+    service = new CalendarService(persistence, calendarConfig, lifetime.signal, directory, overrideTargets, native.operatorForAuthority,
+      calendarConfig.recurrence ? request => createManagedCalendarSeries(runtime, persistence, calendarConfig, request,
+        logging ?? null, lifetime.signal, native.horizons?.(request)) : undefined);
     // For a native integration this subordinate registration delegates to the
     // same shared close; it can never close Calendar below Jobs/Torrent work.
     runtime.set(ZERO_CALENDAR_SERVICE, service);
-    app.use(await createCalendarHttp(runtime));
+    if (!input.routesMounted) app.use(await createCalendarHttp(runtime));
     input.signal?.throwIfAborted();
-    return Object.freeze({ persistence, logging: logging ?? null, service, quiesce, drainFacade, closeProvider, close });
+    return Object.freeze({ persistence, logging: logging ?? null, service, ...(directory ? { directory } : {}), quiesce, drainFacade, closeProvider, close });
   } catch (error) {
     // Factory failure is still inside beforeRecovery. Clean local state, never
     // recursively invoke the shared Workflow stop from its own preparation.

@@ -91,7 +91,7 @@ test('030 swaps only the selected certified attempt and cannot partially commit 
     const createDispatch = (id: string, created: number) => insert(db, e.dispatch, { id, scope_id: actor.scopeId, series_id: seriesId,
       state: 'pending', revision: 1, next_at_ms: created, schedule_id: null, review_code: null });
     const closed = descriptor(original, at), next = descriptor(replacement, at + 10);
-    const switchTo = (id: string) => db.run(`UPDATE ${e.due} SET state='enrolled',intent_id=? WHERE id=?`, id, seriesId);
+    const switchTo = (id: string) => db.run(`UPDATE ${e.due} SET state='enrolled',intent_id=? WHERE id=?`, [id, seriesId]);
     db.transaction(() => {
       createIntent(closed);
       expect(() => createIntent(descriptor(h('duplicate-initial'), at))).toThrow('enrollment origin');
@@ -103,7 +103,7 @@ test('030 swaps only the selected certified attempt and cannot partially commit 
       insert(db, cutoff.requests, { ...person, id: stopId, request_id: 'stop', digest: h('stop'), run_id: original,
         enrollment_revision: 1, run_revision: null, accepted_ms: at + 1 });
       insert(db, cutoff.stops, { id: original, scope_id: actor.scopeId, series_id: seriesId, receipt_id: stopId });
-      db.run(`UPDATE ${e.dispatch} SET state='review',revision=2,next_at_ms=NULL,review_code='operator-stop' WHERE id=?`, original);
+      db.run(`UPDATE ${e.dispatch} SET state='review',revision=2,next_at_ms=NULL,review_code='operator-stop' WHERE id=?`, [original]);
     })();
     const request = { ...person, id: h([actor.scopeId, actor.principal, 'retry']), request_id: 'retry', digest: h('request-intent'), previous_run_id: original,
       replacement_run_id: replacement, ordinal: 2, head_id: frontier.headId, head_revision: frontier.headRevision,
@@ -121,7 +121,7 @@ test('030 swaps only the selected certified attempt and cannot partially commit 
     expect(() => insert(db, t.requests, { ...request, accepted_ms: windowUntilMs })).toThrow('receipt origin');
     expect(() => insert(db, t.requests, { ...request, id: h([actor.scopeId, actor.principal, 'native-plan']), request_id: 'native-plan' })).toThrow('identity cannot be reused');
     expect(() => createIntent(next)).toThrow('enrollment origin');
-    expect(() => db.run(`UPDATE ${e.due} SET state='open',intent_id=NULL WHERE id=?`, seriesId)).toThrow('due CAS');
+    expect(() => db.run(`UPDATE ${e.due} SET state='open',intent_id=NULL WHERE id=?`, [seriesId])).toThrow('due CAS');
     const current = row(db, e.due, seriesId)!;
     expect(() => insert(db, e.due, { ...current, state: 'open', intent_id: null }, true)).toThrow('due identity is retained');
 
@@ -138,7 +138,7 @@ test('030 swaps only the selected certified attempt and cannot partially commit 
     expect(row(db, e.due, seriesId)).toEqual({ ...current, intent_id: replacement });
     expect(row(db, e.dispatch, replacement)).toMatchObject({ state: 'pending', revision: 1 });
     expect([e.intents, e.dispatch, cutoff.stops, settlement.certificates].map(table => row(db, table, original))).toEqual(oldRows);
-    expect(() => db.run(`DELETE FROM ${t.requests} WHERE id=?`, request.id)).toThrow('immutable');
+    expect(() => db.run(`DELETE FROM ${t.requests} WHERE id=?`, [request.id])).toThrow('immutable');
     expect(() => insert(db, t.requests, request, true)).toThrow('receipt origin');
     expect(() => insert(db, e.dispatch, { id: original, scope_id: actor.scopeId, series_id: seriesId, state: 'pending', revision: 1, next_at_ms: at,
       schedule_id: null, review_code: null }, true)).toThrow('dispatch identity is retained');
@@ -154,7 +154,7 @@ test('030 swaps only the selected certified attempt and cannot partially commit 
       insert(db, cutoff.requests, { ...person, id: secondStop, request_id: 'second-stop', digest: h('second-stop'), run_id: replacement,
         enrollment_revision: 1, run_revision: null, accepted_ms: at + 11 });
       insert(db, cutoff.stops, { id: replacement, scope_id: actor.scopeId, series_id: seriesId, receipt_id: secondStop });
-      db.run(`UPDATE ${e.dispatch} SET state='review',revision=2,next_at_ms=NULL,review_code='operator-stop' WHERE id=?`, replacement);
+      db.run(`UPDATE ${e.dispatch} SET state='review',revision=2,next_at_ms=NULL,review_code='operator-stop' WHERE id=?`, [replacement]);
       insert(db, settlement.certificates, { ...certRow, id: replacement, receipt_id: secondStop, input_digest: h(next),
         certificate_digest: secondCertificate, accepted_ms: at + 12 });
     })();

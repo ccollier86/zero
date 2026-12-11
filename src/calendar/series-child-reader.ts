@@ -19,6 +19,7 @@ import { readCalendarResourceMembershipTable } from './appointment-resource-bind
 import { CALENDAR_SERIES_MATERIALIZATION_TABLES as native } from './realm-series-materialization-migration';
 import { CALENDAR_SERIES_CHILD_TABLES as t, CALENDAR_SERIES_CHILD_LIMITS } from './realm-series-children-migration';
 import { readCalendarAppointmentParticipants } from './participant-bindings';
+import { currentSelectionSql } from './series-change';
 import { calendarSeriesCurrentChildHeadSql, calendarSeriesQualifiedChildViewSql } from './series-child-selection-sql';
 
 export const CALENDAR_SERIES_CHILD_TARGET_QUERY = 'calendar.series.childTarget';
@@ -128,7 +129,7 @@ function selection(context: DatabaseReadQueryContext, scopeId: string, appointme
   const pointer = db.query<Row>(`SELECT * FROM ${t.current} WHERE scope_id=? AND series_id=? LIMIT 1`).get(scopeId, key(source.id));
   if (!pointer || pointer.current_view_id === null) return { source, occurrence, pointer: {}, head: {}, ids: [] };
   const head = db.query<Row>(`SELECT h.* FROM ${t.heads} h WHERE h.scope_id=? AND h.view_id=? AND h.appointment_id=?
-    AND ${calendarSeriesCurrentChildHeadSql(t)} LIMIT 1`).get(scopeId, key(pointer.current_view_id), appointmentId);
+    AND ${calendarSeriesCurrentChildHeadSql(t)}${currentSelectionSql(context)} LIMIT 1`).get(scopeId, key(pointer.current_view_id), appointmentId);
   if (!head) return null;
   if (head.series_id !== source.id || head.occurrence_id !== occurrence.id || head.logical_segment_id !== occurrence.logical_segment_id || head.nominal_key !== occurrence.nominal_key) return state();
   const ids = keys(json(head.authority_resource_ids_json));
@@ -284,11 +285,11 @@ function detailRight(actor: CalendarActor) {
   };
 }
 function childRangeRows(context: DatabaseReadQueryContext, r: ReturnType<typeof admitCalendarReadRange>): Row[] {
-  const directory = partitions(context, r.actor.scopeId, r.ids), distinct = [...new Map(directory.map(part => [part.viewId, part])).values()], right = detailRight(r.actor);
+  const active = currentSelectionSql(context), directory = partitions(context, r.actor.scopeId, r.ids), distinct = [...new Map(directory.map(part => [part.viewId, part])).values()], right = detailRight(r.actor);
   return merge(distinct, (part, previous?: Row) => {
     const seek = previous === undefined ? 'h.occupied_from_ms>=?' : '(h.occupied_from_ms,h.appointment_id)>(?,?)';
     return context.database.query<Row>(`SELECT h.* FROM ${t.heads} h WHERE h.scope_id=? AND h.view_id=? AND h.series_id=? AND h.status='confirmed'
-      AND ${seek} AND h.occupied_from_ms<? AND h.occupied_until_ms>? AND ${calendarSeriesCurrentChildHeadSql(t)}
+      AND ${seek} AND h.occupied_from_ms<? AND h.occupied_until_ms>? AND ${calendarSeriesCurrentChildHeadSql(t)}${active}
       AND EXISTS(SELECT 1 FROM ${t.resources} selected WHERE selected.scope_id=h.scope_id AND selected.view_id=h.view_id
         AND selected.appointment_id=h.appointment_id AND selected.selection_revision=h.selection_revision AND selected.version_id=h.version_id
         AND selected.occupies=1 AND selected.resource_id IN (${r.ids.map(() => '?').join(',')}))
@@ -319,14 +320,14 @@ export function queryCalendarAppointmentsWithSeries(context: DatabaseReadQueryCo
     : viewForHead(context, r.actor, entry.row)), truncated: rows.length > r.limit });
 }
 function childBusyRows(context: DatabaseReadQueryContext, r: ReturnType<typeof admitCalendarReadRange>): CalendarBusyReadRow[] {
-  const directory = partitions(context, r.actor.scopeId, r.ids);
+  const active = currentSelectionSql(context), directory = partitions(context, r.actor.scopeId, r.ids);
   return merge(directory, (part, previous?: CalendarBusyReadRow) => {
     const seek = previous === undefined ? 'm.occupied_from_ms>=?' : '(m.occupied_from_ms,m.appointment_id)>(?,?)';
     const row = context.database.query<Row>(`SELECT m.appointment_id AS id,m.resource_id,m.occupied_from_ms AS occupied_start_ms,m.occupied_until_ms AS occupied_end_ms
       FROM ${t.resources} m CROSS JOIN ${t.heads} h WHERE m.scope_id=? AND m.view_id=? AND m.resource_id=? AND m.occupies=1
         AND ${seek} AND m.occupied_from_ms<? AND m.occupied_until_ms>?
         AND h.id=m.head_id AND h.scope_id=m.scope_id AND h.view_id=m.view_id AND h.appointment_id=m.appointment_id AND h.status='confirmed'
-        AND h.selection_revision=m.selection_revision AND h.version_id=m.version_id AND ${calendarSeriesCurrentChildHeadSql(t, 'h', 'm')}
+        AND h.selection_revision=m.selection_revision AND h.version_id=m.version_id AND ${calendarSeriesCurrentChildHeadSql(t, 'h', 'm')}${active}
       ORDER BY m.occupied_from_ms,m.appointment_id LIMIT 1`).get(r.actor.scopeId, part.viewId, part.resourceId,
         ...(previous === undefined ? [calendarOverlapSearchStart(r.startMs)] : [previous.occupied_start_ms, previous.id]), r.endMs, r.startMs);
     return row === null ? null : { id: key(row.id), resource_id: key(row.resource_id), occupied_start_ms: Number(row.occupied_start_ms), occupied_end_ms: Number(row.occupied_end_ms), kind: 3 };

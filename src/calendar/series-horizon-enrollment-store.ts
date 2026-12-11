@@ -20,7 +20,7 @@ import type { CalendarSeriesHorizonStopSettlement, CalendarSeriesHorizonStopSett
 export const CALENDAR_SERIES_HORIZON_ENROLLMENT_LIMIT = 16;
 const MAX_TIME = 8_640_000_000_000_000;
 const DAY_MS = 86_400_000;
-const REVIEW = ['expired', 'stale-policy', 'jobs-admission', 'stale-frontier', 'time-rules-unavailable', 'ineligible', 'operator-stop'] as const;
+const REVIEW = ['expired', 'stale-policy', 'jobs-admission', 'stale-frontier', 'time-rules-unavailable', 'ineligible', 'operator-stop', 'superseded'] as const;
 export type CalendarSeriesHorizonReviewCode = typeof REVIEW[number];
 export interface CalendarSeriesHorizonDueCandidate extends CalendarSeriesHorizonFrontier {
   readonly seriesId: string;
@@ -86,7 +86,7 @@ function reviewCode(value: unknown): CalendarSeriesHorizonReviewCode {
   return value as CalendarSeriesHorizonReviewCode;
 }
 function intakeReviewCode(value: unknown): CalendarSeriesHorizonReviewCode {
-  if (value === 'operator-stop') return fail('CALENDAR_INPUT_INVALID');
+  if (value === 'operator-stop' || value === 'superseded') return fail('CALENDAR_INPUT_INVALID');
   return reviewCode(value);
 }
 function fromJson(value: unknown): unknown {

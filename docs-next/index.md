@@ -14,6 +14,10 @@ schemas, live authority, scoped services, realtime data and reusable controls.
 Use the existing platform contracts as the foundation for an app.
 
 Standing platform requirement: [local-first performance](./backend/runtime/local-first-performance.md).
+
+**Calendar and scheduling:** [Adopt Calendar](./guides/calendar.md) for staff,
+resources and visitors. For background execution without appointments choose
+[Scheduler](./backend/scheduler/index.md) or [durable Jobs](./backend/scheduler/durable-jobs.md).
 Design for efficient normal file-backed operation across the integrated system;
 HOT mode and zero external-service hops are advantages, not substitutes for
 thoughtful performance design.

@@ -208,6 +208,20 @@ test('omitted manifests preserve exact realm identity while opt-in is detached/f
   expect(resolveDatabaseOpenAdmission(undefined, 'synthetic', realm)).toEqual({ schema: 'prepare' });
   expect(resolveDatabaseOpenAdmission(() => undefined, 'synthetic', realm)).toEqual({ schema: 'prepare' });
 });
+test('derived manifests reuse only immutable native stages and recheck their surrounding schema', () => {
+  const [first, last] = realm.migrationTableStages!;
+  const derived = defineDatabaseRealm({ ...definition, migrationTableStages: [first!, last!] });
+  expect(derived.fingerprint).toBe(realm.fingerprint);
+  expect(derived.migrationTableStages![1]).toBe(last!);
+  const copy = Object.freeze({ ...last! });
+  const changed = defineDatabaseRealm({ ...definition, migrationTableStages: [first!, copy] });
+  expect(changed.migrationTableStages![1]).not.toBe(copy);
+  const mismatched = { ...stages[0]!, tables: { items: { id: 'TEXT PRIMARY KEY', value: 'INTEGER' } } };
+  for (const candidate of [[mismatched, last], [last, first], [new Proxy(first!, {}), last]]) {
+    expect(() => defineDatabaseRealm({ ...definition, migrationTableStages: candidate as never })).toThrow();
+  }
+  expect(() => defineDatabaseRealm({ ...definition, tables: one, migrationTableStages: [first!, last!] })).toThrow();
+});
 test('manifest admission rejects unknown/accessor/proxy/async fields, missing versions and changed prepared old tables', () => {
   let reads = 0;
   for (const value of [[], stages.slice(0, 1), [...stages].reverse(), [{ ...stages[0], sql: 'DROP TABLE items' }, stages[1]],

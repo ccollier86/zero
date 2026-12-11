@@ -57,6 +57,7 @@ import { mountManagedMessaging } from './app-messaging';
 import { mountManagedJobs, type ManagedJobsBinding } from './app-jobs';
 import type { WorkflowService } from '../../workflows/workflow-service';
 import { mountManagedCalendar } from './app-calendar';
+import { calendarUsesManagedRealm } from '../../calendar/config';
 import { ZERO_MESSAGING_JOBS } from '../../messaging/jobs';
 import { registerMessagingJobWorkflow } from '../../messaging/jobs-workflow';
 import { trustedSystemServiceDataScope } from '../../auth/service-data-scope';
@@ -207,6 +208,10 @@ export async function mountPlatformServices({
   }
 
   const scheduler = new SchedulerService({ observability: observabilityRuntime });
+  const calendar = calendarUsesManagedRealm(config.calendar)
+    ? (await import('./app-calendar-managed')).managedCalendarLifecycle({
+      app, runtime, config, startAuth: async () => { await managedStartup.auth?.start(); },
+    }, scheduler, async () => { await workflowLifecycle.stop?.(); }) : null;
   if (config.workers) {
     const workers = new WorkerService(config.workers);
     runtime.set(ZERO_WORKER_SERVICE, workers);
@@ -299,15 +304,18 @@ export async function mountPlatformServices({
         workflowConfig: config.workflows,
         // Keep the fixed activity registered when generation is switched off:
         // retained jobs must reconcile to review, not disappear from recovery.
-        registerManaged: config.messaging
-          ? registry => registerMessagingJobWorkflow(registry, () => runtime.require(ZERO_MESSAGING_JOBS)) : undefined,
+        registerManaged: registry => {
+          if (config.messaging) registerMessagingJobWorkflow(registry, () => runtime.require(ZERO_MESSAGING_JOBS));
+          calendar?.register(registry);
+        },
+        ...(calendar ? { beforeRecovery: calendar.prepare, afterRecovery: calendar.start } : {}),
         onStopCreated: stop => { workflowLifecycle.stop = stop; },
         onServiceCreated: service => {
           runtime.get(ZERO_MESSAGING_JOBS)?.start(service);
           jobs?.bind(service);
         },
         onServiceRetired: async service => {
-          await Promise.all([runtime.get(ZERO_MESSAGING_JOBS)?.retire(service), jobs?.retire(service)]);
+          await Promise.all([runtime.get(ZERO_MESSAGING_JOBS)?.retire(service), jobs?.retire(service), calendar?.retire(service)]);
         },
       });
     }
@@ -319,13 +327,13 @@ export async function mountPlatformServices({
   await Promise.all(managedInitializers.map((initialize) => initialize()));
   await mountManagedBlog({ app, runtime, systemDB, config, authorization, startAuth: async () => { await managedStartup.auth?.start(); } });
   await mountManagedMessaging({ app, runtime, systemDB, config, authorization, startAuth: async () => { await managedStartup.auth?.start(); } });
-  await mountManagedCalendar({ app, runtime, config, startAuth: async () => { await managedStartup.auth?.start(); } });
+  if (!calendar) await mountManagedCalendar({ app, runtime, config, startAuth: async () => { await managedStartup.auth?.start(); } });
   // Recovered activities may immediately use Storage/private messaging. Settle
   // those providers first; do not make them wait on the recovery they unblock.
   // Register a distinct dependant teardown before recovery can start work.
   if (workflowLifecycle.stop) runtime.addCleanup(async () => { await workflowLifecycle.stop?.(); });
   await Promise.all(workflowInitializers.map(initialize => initialize()));
-  jobs = await mountManagedJobs(app, runtime, config, scheduler);
+  if (!calendar) jobs = await mountManagedJobs(app, runtime, config, scheduler);
 }
 
 interface WorkflowMountInput {
@@ -340,6 +348,7 @@ interface WorkflowMountInput {
   readonly registerManaged?: (registry: import('../../workflows/workflow-registry').WorkflowRegistry) => void;
   readonly onStopCreated: (stop: () => Promise<void>) => void;
   readonly beforeRecovery?: (service: WorkflowService, context: { readonly signal: AbortSignal }) => Promise<void>;
+  readonly afterRecovery?: (service: WorkflowService) => Promise<void>;
   readonly onServiceCreated: (service: WorkflowService) => void;
   readonly onServiceRetired: (service: WorkflowService) => Promise<void>;
   readonly managedStartup: {
@@ -360,6 +369,7 @@ function mountWorkflowService({
   registerManaged,
   onStopCreated,
   beforeRecovery,
+  afterRecovery,
   onServiceCreated,
   onServiceRetired,
 }: WorkflowMountInput): void {
@@ -385,6 +395,7 @@ function mountWorkflowService({
     managedStartup: true,
     onStopCreated,
     beforeRecovery,
+    afterRecovery,
     onServiceCreated,
     onServiceRetired,
     onInitializerCreated(initialize) {

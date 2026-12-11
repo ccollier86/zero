@@ -90,7 +90,7 @@ function prepare(f: ReturnType<typeof fixture>) {
 
 test('029 refuses populated 028 and requires its exact marker without modifying prior ledger or schema', () => {
   expect(realm.migrationChecksums.slice(0, -1)).toEqual([...old.migrationChecksums]);
-  expect(realm.migrationTableStages?.slice(0, -1)).toEqual(old.migrationTableStages ?? []);
+  expect(realm.migrationTableStages?.slice(0, -1)).toEqual([...(old.migrationTableStages ?? [])]);
   const empty = new Database(':memory:');
   try {
     expect(install(empty, old)).toContain('028');
@@ -214,7 +214,7 @@ test('029 refuses an active run or aborted hidden work, and only records exact l
     retire('horizon-abort-cleanup', 128);
     expect(local()).toMatchObject({ status: 'known', state: { state: 'aborted' }, cleanupPending: false });
     expect(signed(certCommand, proof)).toMatchObject({ runId, receiptId, calendar: 'aborted', physicalSettlement: 'settled', retry: 'not-approved' });
-    expect(query()).toEqual(signed(certCommand, proof));
+    expect(signed(certCommand, proof)).toEqual(query());
     expect(f.db.query('PRAGMA foreign_key_check').all()).toEqual([]);
   } finally { f.close(); }
 }, 30_000);

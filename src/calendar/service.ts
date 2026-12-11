@@ -1,5 +1,8 @@
 /** One facade for HTTP and server callers. Authority, routing and IDs never come from authored input. */
 import type { ServiceDataScope } from '../auth/service-data-scope';
+import { CalendarSelfBookingService, type CalendarSelfBookingBroker } from './self-booking-service';
+import type { CalendarIntegrationScopedOperatorRequests } from './integration-operator-request-service';
+import { scopedCalendarOperations } from './operations-service';
 import type { CalendarCommandReceipt, CalendarControlOptions, CalendarReadOptions, CalendarOverrideReview,
   CalendarRequestOptions, CalendarWatchOptions, ScopedCalendar } from './contracts';
 import { CalendarError } from './error';
@@ -22,6 +25,7 @@ import { normalizeCalendarAppointmentOverride, normalizeCalendarOverrideGrant } 
 import { calendarOverrideGrantCommitGuard, type CalendarOverrideGrantTargets } from './override-grant-targets';
 
 export interface CalendarServiceBroker {
+  readonly selfBooking?: CalendarSelfBookingBroker['selfBooking'];
   read<T>(scope: ServiceDataScope, name: string, input: unknown, guard: () => void, signal?: AbortSignal): Promise<T>;
   write<T>(scope: ServiceDataScope, name: string, input: unknown, requestId: string, guard: () => void, signal?: AbortSignal,
     finalCommitGuard?: () => void): Promise<T>;
@@ -31,17 +35,27 @@ export interface CalendarServiceBroker {
   publish?<T>(scope: ServiceDataScope, name: string, input: unknown, value: T, guard: () => void): T;
 }
 
+const unavailable = async (): Promise<never> => { throw new CalendarError('CALENDAR_NOT_READY'); };
+const unavailableSeries = Object.freeze({ create: unavailable, reviewChange: unavailable, change: unavailable,
+  get: unavailable, receipt: unavailable, editOne: unavailable, reconcile: unavailable });
+
 /** No caller may choose an actor, scope or operation through this object. */
 export class CalendarService {
   private readonly stop = new AbortController();
   private readonly active = new Set<Promise<unknown>>();
   private readonly signal: AbortSignal;
+  private readonly booking: CalendarSelfBookingService;
   constructor(private readonly broker: CalendarServiceBroker, private readonly config: ResolvedCalendarConfig,
     closing: AbortSignal, private readonly participantDirectory?: CalendarParticipantDirectory,
-    private readonly overrideTargets?: CalendarOverrideGrantTargets) {
+    private readonly overrideTargets?: CalendarOverrideGrantTargets,
+    private readonly operatorForAuthority?: (authority: CalendarAuthority) => CalendarIntegrationScopedOperatorRequests,
+    private readonly seriesForAuthority?: (authority: CalendarAuthority) => ScopedCalendar['series']) {
     this.signal = AbortSignal.any([closing, this.stop.signal]);
+    this.booking = new CalendarSelfBookingService(broker, config, this.signal, participantDirectory, task => this.track(task));
     this.broker = calendarCapabilitiesBroker(calendarParticipantBroker(broker, participantDirectory, config), config, participantDirectory !== undefined);
   }
+
+  publicBooking() { return this.booking.publicBooking(); }
 
   forAuthority(request: CalendarAuthority): ScopedCalendar & {
     /** @internal Compatibility with the initial unexported foundation. */
@@ -51,6 +65,9 @@ export class CalendarService {
     const createResource = (input: unknown, options: CalendarRequestOptions) => this.write(request, 'resource.create', input, options);
     const createAppointment = (input: unknown, options: CalendarRequestOptions) => this.write(request, 'appointment.create', input, options);
     return Object.freeze({
+      ...(this.config.selfBooking ? { selfBooking: this.booking.forAuthority(request) } : {}),
+      ...(this.operatorForAuthority ? { operations: scopedCalendarOperations(this.operatorForAuthority(request), task => this.track(task)) } : {}),
+      series: this.seriesForAuthority?.(request) ?? unavailableSeries,
       overrides: Object.freeze({ grants: Object.freeze<ScopedCalendar['overrides']['grants']>({
         get: (id, userId, options) => this.read(request, 'overrideGrant', () => ({ id: calendarKey(id), userId: calendarKey(userId) }), options),
         replace: (id, userId, input, options) => this.write(request, 'resource.override-grant',
@@ -161,6 +178,12 @@ export class CalendarService {
       resources: Object.freeze({
         list: (query = {}, options?: CalendarReadOptions) => this.read(request, 'resources', () => calendarResourcePageQuery(query, this.config), options),
         create: createResource,
+        getGrants: (id, userId, options) => this.read(request, 'resourceGrants', () => ({ id: calendarKey(id), userId: calendarKey(userId) }), options),
+        watchGrants: (id, userId, listener, options: CalendarWatchOptions = {}) => {
+          const query = Object.freeze({ id: calendarKey(id), userId: calendarKey(userId) }); this.ready();
+          return watchCalendarPage({ request, broker: this.broker, config: this.config, closing: this.signal,
+            queryName: 'calendar.resourceGrants', query, listener, options, track: task => this.track(task) });
+        },
         setGrants: (id: string, userId: string, grants: readonly string[], options: CalendarControlOptions) =>
           this.write(request, 'resource.grant', { userId, grants }, options, id),
         setLocations: (id, locationIds, options) => this.write(request, 'resource.locations', { locationIds }, options, id),
@@ -225,6 +248,7 @@ export class CalendarService {
         cancel: (id, options) => this.write(request, 'appointment.cancel', {}, options, id),
         transitions: (id, options) => this.read(request, 'appointmentTransitions', () => ({ id: calendarKey(id) }), options),
         transition: (id, input, options) => this.write(request, 'appointment.transition', input, options, id),
+        setClinical: (id, input, options) => this.write(request, 'appointment.clinical', input, options, id),
         watchTransitions: (id, listener, options: CalendarWatchOptions = {}) => {
           const query = Object.freeze({ id: calendarKey(id) }); this.ready();
           return watchCalendarPage({ request, broker: this.broker, config: this.config, closing: this.signal,
@@ -324,7 +348,9 @@ export class CalendarService {
   private write(request: CalendarAuthority, operation: string, input: unknown, options: CalendarRequestOptions, target?: string): Promise<CalendarCommandReceipt> {
     return this.track((async () => {
       this.ready();
+      if (operation === 'appointment.clinical' && !this.config.clinical) throw new CalendarError('CALENDAR_FORBIDDEN');
       const fields = operation === 'resource.create' ? ['label', 'kind', 'ownerId', 'timeZone']
+        : operation === 'appointment.clinical' ? ['stage', 'waitingRoom', 'attention', 'policyRevision', 'reason']
         : operation === 'resource.availability-policy' ? ['kind', 'mode', 'windows', 'coverage', 'fold', 'weekly', 'overrides']
         : operation === 'appointment.participants' ? ['references']
         : operation === 'lifecycle.replace' ? ['extended', 'cancellationReason', 'noShowReason']

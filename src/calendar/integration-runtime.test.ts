@@ -57,8 +57,8 @@ function fixture() {
   const options: CalendarRuntimeOptions = { config, persistence: { createExecutor: (() => { throw new Error('No actor factory.'); }) as never, defaultActorEntrypoint: null },
     system, installAllowed: true, authority: { coordinator: authority, actorContext: null } };
   // Do not call open(): real root ownership/actors require physical qualification.
-  const Constructor = CalendarRuntime as unknown as new (options: CalendarRuntimeOptions, owner: DatabaseCoordinator) => CalendarRuntime;
-  const runtime = new Constructor(options, coordinator as unknown as DatabaseCoordinator);
+  const Constructor = CalendarRuntime as unknown as new (options: CalendarRuntimeOptions, owner: DatabaseCoordinator, realm: typeof calendarRealm) => CalendarRuntime;
+  const runtime = new Constructor(options, coordinator as unknown as DatabaseCoordinator, calendarRealm);
   (runtime as unknown as { filePresent(id: string): boolean }).filePresent = () => present;
   return { runtime, system, record, operations, put,
     stats: () => ({ acquisitions, releases, closes }),

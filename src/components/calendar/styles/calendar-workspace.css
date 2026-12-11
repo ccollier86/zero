@@ -52,6 +52,19 @@
 .calendar-empty { min-height: 0; flex: 1; overflow: auto; border: var(--calendar-size-1) dashed var(--calendar-line); border-radius: var(--calendar-size-12); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: var(--calendar-size-12); padding: var(--calendar-size-24); }
 .calendar-workspace-foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--calendar-size-5) var(--calendar-size-15); padding-top: var(--calendar-size-10); }
 .calendar-workspace-foot [role=status] { color: var(--calendar-muted); max-width: var(--calendar-size-560); }
+.calendar-staff-settings { padding: var(--calendar-space-md); }
+.calendar-staff-settings > * { max-width: var(--calendar-size-560); margin-inline: auto; }
+.calendar-staff-facets, .calendar-staff-calendars { flex: none; max-height: var(--calendar-size-120); overflow: auto; scrollbar-width: thin; }
+.calendar-staff-facets { color: var(--calendar-muted); font-size: var(--calendar-font-size-xs); margin-bottom: var(--calendar-size-8); }
+.calendar-staff-facets summary { cursor: pointer; padding-block: var(--calendar-size-4); }
+.calendar-form-pair, .calendar-setting-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: var(--calendar-space-xs); }
+.calendar-setting-row { grid-template-columns: minmax(0, 1fr) auto; }
+.calendar-form-pair > *, .calendar-form-pair input { min-width: 0; }
+.calendar-all-day-label { position: sticky; left: 0; z-index: 4; background: var(--calendar-surface); }
+@media (max-width: 600px) {
+  .calendar-form-pair, .calendar-setting-row { grid-template-columns: minmax(0, 1fr); }
+  .calendar-setting-row > button { justify-self: end; }
+}
 .calendar-resource-dot { display: inline-block; width: var(--calendar-size-7); height: var(--calendar-size-7); border-radius: 50%; flex: none; }
 .calendar-menu { padding: var(--calendar-size-6); max-width: calc(100vw - var(--calendar-size-16)); max-height: calc(100dvh - var(--calendar-size-24)); overflow-y: auto; scrollbar-width: thin; box-shadow: 0 var(--calendar-size-3) var(--calendar-size-7) var(--calendar-shadow-ink-0-0-0-04), 0 var(--calendar-size-14) var(--calendar-size-40) calc(-1 * var(--calendar-size-10)) var(--calendar-shadow-ink-0-0-0-18); }
 .calendar-menu { background: var(--calendar-surface); color: var(--calendar-text); border-radius: var(--calendar-radius-md); border-color: var(--calendar-line); }

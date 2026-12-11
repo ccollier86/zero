@@ -8,7 +8,7 @@ visibility: internal
 system: scheduler
 feature: roadmap
 maturity: supported
-applies_to: ["2.11.0 released foundation; calendar backend and multi-host scheduling remain planned"]
+applies_to: ["2.11.0 shared foundation and later opt-in integrations"]
 modes: ["managed Bun server", "standalone Elysia plugin/service"]
 reviewed_against:
   package: "@zero/framework"
@@ -29,9 +29,9 @@ the integration matrix, phases, authority, placement and release gates. Existing
 cron remains compatible; Torrent remains the execution/recovery engine. The
 foundation shipped in Zero 2.11.0 on 2026-11-16. Its
 [release closure](../../_work/durable-jobs-and-workers-plan.md#release-closure--november-16)
-records exact artifact identity and qualification limits. Calendar backend work
-is not implemented; its next step is reviewing the preserved backend plan with
-the user, not treating the released UI as a booking service.
+records exact artifact identity and qualification limits. [Calendar](../calendar/index.md)
+is an optional consumer, with its own private reservation data and separate
+admission policy. See the [adoption guide](../../guides/calendar.md).
 
 ## Released Foundation And Remaining Scope
 

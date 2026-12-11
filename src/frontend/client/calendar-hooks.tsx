@@ -11,7 +11,11 @@ import type { CalendarAppointmentPage, CalendarAppointmentView, CalendarAppointm
   CalendarLocationPage, CalendarLocationPageQuery, CalendarLocationView, CalendarResourceLocationsView, CalendarResourceLocationPolicyView, CalendarVisitLocationQuery,
   CalendarRangeQuery, CalendarDateRangeQuery, CalendarResourcePage, CalendarResourcePageQuery, CalendarWatchOptions, CalendarWatchUpdate } from '../../calendar/contracts';
 import { CalendarReadError } from './calendar-mutation';
-import type { CalendarOverrideGrantView } from '../../calendar/contracts';
+import type { CalendarOverrideGrantView, CalendarResourceGrantsView } from '../../calendar/contracts';
+export function useCalendarResourceGrants(resourceId: string | null, userId: string | null, readRevision?: string | number): CalendarReadResult<CalendarResourceGrantsView> {
+  return useCalendarLive<CalendarResourceGrantsView>(resourceId === null || userId === null ? null : JSON.stringify(['resource-grants', resourceId, userId, readRevision ?? null]),
+    (client, listener, options) => client.calendar.resources.watchGrants(resourceId!, userId!, listener, options));
+}
 export function useCalendarOverrideGrant(resourceId: string | null, userId: string | null, readRevision?: string | number): CalendarReadResult<CalendarOverrideGrantView> {
   return useCalendarLive<CalendarOverrideGrantView>(resourceId === null || userId === null ? null : JSON.stringify(['override-grant', resourceId, userId, readRevision ?? null]),
     (client, listener, options) => client.calendar.overrides.grants.watch(resourceId!, userId!, listener, options));
@@ -113,6 +117,11 @@ function useCalendarRead<T>(identity: string | null, load: (client: Client, sign
   const visible = key && state.client === client && state.selection === selection && state.requestRevision === revision ? state : null, status = !key ? 'idle' : visible?.status ?? 'loading';
   return { status, value: visible?.value ?? null, code: visible?.code ?? null,
     error: status === 'error' ? 'Calendar data could not be loaded. Reauthorize or retry the read.' : null, refresh };
+}
+export function useCalendarBlocks(query: CalendarRangeQuery | null) {
+  const identity = query === null ? null : JSON.stringify(['blocks', query.resourceIds, query.startAt, query.endAt, query.limit ?? null]);
+  return useCalendarLive<import('../../calendar/contracts').CalendarBlockPage>(identity,
+    (client, listener, options) => client.calendar.blocks.watch(query!, listener, options));
 }
 export function useCalendarAppointments(query: CalendarRangeQuery | null): UseCalendarAppointmentsResult {
   const identity = query === null ? null : JSON.stringify([query.resourceIds, query.startAt, query.endAt, query.limit ?? null]);

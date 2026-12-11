@@ -68,8 +68,9 @@ than importing implementation files or reconstructing authentication in routes.
 
 ## Background Coordination
 
-- [Calendar](./calendar/index.md): unreleased managed one-off core, private Fabric,
-  Guardian grants, atomic bookings and connected UI; not yet selected for update.
+- [Calendar](./calendar/index.md): Guardian grants, private Fabric reservations,
+  [recurring visits](./calendar/recurrence.md), [self-booking](./calendar/self-booking.md),
+  [reminders and recovery](./calendar/integrations.md) and [connected UI](../frontend/calendar/index.md).
 - [Workers](./workers/index.md): shared pools, registered Bun task processes and
   current-Guardian execution released in 2.11.0; not a durable queue.
 - [Durable Jobs](./scheduler/durable-jobs.md): opt-in retained schedules, scoped

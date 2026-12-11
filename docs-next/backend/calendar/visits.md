@@ -15,7 +15,7 @@ maturity: experimental
 [Calendar index](./index.md) · [Facade](./facade.md) · [Lifecycle](./lifecycle.md) ·
 [Qualification](./qualification.md)
 
-Feature-branch source, not a released calendar backend. A visit binding describes
+A visit binding describes
 how/where an appointment is planned. It is separate from appointment confirmation,
 clinical progress, office/telehealth lobby membership, participant identity,
 presence and provider connectivity. A video binding does not create a call link.

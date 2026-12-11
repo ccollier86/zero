@@ -8,7 +8,7 @@ visibility: internal
 system: calendar
 feature: frontend-components
 maturity: experimental
-applies_to: ["2.11.0 released experimental frontend components; no calendar backend"]
+applies_to: ["Managed Calendar (2.13.0 candidate; verify installed provenance)"]
 modes: [browser]
 ---
 
@@ -16,35 +16,29 @@ modes: [browser]
 
 [Frontend index](../index.md) · [Reusable components](../components/index.md)
 
-Zero 2.11.0 includes the reviewed calendar UI as one fully tokenized, native
-experimental component family. **That selected archive has no calendar backend.**
-Do not infer a scheduling service, Fabric store, permission policy or production
-booking API from these component exports. The foundation's
-[release closure](../../_work/durable-jobs-and-workers-plan.md#release-closure--november-16)
-records exact artifact identity and qualification boundaries.
+## Choose a surface
 
-The shared scheduling/worker framework release gate is satisfied. The user has
-approved the calendar backend plan and implementation is now in progress on the
-feature branch; it has not been released with the experimental frontend archive.
-The [return handoff](../../_work/calendar-return-handoff.md) preserves the reviewed
-UI and explicit backend prerequisites.
-The [managed integration plan](../../_work/calendar-integration-plan.md#finish-line-execution-ledger)
-separates implemented branch contracts from remaining configuration, domain/service,
-UI and qualification work. It does not add backend APIs to the released UI. Check
-[availability in normal projects](../../backend/calendar/configuration.md#availability-in-normal-projects)
-against the exact installed package before adopting connected APIs.
+- **Staff schedule:** use [ConnectedCalendarWorkspace](./connected-workspace.md)
+  with the [managed service](../../backend/calendar/configuration.md). Day,
+  week, month and the combined list share one authorized view.
+- **Book an appointment:** use [self-booking](./booking.md) with a configured
+  intake, not the local-state booking preview.
+- **Custom presentation:** use individual editors, pickers and grid components
+  below. They do not persist data unless wired to the scoped Calendar facade.
 
-## Unreleased connected core
+Earlier UI-only packages (including 2.11.0) do not include the scheduling service.
+[Verify package support](../../backend/calendar/configuration.md#availability-in-normal-projects)
+before enabling it.
 
-The current feature branch now adds `ConnectedCalendarWorkspace`, `client.calendar`
-and the native calendar hooks backed by the [managed core](../../backend/calendar/index.md).
-It has **not** been added to the selected updater archive. The released-version
-statements above still apply to 2.11.0; source and memory checks are not installed
-browser/Linux/package qualification.
+## Connected workspace
 
 The connected workspace accepts an explicit `displayTimeZone`, uses current
 Guardian-scoped resources, and composes timed/all-day one-off create, atomic rich
 update, lifecycle/cancellation, receipt reconciliation and authorized live pages.
+The staff schedule includes geographic filtering, block management, working
+hours, grants, location/type administration and conditional clinical progress
+and timed series workflows. See [staff setup and exact limits](./connected-workspace.md)
+and [self-booking and review](./booking.md).
 Its default `CalendarAppointmentEditor` reuses the approved content through one
 native async save/receipt owner. It preserves existing native
 modal ownership, token anatomy and shared animations. It never loads demo users
@@ -53,7 +47,30 @@ rich local `AppointmentEditor` stays synchronous; do not wire a Promise into it.
 See the [facade and exact UI limits](../../backend/calendar/facade.md#browser-composition).
 The [connected workspace guide](./connected-workspace.md) documents current type
 selection, atomic participant edits, capability discovery, native modal ownership and
-exact-request recovery; these remain feature-branch source, not an updater release.
+exact-request recovery.
+
+### Discover enabled features
+
+Mount the connected workspace under the application's existing ClientProvider,
+ModalManager and TooltipProvider. Use `initialPanel="management"` to request a
+setup route; omit it for the schedule. Both routes use the same current
+`useCalendarCapabilities()` and resource grants. A prop cannot elevate access.
+
+| Current discovery | Staff control |
+| --- | --- |
+| `createOwn`, `manage`, or a manageable calendar | **Manage** opens setup. Creation, per-calendar settings and scope administration have distinct checks. |
+| Resource `allowed` rights | `details` selects a readable calendar; `book` admits booking controls. Managers can inspect direct grants through `useCalendarResourceGrants`, replace hours and create/move/cancel timed blocks using `useCalendarBlocks` for authorized reads. |
+| `locationPolicies`, `overrideGrants` | Effective location assignments and independent overlap exception grants, respectively. Neither bypasses final booking policy. |
+| `clinical` and the appointment's current clinical transitions | Review visit stage, appropriate lobby, attention and any required reason separately from confirmation/outcome. |
+| `manage` and `recurrence` | Review a timed repeat, reconcile publication and change or cancel a single occurrence. The optional manager progress read reports an exclusive nominal through date, not guaranteed future availability. |
+| `manage` and `selfBooking` | `CalendarBookingReviewPanel` in management. The separately composable `CalendarSelfBookingForm` is not the local `BookingPreview`. |
+| `manage` and `reminders` | `CalendarOperationsPanel` inspects reminder rules and controls. It does not send a manual appointment reminder. |
+
+Missing optional flags keep their controls unavailable. Watches share a scoped
+commit signal in the connected workspace, not private query results. Membership,
+per-resource access and current server admission remain authoritative.
+
+### Booking, catalogs and visits
 
 [All-day appointments](../../backend/calendar/all-day.md) use explicit authored
 LocalDate intervals, `appointments.queryDates`/`watchDates` and
@@ -70,22 +87,22 @@ actors and Fabric ownership remain in the server implementation. The focused
 calendar UI entry still owns `ConnectedCalendarWorkspace` and calendar CSS. The
 optional site-wide theme candidate is not applied automatically.
 
-Unreleased directory integration adds live `useCalendarResources` with location/region
+Directory integration adds live `useCalendarResources` with location/region
 facets, `useCalendarLocations`, `useCalendarLocation` and
 `useCalendarResourceLocations`. The same current-scope watch/retirement machinery
 backs catalogs and details; unchanged Guardian identity does not bypass domain
 grant revocation. Filter replacement withdraws the old page before effect cleanup.
-This does not yet wire the rich demo's geographic controls or expose a catalog
-management editor. See [directory semantics](../../backend/calendar/facade.md#locations-regions-and-authorized-resource-filters).
+Use **Locations and regions** to filter calendars, and **Manage** for admitted
+catalog or assignment changes. See [directory semantics](../../backend/calendar/facade.md#locations-regions-and-authorized-resource-filters).
 
-The next unreleased backend stage adds live `useCalendarAppointmentTypes`,
+The connected type catalog uses live `useCalendarAppointmentTypes`,
 manager-only `useCalendarAppointmentType`, and `useCalendarResourceTypes` hooks.
 Selected-resource type catalogs intersect current authorized policy, and old
 pages retire on selection, client, scope or domain denial. Typed record DTOs
 retain historical labels/defaults; untyped DTOs omit the optional binding. The
 connected editor now selects native types and applies exact duration/buffer
-defaults. Catalog/policy administration and the rich demo's local type picker
-remain separate; see [type semantics](../../backend/calendar/facade.md#appointment-types-and-booking-policy).
+defaults. The connected manager's type policies are independent of the rich demo's
+local type picker; see [type semantics](../../backend/calendar/facade.md#appointment-types-and-booking-policy).
 
 The visit-binding stage adds `useCalendarVisitLocations` plus the separately
 composable `CalendarVisitFields`. The connected editor now persists explicit
@@ -97,7 +114,7 @@ be silently treated as accepted history. Dates/visit changes still require final
 server admission. See [Visit modes and retained locations](../../backend/calendar/visits.md).
 No attendee, lobby, presence or telehealth-provider state is implied.
 
-The next unreleased participant stage adds `useCalendarParticipantDirectory`,
+Native participant selection uses `useCalendarParticipantDirectory`,
 `useCalendarAppointmentParticipants`, `useCalendarHoldParticipants` and separately
 composable `CalendarParticipantFields`. Native account references use explicit
 Guardian eligibility, private manager-only projections and current names or
@@ -139,12 +156,12 @@ exports without an explicitly authorized application dependency update.
 The caller supplies admitted people, calendars, locations, scope state and
 callbacks. Empty arrays never silently load demo identities. The preserved local
 `AppointmentEditor` still uses the reviewed clinical type preset and a local
-7 AM–7 PM display model. The unreleased connected editor above uses the native
+7 AM–7 PM display model. The connected editor above uses the native
 managed catalog; it is a separate async/receipt contract.
 
 ## Shared modal, drawer and floating-surface behavior
 
-On the unreleased managed-core branch, appointment details use
+Connected appointment details use
 `appointments.watchTransitions`/`useCalendarAppointmentTransitions` to discover
 currently permitted status changes. Selecting a change opens a native managed
 review dialog; required reasons come from the current server policy. Every entry
@@ -152,8 +169,8 @@ point must use that same command boundary, not mutate the local preview's status
 See [Lifecycle and reasons](../../backend/calendar/lifecycle.md). A changed source
 revision or policy requires review rather than silently rebasing the draft.
 Unknown outcomes retain their original receipt identity, and an older acceptance
-does not discard newer typing. These source/model checks are not real-browser
-qualification of the new connected dialog.
+does not discard newer typing. For conditional visit progress and the current
+Chromium test scope see [connected workspace](./connected-workspace.md).
 
 Use the existing app-level [ModalManager](../modals/index.md) and TooltipProvider.
 Do not mount another manager for the calendar. `CalendarModal` uses
@@ -201,11 +218,4 @@ and reduced-motion mobile drawer/dialog behavior. Focused model/contract tests
 and TypeScript checks supplement—not replace—those browser checks. That historical
 preview does not qualify the newer connected workspace or its backend flows.
 
-Inclusion in the released framework does not qualify a calendar SSR contract,
-DST/recurrence engine, cross-worker slot holds, Fabric persistence, Guardian
-permissions, invitations, reminders, notifications, external calendar
-synchronization or telehealth backend. The resource timeline/Gantt view remains
-future UI work. Backend implementation is approved and in progress; use the
-[completion ledger](../../_work/calendar-integration-plan.md#finish-line-execution-ledger)
-for remaining scope. Do not treat UI/package qualification as domain acceptance
-or authorization to deploy an application.
+For actual browser, actor, storage and deployment checks, read the [qualification notes](../../backend/calendar/qualification.md). External calendar synchronization, telehealth calls and a resource timeline/Gantt view are not provided by this workspace.

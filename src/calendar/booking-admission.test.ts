@@ -42,7 +42,7 @@ function fixture() {
     const run = <T>(check: (context: DatabaseWriteCommandContext) => T, gets?: string[]): T => {
       const session = createDatabaseWriteCommandSession(db);
       try {
-        const context = gets === undefined ? session.context : Object.freeze({ db: Object.freeze({ ...session.context.db,
+        const context = gets === undefined ? session.context : Object.freeze({ ...session.context, db: Object.freeze({ ...session.context.db,
           get(table: string, id: string) { gets.push(table); return session.context.db.get(table, id); },
         }) });
         return db.transaction(() => check(context));

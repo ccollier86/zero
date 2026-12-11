@@ -41,6 +41,9 @@ export interface CalendarTimedSeriesSourceView {
   readonly generation: number;
   readonly publishedGenerationId: string | null;
   readonly publishedPublicationId: string | null;
+  /** Only committed cuts; a submitted replacement is not yet a successor. */
+  readonly successor?: Readonly<{ seriesId: string; nominalKey: string }>;
+  readonly predecessor?: Readonly<{ seriesId: string; nominalKey: string }>;
   readonly plan: CalendarSeriesPlanStatus;
 }
 
@@ -191,7 +194,13 @@ export function readCalendarTimedSeriesSource(context: DatabaseReadQueryContext,
   const currentGrant = get(context.database, '_calendar_series_grants', actor.scopeId, key(current.current_grant_id));
   if (currentGrant.generation_id !== generation.id || currentGrant.source_generation !== generation.generation
     || currentGrant.resource_ids_json !== calendarJson(authoring.template.resourceIds)) return invalid();
-  return Object.freeze({ id, controlRevision: integer(current.control_revision), lifecycle: current.lifecycle as 'active' | 'retired',
+  const db = context.database;
+  const cut = !!db.query("SELECT 1 AS present FROM main.sqlite_schema WHERE name='_calendar_series_successors' AND type='table'").get();
+  const next = cut && db.query<Row>('SELECT successor, cut FROM _calendar_series_successors WHERE scope_id=? AND id=?').get(actor.scopeId, id);
+  const previous = cut && db.query<Row>('SELECT id, cut FROM _calendar_series_successors WHERE scope_id=? AND successor=?').get(actor.scopeId, id);
+  return Object.freeze({ ...(next ? { successor: Object.freeze({ seriesId: key(next.successor), nominalKey: key(next.cut) }) } : {}),
+    ...(previous ? { predecessor: Object.freeze({ seriesId: key(previous.id), nominalKey: key(previous.cut) }) } : {}),
+    id, controlRevision: integer(current.control_revision), lifecycle: current.lifecycle as 'active' | 'retired',
     authoring, generationId: key(generation.id), generation: integer(generation.generation),
     publishedGenerationId: nullableKey(current.published_generation_id), publishedPublicationId: nullableKey(current.published_publication_id),
     plan: status(context.database, actor, current, receipt, calendarNow()) });

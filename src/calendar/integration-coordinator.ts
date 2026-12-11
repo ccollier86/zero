@@ -1,4 +1,4 @@
-/** Private native composition only. No public configuration, reminder delivery or managed activation. */
+/** Native Calendar composition. One bounded owner and wake lane across adapters. */
 import { serviceDataScopeKey, trustedSystemServiceDataScope, type ServiceDataScope } from '../auth/service-data-scope';
 import { invokeSynchronousAuthCallback } from '../auth/auth-synchronous-callback';
 import { createDatabaseRef } from '../databases/database-file';
@@ -12,7 +12,10 @@ import { withoutLoggingAttribution } from '../logging/logging-attribution';
 import { WorkPool } from '../workers/work-pool';
 import type { StepContext, WorkflowInstanceRecord } from '../workflows/types';
 import { CalendarError } from './error';
-import { CALENDAR_OBSERVATION_JOB, calendarObservationPinInput, normalizeCalendarObservationInput, calendarObservationPolicy, type CalendarObservationExecution, type CalendarObservationRule } from './integration-catalog';
+import { CALENDAR_OBSERVATION_JOB, CALENDAR_REMINDER_JOB, calendarIntegrationPinInput, normalizeCalendarObservationInput,
+  normalizeCalendarReminderInput, calendarObservationPolicy, calendarReminderPolicy, calendarIntegrationDomain,
+  type CalendarNativeReminderRule, type CalendarObservationExecution, type CalendarObservationRule } from './integration-catalog';
+import { dispatchCalendarReminder, reconcileCalendarReminders, type CalendarReminderDestination, type CalendarReminderResult } from './reminder-dispatch';
 import { CalendarIntegrationPolicyController, type CalendarIntegrationEligibilityGuards } from './integration-controller';
 import type { CalendarIntegrationControlEvidence, CalendarIntegrationControlView } from './integration-controls';
 import type { CalendarIntegrationWakeCatalog } from './integration-wake-catalog';
@@ -20,12 +23,12 @@ import { CalendarIntegrationDispatcher } from './integration-dispatcher';
 import { CALENDAR_INTEGRATION_LIMITS, type CalendarIntegrationCode, type CalendarIntegrationIntentView,
   type CalendarIntegrationPolicySpec, type CalendarIntegrationPolicyView } from './integration-model';
 import type { CalendarIntegrationInspection } from './integration-inspection-model';
-import { isCalendarIntegrationHistoricalRealmFingerprint } from './integration-historical-realms';
+import { isCalendarIntegrationHistoricalRealmFingerprint, CALENDAR_CORE_019_FINGERPRINT } from './integration-historical-realms';
 import { calendarIntegrationInspectionKey, calendarIntegrationOperatorControl, calendarIntegrationOperatorOptions,
   calendarIntegrationPolicySelection, type CalendarIntegrationNativeOperations, type CalendarIntegrationOperatorControl,
   type CalendarIntegrationOperatorInspection, type CalendarIntegrationOperatorReadOptions,
   type CalendarIntegrationOperatorResult, type CalendarIntegrationOperatorRule } from './integration-operator';
-import { observeCalendarIntegration, type CalendarIntegrationObservationResult } from './integration-observation';
+import { observeCalendarIntegration, type CalendarIntegrationObservationDependencies, type CalendarIntegrationObservationResult } from './integration-observation';
 import type { CalendarIntegrationOwner, CalendarIntegrationReadOptions } from './integration-runtime';
 import type { CalendarOwnerRecord } from './owner-schema';
 import type { CalendarRuntimeSource } from './runtime';
@@ -65,6 +68,11 @@ export interface CalendarSeriesHorizonCoordinatorLane {
 }
 export interface CalendarIntegrationCoordinatorOptions {
   readonly rules: readonly CalendarObservationRule[];
+  readonly reminders?: {
+    readonly rules: readonly CalendarNativeReminderRule[];
+    pin(owner: CalendarIntegrationOwner): JobWorkflowPin;
+    destination(owner: CalendarIntegrationOwner): CalendarReminderDestination;
+  };
   /** Synchronous fixed-graph pin lookup. Must not wait for workflow recovery. */
   readonly pin: (owner: CalendarIntegrationOwner) => JobWorkflowPin;
   readonly owner: (record: CalendarOwnerRecord) => CalendarIntegrationOwner;
@@ -120,7 +128,7 @@ export const CALENDAR_INTEGRATION_COORDINATOR_MAX_OWNERS = 64;
 
 export class CalendarIntegrationCoordinator implements CalendarObservationExecution, CalendarIntegrationNativeOperations {
   readonly source: CalendarRuntimeSource;
-  private readonly rules: readonly CalendarObservationRule[];
+  private readonly rules: readonly (CalendarObservationRule | CalendarNativeReminderRule)[];
   private readonly horizons?: CalendarSeriesHorizonCoordinatorLane;
   private readonly maxOwners: number;
   private readonly batchSize: number;
@@ -173,10 +181,18 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
         inspect: horizon.inspect.bind(horizon), ...(horizon.recover ? { recover: horizon.recover.bind(horizon) } : {}) });
     }
     const ids = new Set<string>();
-    this.rules = Object.freeze(options.rules.map(input => {
-      const r = calendarRecord(input, ['id', 'version', 'dueOffsetMs', 'maxLatenessMs']);
+    const reminders = options.reminders;
+    if (reminders && (!Array.isArray(reminders.rules) || reminders.rules.length + options.rules.length > CALENDAR_INTEGRATION_LIMITS.rules
+      || typeof reminders.pin !== 'function' || typeof reminders.destination !== 'function')) throw new CalendarError('CALENDAR_CONFIG_INVALID');
+    this.rules = Object.freeze([...options.rules, ...(reminders?.rules ?? [])].map((input, index) => {
+      const reminder = index >= options.rules.length;
+      const r = calendarRecord(input, ['id', 'version', 'dueOffsetMs', 'maxLatenessMs', ...(reminder ? ['recipientPolicyHash', 'channel'] : [])]);
+      if (r.channel !== undefined && r.channel !== 'notification' && r.channel !== 'email') throw new CalendarError('CALENDAR_CONFIG_INVALID');
+      if (reminder && (typeof r.recipientPolicyHash !== 'string' || !/^[a-f0-9]{64}$/.test(r.recipientPolicyHash))) throw new CalendarError('CALENDAR_CONFIG_INVALID');
       const rule = Object.freeze({ id: calendarKey(r.id, 64), version: calendarKey(r.version, 64),
-        dueOffsetMs: calendarInteger(r.dueOffsetMs, -CALENDAR_INTEGRATION_LIMITS.horizonMs, CALENDAR_INTEGRATION_LIMITS.horizonMs),
+        ...(reminder ? { recipientPolicyHash: String(r.recipientPolicyHash) } : {}),
+        ...(r.channel === 'email' ? { channel: 'email' as const } : {}),
+        dueOffsetMs: calendarInteger(r.dueOffsetMs, -CALENDAR_INTEGRATION_LIMITS.horizonMs, reminder ? 0 : CALENDAR_INTEGRATION_LIMITS.horizonMs),
         maxLatenessMs: calendarInteger(r.maxLatenessMs, 0, CALENDAR_INTEGRATION_LIMITS.horizonMs) });
       if (ids.has(rule.id)) throw new CalendarError('CALENDAR_CONFIG_INVALID'); ids.add(rule.id); return rule;
     }));
@@ -197,6 +213,7 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
   configurationStamp(): string {
     return calendarHash({ semantics: 'calendar-integration-coordinator-v1', rules: this.rules,
       jobFingerprint: CALENDAR_OBSERVATION_JOB.fingerprint,
+      ...(this.options.reminders ? { reminderFingerprint: CALENDAR_REMINDER_JOB.fingerprint } : {}),
       ...(this.horizons ? { horizons: { leadMs: this.horizons.leadMs, jobFingerprint: CALENDAR_SERIES_HORIZON_JOB.fingerprint } } : {}) });
   }
 
@@ -414,7 +431,7 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
     if (!rule) throw new CalendarError('CALENDAR_NOT_READY');
     const owner = this.operatorOwner(scope);
     if (!owner) throw new CalendarError('CALENDAR_NOT_FOUND');
-    return calendarObservationPolicy(owner, rule, this.options.pin(owner));
+    return this.desiredPolicy(owner, rule);
   }
 
   private operatorControl(scope: ServiceDataScope, input: CalendarIntegrationOperatorControl,
@@ -446,7 +463,7 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
               localState: result.policy.state, downstream: result.result === 'no-registration' ? 'never-registered' : 'retired',
               evidenceOwnerRequired: true } satisfies CalendarIntegrationOperatorResult;
           }
-          const desired = calendarObservationPolicy(cell.owner, rule!, this.options.pin(cell.owner));
+          const desired = this.desiredPolicy(cell.owner, rule!);
           const prepared = await cell.controller.prepare(desired, { expected: selected.expected, requireRetired: true, signal });
           guard();
           const result = await cell.controller.activate(selected.ruleId, { expected: calendarIntegrationPolicySelection(prepared), signal });
@@ -468,6 +485,19 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
 
   /** Recovery/evidence path is independent of start(), owner intake capacity and policy hydration. */
   execute(context: StepContext): Promise<CalendarIntegrationObservationResult> {
+    return this.executeEffect(context, observeCalendarIntegration);
+  }
+
+  executeReminder(context: StepContext): Promise<CalendarReminderResult> {
+    return this.executeEffect(context, async (deps, execution) => {
+      if (!this.options.reminders) throw new CalendarError('CALENDAR_NOT_READY');
+      return dispatchCalendarReminder({ ...deps, destination: this.options.reminders.destination(deps.owner) }, execution);
+    });
+  }
+
+  private executeEffect<T>(context: StepContext, run: (deps: CalendarIntegrationObservationDependencies & {
+    assertAdmissionCurrent(): void;
+  }, execution: StepContext) => Promise<T>): Promise<T> {
     try {
       this.assertEvidence();
       const identity = context.execution;
@@ -492,7 +522,7 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
         const originalGuard = context.assertCurrentAuthority;
         const execution = Object.freeze({ ...context, signal,
           assertCurrentAuthority: () => { this.assertEvidence(); signal.throwIfAborted(); originalGuard(); } });
-        return observeCalendarIntegration({ owner, executions: jobs.executions, inspect: this.options.inspect, now: this.options.now,
+        return run({ owner, executions: jobs.executions, inspect: this.options.inspect, now: this.options.now,
           assertAdmissionCurrent: () => this.assertConfiguredPolicy(owner, intent.policy) }, execution);
       }, { key: 'calendar-evidence:' + calendarHash([serviceDataScopeKey(scope), id]), signal: AbortSignal.any([context.signal!, this.evidenceStop.signal]) }));
     } catch (error) { return Promise.reject(error); }
@@ -546,13 +576,15 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
    * caller's Jobs schedule gate may already be held. */
   hydrateSource(scope: ServiceDataScope, admission: JobAdmission, signal?: AbortSignal): Promise<boolean> {
     if (admission.definition === CALENDAR_SERIES_HORIZON_JOB.name) return this.hydrateHorizonSource(scope, admission, signal);
-    if (admission.definition !== CALENDAR_OBSERVATION_JOB.name) return Promise.resolve(false);
+    const reminder = admission.definition === CALENDAR_REMINDER_JOB.name;
+    if (!reminder && admission.definition !== CALENDAR_OBSERVATION_JOB.name) return Promise.resolve(false);
+    const job = reminder ? CALENDAR_REMINDER_JOB : CALENDAR_OBSERVATION_JOB;
     try {
       this.assertIntake(); signal?.throwIfAborted();
       if (this.state !== 'running' && this.state !== 'starting' || this.demand.size >= this.maxOwners
-        || admission.definitionVersion !== CALENDAR_OBSERVATION_JOB.version || admission.definitionHash !== CALENDAR_OBSERVATION_JOB.fingerprint
+        || admission.definitionVersion !== job.version || admission.definitionHash !== job.fingerprint
         || !admission.source || admission.scopeId !== serviceDataScopeKey(scope)) throw new JobsError('JOBS_NOT_READY');
-      const input = normalizeCalendarObservationInput(admission.input), owner = this.operatorOwner(scope);
+      const input = reminder ? normalizeCalendarReminderInput(admission.input) : normalizeCalendarObservationInput(admission.input), owner = this.operatorOwner(scope);
       if (!owner) throw new JobsError('JOBS_NOT_READY');
       const pin = this.pin(owner.owner.id);
       const operationSignal = signal ? AbortSignal.any([signal, this.intakeStop.signal]) : this.intakeStop.signal;
@@ -571,7 +603,7 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
             || calendarHash(admission.workflow) !== calendarHash(policy.policy.source.workflow)) throw new JobsError('JOBS_NOT_READY');
           const assertDesired = () => {
             guard();
-            const desired = calendarObservationPolicy(cell.owner, rule, this.options.pin(cell.owner));
+            const desired = this.desiredPolicy(cell.owner, rule);
             if (calendarHash(desired) !== calendarHash(policy.policy)) throw new JobsError('JOBS_NOT_READY');
           };
           assertDesired();
@@ -593,7 +625,7 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
             const current = await jobs.registration.get(); guard(); assertDesired();
             if (calendarHash(current) !== calendarHash(registration)) throw new JobsError('JOBS_NOT_READY');
             await jobs.hydration.attach({ originalActivateKey: control.jobsKey, expectedRegistration: registration,
-              pinInput: calendarObservationPinInput(policy.epoch), signal: operationSignal });
+              pinInput: calendarIntegrationPinInput(policy.policy, policy.epoch), signal: operationSignal });
             guard(); assertDesired(); return true;
           } finally { binding.release(); }
         } catch (error) {
@@ -785,7 +817,7 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
           ?? this.bindJobs(owner, intent.policy, retiredGuards, owner.signal);
       } });
     cell = { owner, controller, dispatcher, hydrated: new Map(), ready: null, generation: ++this.generation, phase: 'open', queued: 0, physical: 0,
-      sourceIds: new Set([...this.rules.map(rule => this.sourceId(record, rule.id)), ...(policies ? this.policySourceIds(record, policies) : []),
+      sourceIds: new Set([...this.rules.map(rule => this.sourceId(record, rule.id, 'recipientPolicyHash' in rule)), ...(policies ? this.policySourceIds(record, policies) : []),
         ...(this.horizons ? [this.horizonSourceId(record)] : [])]), inventoryRead: !!policies,
       revision: 0, nextWakeAt: this.time(), lastFailure: null, retiredRule: false, unselectedRule: false };
     this.cells.set(record.id, cell); this.refs.set(createDatabaseRef(record.id), cell); return cell;
@@ -922,7 +954,7 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
         // the physical readiness proof above without implicitly reactivating.
         continue;
       }
-      const desired = calendarObservationPolicy(cell.owner, rule, this.options.pin(cell.owner));
+      const desired = this.desiredPolicy(cell.owner, rule);
       // A fresh verified snapshot, not a successful-readiness cache. Exact
       // capture is already installed and does not depend on Jobs settlement.
       // In particular do not enter the controller's per-rule pool, which may
@@ -938,6 +970,13 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
     cell.lastFailure = null;
     try {
       await cell.owner.verify({ signal: this.intakeStop.signal }); this.assertIntake(); verified = true;
+      if (this.options.reminders) try {
+        await reconcileCalendarReminders(cell.owner, this.options.reminders.destination(cell.owner), this.intakeStop.signal);
+        this.assertCell(cell);
+      } catch (error) {
+        if (this.intakeStop.signal.aborted) throw error;
+        localFailure = true; cell.lastFailure = code(error); this.report(cell.lastFailure);
+      }
       if (this.horizons) try {
         await this.horizonLane(cell).run(this.intakeStop.signal); this.assertCell(cell);
       } catch (error) {
@@ -1074,15 +1113,22 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
     if (!Array.isArray(policies) || policies.length > CALENDAR_INTEGRATION_LIMITS.rules) throw new CalendarError('CALENDAR_STATE_INVALID');
     const ids: string[] = [];
     for (const policy of policies) {
-      const id = this.sourceId(owner, policy.ruleId);
+      const id = this.sourceId(owner, policy.ruleId, policy.policy.adapter === 'native-reminder-v1');
       if (policy.policy.ruleId !== policy.ruleId || jobSourceId(policy.policy.source.identity) !== id) throw new CalendarError('CALENDAR_STATE_INVALID');
       ids.push(id);
     }
     return ids;
   }
-  private sourceId(owner: CalendarOwnerRecord, ruleId: string): string {
-    return jobSourceId({ domain: 'calendar.' + calendarHash(['observation-rule-v1', calendarKey(ruleId, 64)]).slice(0, 55),
+  private sourceId(owner: CalendarOwnerRecord, ruleId: string, reminder: boolean): string {
+    return jobSourceId({ domain: calendarIntegrationDomain(ruleId, reminder),
       databaseId: owner.id, ownerId: owner.owner_id, rootHash: owner.root_hash, scopeId: owner.scope_id });
+  }
+  private desiredPolicy(owner: CalendarIntegrationOwner, rule: CalendarObservationRule | CalendarNativeReminderRule) {
+    if ('recipientPolicyHash' in rule) {
+      if (!this.options.reminders) throw new CalendarError('CALENDAR_NOT_READY');
+      return calendarReminderPolicy(owner, rule, this.options.reminders.pin(owner));
+    }
+    return calendarObservationPolicy(owner, rule, this.options.pin(owner));
   }
   /** Code configuration fences fresh work only. Retained facts keep their
    * independent owner/authority lifetime, including qualified older realms.
@@ -1091,7 +1137,8 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
     this.assertEvidence(); owner.assertCurrent();
     const rule = this.rules.find(rule => rule.id === policy.ruleId);
     if (!rule) throw new JobsError('JOBS_AUTHORITY_RETIRED');
-    const desired = calendarObservationPolicy(owner, rule, this.options.pin(owner));
+    if (policy.adapter === 'native-reminder-v1') this.assertIntake();
+    const desired = this.desiredPolicy(owner, rule);
     const compatible = { ...desired, source: { ...desired.source, realmFingerprint: policy.source.realmFingerprint } };
     if (calendarHash(compatible) !== calendarHash(policy)) throw new JobsError('JOBS_AUTHORITY_RETIRED');
   }
@@ -1101,14 +1148,18 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
     // original schema identity. Retained source contracts may name a qualified
     // older native realm; new installation STILL requires the current realm at
     // calendarIntegrationInput. Never rewrite the old policy or Jobs receipt.
-    if (input.source.realmFingerprint !== owner.owner.realm_fingerprint
-      && !isCalendarIntegrationHistoricalRealmFingerprint(input.source.realmFingerprint)) throw new CalendarError('CALENDAR_STATE_INVALID');
-    const expected = calendarObservationPolicy(owner, { id: input.ruleId, version: input.ruleVersion,
-      dueOffsetMs: input.dueOffsetMs, maxLatenessMs: input.maxLatenessMs }, input.source.workflow);
+    const reminder = input.adapter === 'native-reminder-v1';
+    if (input.source.realmFingerprint !== owner.owner.realm_fingerprint && (reminder
+      || !isCalendarIntegrationHistoricalRealmFingerprint(input.source.realmFingerprint)
+        && input.source.realmFingerprint !== CALENDAR_CORE_019_FINGERPRINT)) throw new CalendarError('CALENDAR_STATE_INVALID');
+    const rule = { id: input.ruleId, version: input.ruleVersion, dueOffsetMs: input.dueOffsetMs, maxLatenessMs: input.maxLatenessMs };
+    const expected = reminder ? calendarReminderPolicy(owner, { ...rule, recipientPolicyHash: input.recipientPolicyHash!,
+      ...(input.channel ? { channel: input.channel } : {}) }, input.source.workflow)
+      : calendarObservationPolicy(owner, rule, input.source.workflow);
     const historical = { ...expected, source: { ...expected.source, realmFingerprint: input.source.realmFingerprint } };
     // All other native identity/catalog/timing/semantics facts remain exact.
     if (calendarHash(historical) !== calendarHash(input)) throw new CalendarError('CALENDAR_STATE_INVALID');
-    const capability = createTrustedJobSource({ ...input.source, scope: owner.scope, definition: CALENDAR_OBSERVATION_JOB,
+    const capability = createTrustedJobSource({ ...input.source, scope: owner.scope, definition: reminder ? CALENDAR_REMINDER_JOB : CALENDAR_OBSERVATION_JOB,
       signal: AbortSignal.any([owner.signal, signal, this.evidenceStop.signal]),
       assertOwnerCurrent: () => { this.assertEvidence(); owner.assertCurrent(); },
       confirmOwnerCurrent: async () => { this.assertEvidence(); await owner.verify(); this.assertEvidence(); },

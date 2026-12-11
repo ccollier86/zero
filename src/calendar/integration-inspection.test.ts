@@ -10,7 +10,9 @@ test('established empty inspection reports zero retained budget use and no inven
       retained: { policies: { used: 0, limit: CALENDAR_INTEGRATION_LIMITS.policies, remaining: CALENDAR_INTEGRATION_LIMITS.policies },
         intents: { used: 0, limit: CALENDAR_INTEGRATION_LIMITS.intents, remaining: CALENDAR_INTEGRATION_LIMITS.intents } },
       rules: [], dispatch: { pending: false, unknown: false, blocked: false, accepted: false, claimed: false }, effects: { admittedButUnsettled: false } });
-    expect(f.queries).toHaveLength(10);
+    // One point-probe of the 032 capacity marker distinguishes historical
+    // owner maps without querying an unavailable reminder ledger.
+    expect(f.queries).toHaveLength(11);
   } finally { f.close(); }
 });
 
@@ -68,7 +70,7 @@ test('pending controls retain older unresolved epochs and future backoff; inspec
     f.install('observe', 'B', 1, false);
     for (let i = 1; i < 8; i++) f.install('rule-' + i, 'A', 0, false);
     expect(f.inspect().rules).toHaveLength(8);
-    expect(f.queries.length).toBeLessThanOrEqual(34);
+    expect(f.queries.length).toBeLessThanOrEqual(35);
     expect(f.inspect().rules.find(rule => rule.ruleId === 'observe')).toMatchObject({ epoch: 2, pendingControl: { action: 'activate', epoch: 1 } });
     f.integration('control.ack', { id: control.id, result: { state: 'accepted', registration: f.registration() } });
     expect(f.inspect().rules.find(rule => rule.ruleId === 'observe')?.pendingControl).toBeNull();
@@ -111,13 +113,14 @@ test('inspection executes only bounded indexed probes, independent of settled re
     f.install(); const control = f.integration('control.prepare', { ruleId: 'observe', epoch: 1, action: 'activate', expectedRegistration: null });
     const id = f.appointment(); f.admit(id); f.settle(id); f.inspect();
     const queries = f.queries;
-    expect(queries).toHaveLength(13);
+    expect(queries).toHaveLength(14);
     for (const sql of queries) {
       expect(sql).not.toMatch(/count\s*\(|\bJOIN\b|\bNOT EXISTS\b|effect_admissions|effect_outcomes|policy_json|registration_json|jobs_key/i);
       if (!sql.includes('WHERE id=')) expect(sql).toContain('LIMIT');
     }
     for (const [sql, expected] of [
       ["SELECT count FROM _calendar_usage WHERE id='integrationPolicies'", 'sqlite_autoindex__calendar_usage_1'],
+      ["SELECT id FROM _calendar_usage WHERE id='nativeReminderEffectIntents'", 'sqlite_autoindex__calendar_usage_1'],
       ["SELECT id,rule_id,policy_id,epoch,state FROM _calendar_integration_policy_current WHERE scope_id='application' ORDER BY rule_id LIMIT 9", 'calendar_integration_current_rule'],
       ["SELECT id,last_failure,next_attempt_ms FROM _calendar_integration_control_attempts WHERE scope_id='application' AND rule_id='observe' AND result_id IS NULL ORDER BY next_attempt_ms,id LIMIT 1", 'calendar_integration_control_rule_pending'],
       ["SELECT action,epoch,rule_id FROM _calendar_integration_controls WHERE id='" + control.id + "' AND scope_id='application' AND owner_id='synthetic-inspection-owner'", 'sqlite_autoindex__calendar_integration_controls_1'],

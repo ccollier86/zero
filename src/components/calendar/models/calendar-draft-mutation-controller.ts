@@ -102,17 +102,19 @@ export class CalendarDraftMutationController {
       if (cause instanceof CalendarMutationError && calendarTransitionAuthorityDenied(cause)) {
         this.notify(() => this.options.onAuthorityLost()); this.retire(); return;
       }
-      if (!known) this.publish({ phase: 'unknown', rejectionCode: null, error: 'The appointment change may have been accepted. Reconcile this original request; do not submit it again.' });
+      if (!known) this.publish({ phase: 'unknown', rejectionCode: null, error: 'The calendar change may have been accepted. Reconcile this original request; do not submit it again.' });
       else {
         const conflict = cause.code === 'CALENDAR_REVISION_CONFLICT' || cause.code === 'CALENDAR_TRANSITION_INVALID';
         const rejectionCode = ['CALENDAR_BOOKING_CONFLICT', 'CALENDAR_OVERRIDE_STALE', 'CALENDAR_OVERRIDE_NOT_ALLOWED', 'CALENDAR_POLICY_STALE', 'CALENDAR_REASON_REQUIRED'].includes(cause.code ?? '')
           ? cause.code as CalendarDraftMutationSnapshot['rejectionCode'] : null;
         this.publish({ phase: conflict ? 'conflict' : 'editing', request: null, rejectionCode,
-          error: conflict ? 'The appointment changed. Your draft is preserved without rebasing. Close and review current details.'
-            : rejectionCode === 'CALENDAR_BOOKING_CONFLICT' ? 'The submitted appointment conflicts with the schedule. Your draft is preserved; this does not mean an exception is available.'
+          error: conflict ? 'The calendar record changed. Your draft is preserved without rebasing. Close and review current details.'
+            : rejectionCode === 'CALENDAR_BOOKING_CONFLICT' ? 'The change conflicts with the schedule. Your draft is preserved; this does not mean an exception is available.'
               : rejectionCode === 'CALENDAR_OVERRIDE_STALE' || rejectionCode === 'CALENDAR_OVERRIDE_NOT_ALLOWED'
                 ? 'The reviewed exception could not be admitted. Your draft is preserved; review current availability explicitly before another request.'
-                : 'The appointment change was not accepted. Your draft is preserved; review current resources, catalogs and participants before retrying.' });
+                : rejectionCode === 'CALENDAR_REASON_REQUIRED' ? 'The current policy requires a reason.'
+                  : rejectionCode === 'CALENDAR_POLICY_STALE' ? 'The policy changed. Close and review the current rules.'
+                    : 'The calendar change was not accepted. Your draft is preserved; review the fields and current policy before retrying.' });
       }
     } finally { this.pending = false; if (this.current(context)) { this.publish({ busy: false }); this.notify(() => context.setBusy(false)); } }
   }

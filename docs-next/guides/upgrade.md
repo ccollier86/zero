@@ -58,15 +58,12 @@ retained in 2.11.1. Use the [Scheduler](../backend/scheduler/index.md),
 configuration prerequisites. An update does not enable an optional service or
 change the app's tenancy, data layout, themes or routes.
 
-The full appointment Calendar backend is not included in those archives.
-Read [normal-project availability](../backend/calendar/configuration.md#availability-in-normal-projects)
-before enabling it. The feature branch has one-off persistence and connected
-controls, but full series/coverage, booking, delivery, management and release
-acceptance remain required. A local UI demo or source/MEMORY result does not
-authorize installing that branch into a real application. When a complete
-qualified release is selected, follow the same guide's
-[existing-project checklist](../backend/calendar/configuration.md#existing-project-checklist),
-with the exact archive identity and separately approved application rollout.
+The original foundation and component-only packages do not include managed
+Calendar. To [add scheduling](./calendar.md), verify package exports, decide
+between core and managed before creating the first resource, and follow the
+[existing-project checklist](../backend/calendar/configuration.md#existing-project-checklist).
+Preparing an existing Calendar file is explicit, separate from a package update.
+Keep the application rollout and recovery rehearsal separate from framework qualification.
 
 ### Denied server-table reads in 2.10.1
 

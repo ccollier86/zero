@@ -123,7 +123,7 @@ export function parseCalendarReceipt(row: CalendarReceiptRow): CalendarCommandRe
   try {
     const r = calendarRecord(JSON.parse(row.result_json), ['requestId', 'operation', 'id', 'revision', 'changed']);
     const operations = { resource: ['resource.created', 'resource.grant-changed', 'resource.availability-changed', 'resource.locations-changed', 'resource.types-changed', 'resource.availability-policy-changed', 'resource.location-policy-changed', 'resource.override-grant-changed'],
-      appointment: ['appointment.created', 'appointment.rescheduled', 'appointment.updated', 'appointment.cancelled', 'appointment.transitioned', 'appointment.participants-changed'], block: ['block.created', 'block.rescheduled', 'block.cancelled'],
+      appointment: ['appointment.created', 'appointment.rescheduled', 'appointment.updated', 'appointment.cancelled', 'appointment.transitioned', 'appointment.clinical-changed', 'appointment.participants-changed'], block: ['block.created', 'block.rescheduled', 'block.cancelled'],
       hold: ['hold.acquired', 'hold.released'], location: ['location.created', 'location.updated'], type: ['type.created', 'type.updated'], lifecycle: ['lifecycle.policy-changed'] };
     if (r.requestId !== row.request_id || r.id !== row.target_id || typeof r.changed !== 'boolean'
       || !operations[row.target_kind]?.includes(r.operation as string)

@@ -8,6 +8,10 @@ export function calendarOverrideGrantStream(calendar: ScopedCalendar, id: string
   return calendarSnapshotStream({ read: options => calendar.overrides.grants.get(id, userId, options),
     watch: (listener, options) => calendar.overrides.grants.watch(id, userId, listener, options) }, signal);
 }
+export function calendarResourceGrantsStream(calendar: ScopedCalendar, id: string, userId: string, signal: AbortSignal): ReadableStream<Uint8Array> {
+  return calendarSnapshotStream({ read: options => calendar.resources.getGrants(id, userId, options),
+    watch: (listener, options) => calendar.resources.watchGrants(id, userId, listener, options) }, signal);
+}
 export function calendarParticipantDirectoryStream(calendar: ScopedCalendar, query: CalendarParticipantDirectoryQuery, signal: AbortSignal): ReadableStream<Uint8Array> {
   return calendarSnapshotStream({ read: options => calendar.participants.directory(query, options),
     watch: (listener, options) => calendar.participants.watchDirectory(query, listener, options) }, signal);

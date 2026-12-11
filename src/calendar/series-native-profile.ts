@@ -3,11 +3,12 @@
 import { CalendarError } from './error';
 import { CALENDAR_SERIES_SELECTED_PROJECTION_ROW_LIMIT, CALENDAR_SERIES_LEGACY_PROJECTION_ROW_LIMIT } from './series-projection-budgets';
 
-type CalendarSeriesHorizonRecoveryProfile = 'horizon-recovery-v1' | 'horizon-settlement-v1' | 'horizon-redrive-v1';
+type CalendarSeriesHorizonRecoveryProfile = 'horizon-recovery-v1' | 'horizon-settlement-v1' | 'horizon-redrive-v1' | 'managed-v1';
 type CalendarSeriesHorizonCutoffProfile = 'horizon-cutoff-v1' | CalendarSeriesHorizonRecoveryProfile;
 export type CalendarSeriesHorizonProfile = 'horizon-enrollment-v1' | CalendarSeriesHorizonCutoffProfile;
 export type CalendarSeriesNativeProfile = 'materialization-v1' | 'selected-children-v1' | 'single-child-edits-v1' | 'adopted-child-edits-v1' | 'forward-child-append-v1' | CalendarSeriesHorizonProfile;
 const PROFILES = Object.freeze({
+  'managed-v1': Object.freeze({ id: 'managed-v1', realmVersion: '33', actorEntrypoint: 'managed-actor-entry.ts', actorFlag: '--zero-calendar-managed-actor', projectionRowLimit: CALENDAR_SERIES_SELECTED_PROJECTION_ROW_LIMIT }),
   'materialization-v1': Object.freeze({ id: 'materialization-v1', realmVersion: '21', actorEntrypoint: 'series-actor-entry.ts', actorFlag: '--zero-calendar-series-actor', projectionRowLimit: CALENDAR_SERIES_LEGACY_PROJECTION_ROW_LIMIT }),
   'selected-children-v1': Object.freeze({ id: 'selected-children-v1', realmVersion: '22', actorEntrypoint: 'series-children-actor-entry.ts', actorFlag: '--zero-calendar-series-children-actor', projectionRowLimit: CALENDAR_SERIES_SELECTED_PROJECTION_ROW_LIMIT }),
   'single-child-edits-v1': Object.freeze({ id: 'single-child-edits-v1', realmVersion: '23', actorEntrypoint: 'series-child-edit-actor-entry.ts', actorFlag: '--zero-calendar-series-child-edit-actor', projectionRowLimit: CALENDAR_SERIES_SELECTED_PROJECTION_ROW_LIMIT }),
@@ -37,6 +38,6 @@ export function isCalendarSeriesHorizonRecoveryProfile(profile: unknown): profil
   return profile === 'horizon-recovery-v1' || isCalendarSeriesHorizonSettlementProfile(profile);
 }
 
-export function isCalendarSeriesHorizonSettlementProfile(profile: unknown): profile is 'horizon-settlement-v1' | 'horizon-redrive-v1' {
-  return profile === 'horizon-settlement-v1' || profile === 'horizon-redrive-v1';
+export function isCalendarSeriesHorizonSettlementProfile(profile: unknown): profile is 'horizon-settlement-v1' | 'horizon-redrive-v1' | 'managed-v1' {
+  return profile === 'managed-v1' || profile === 'horizon-settlement-v1' || profile === 'horizon-redrive-v1';
 }

@@ -1,4 +1,4 @@
-/** Private observation-only source protocol. These plain contracts confer no owner, Jobs or effect authority. */
+/** Native Calendar source protocol. These plain contracts confer no owner, Jobs or effect authority. */
 import type { DatabaseWriteCommandContext } from '../databases/database-realm';
 import type { Row } from '../sync/types';
 import { jobSourceId, jobSourceScheduleId, normalizeJobSourceContract, type JobSourceContract, type JobSourceRegistration, type JobSourceScheduleReceipt } from '../jobs/source-model';
@@ -8,12 +8,16 @@ import { calendarHash, calendarInteger, calendarJson, calendarKey, calendarRecor
 import type { CalendarActor, CalendarCommandReceipt } from './contracts';
 import type { CalendarAppointmentRow } from './realm-model';
 import { effectiveCalendarAppointmentStatus, isCalendarLifecycleTerminal } from './lifecycle-model';
+import { calendarCurrentAppointmentParticipants } from './participant-bindings';
+import { captureCalendarNativeReminderEffectOnWriter, calendarNativeReminderJobsCreateKey } from './integration-native-reminder-effect';
 
 export const CALENDAR_INTEGRATION_COMMANDS = ['calendar.integration.policy.install', 'calendar.integration.policy.activate', 'calendar.integration.policy.retire',
   'calendar.integration.claim', 'calendar.integration.ack', 'calendar.integration.defer', 'calendar.integration.suppress',
-  'calendar.integration.effect.admit', 'calendar.integration.effect.settle', 'calendar.integration.control.prepare', 'calendar.integration.control.ack', 'calendar.integration.control.fail'] as const;
+  'calendar.integration.effect.admit', 'calendar.integration.effect.settle', 'calendar.integration.control.prepare', 'calendar.integration.control.ack', 'calendar.integration.control.fail',
+  'calendar.reminder.admit', 'calendar.reminder.settle', 'calendar.reminder.defer', 'calendar.reminder.emailRecord'] as const;
 export const CALENDAR_INTEGRATION_QUERIES = ['calendar.integration.policy', 'calendar.integration.policies', 'calendar.integration.intent',
-  'calendar.integration.pending', 'calendar.integration.effect', 'calendar.integration.control', 'calendar.integration.controls', 'calendar.integration.controlEvidence', 'calendar.integration.nextWake', 'calendar.integration.inspection'] as const;
+  'calendar.integration.pending', 'calendar.integration.effect', 'calendar.integration.control', 'calendar.integration.controls', 'calendar.integration.controlEvidence', 'calendar.integration.nextWake', 'calendar.integration.inspection',
+  'calendar.reminder.effect', 'calendar.reminder.pending', 'calendar.reminder.emailReceipt'] as const;
 export const CALENDAR_INTEGRATION_LIMITS = Object.freeze({ rules: 8, policies: 10_000, intents: 100_000, page: 100, leaseMs: 60_000, horizonMs: 31 * 86_400_000 });
 /** Jobs' once parser deliberately admits four-digit UTC years, unlike calendar display instants. */
 export const CALENDAR_INTEGRATION_MAX_DUE_MS = 253_402_300_799_999;
@@ -21,7 +25,9 @@ export const CALENDAR_INTEGRATION_CODES = ['JOBS_CAPACITY', 'JOBS_OUTCOME_UNKNOW
   'JOBS_DEFINITION_UNAVAILABLE', 'JOBS_AUTHORITY_RETIRED', 'CALENDAR_NOT_READY', 'INTEGRATION_RETRY'] as const;
 export type CalendarIntegrationCode = typeof CALENDAR_INTEGRATION_CODES[number];
 export interface CalendarIntegrationPolicySpec {
-  readonly ruleId: string; readonly ruleVersion: string; readonly adapter: 'observation-v1'; readonly source: JobSourceContract;
+  readonly ruleId: string; readonly ruleVersion: string; readonly adapter: 'observation-v1' | 'native-reminder-v1'; readonly source: JobSourceContract;
+  readonly recipientPolicyHash?: string;
+  readonly channel?: 'email';
   readonly dueOffsetMs: number; readonly maxLatenessMs: number;
 }
 export interface CalendarIntegrationPolicyView {
@@ -31,9 +37,10 @@ export interface CalendarIntegrationPolicyView {
 export interface CalendarIntegrationObservationInput {
   readonly kind: 'calendar-observation-v1'; readonly intentId: string; readonly appointmentRevision: number; readonly policyEpoch: number;
 }
+export interface CalendarReminderInput extends Omit<CalendarIntegrationObservationInput, 'kind'> { readonly kind: 'calendar-reminder-v1' }
 export interface CalendarIntegrationIntentView {
   readonly id: string; readonly ruleId: string; readonly policyEpoch: number; readonly appointmentId: string; readonly appointmentRevision: number;
-  readonly createKey: string; readonly cancelKey: string; readonly input: CalendarIntegrationObservationInput; readonly at: string;
+  readonly createKey: string; readonly cancelKey: string; readonly input: CalendarIntegrationObservationInput | CalendarReminderInput; readonly at: string;
   readonly maxLatenessMs: number; readonly initiatedBy: string; readonly policy: CalendarIntegrationPolicySpec;
   readonly registration: JobSourceRegistration | null; readonly eligibility: 'current' | 'superseded' | 'retired' | 'expired';
   readonly state: 'pending' | 'unknown' | 'blocked' | 'accepted' | 'cancelled' | 'suppressed';
@@ -58,12 +65,17 @@ export function assertIntegrationOwner(context: DatabaseWriteCommandContext, own
   if (!row || row.scope_id !== owner.scopeId || row.owner_id !== owner.expectedOwnerId) throw new CalendarError('CALENDAR_STATE_INVALID');
 }
 export function integrationPolicy(input: unknown): CalendarIntegrationPolicySpec {
-  const r = calendarRecord(input, ['ruleId', 'ruleVersion', 'adapter', 'source', 'dueOffsetMs', 'maxLatenessMs']);
-  if (r.adapter !== 'observation-v1') throw new CalendarError('CALENDAR_INPUT_INVALID');
+  const r = calendarRecord(input, ['ruleId', 'ruleVersion', 'adapter', 'source', 'dueOffsetMs', 'maxLatenessMs', 'recipientPolicyHash', 'channel']);
+  if (r.adapter !== 'observation-v1' && r.adapter !== 'native-reminder-v1') throw new CalendarError('CALENDAR_INPUT_INVALID');
+  const reminder = r.adapter === 'native-reminder-v1';
+  if (Object.hasOwn(r, 'channel') && (!reminder || r.channel !== 'email')) throw new CalendarError('CALENDAR_INPUT_INVALID');
+  if (reminder ? typeof r.recipientPolicyHash !== 'string' || !/^[a-f0-9]{64}$/.test(r.recipientPolicyHash)
+    : Object.hasOwn(r, 'recipientPolicyHash')) throw new CalendarError('CALENDAR_INPUT_INVALID');
   let source: JobSourceContract;
   try { source = normalizeJobSourceContract(r.source); } catch { throw new CalendarError('CALENDAR_INPUT_INVALID'); }
-  return { ruleId: calendarKey(r.ruleId, 64), ruleVersion: calendarKey(r.ruleVersion, 64), adapter: 'observation-v1', source,
-    dueOffsetMs: calendarInteger(r.dueOffsetMs, -CALENDAR_INTEGRATION_LIMITS.horizonMs, CALENDAR_INTEGRATION_LIMITS.horizonMs),
+  return { ruleId: calendarKey(r.ruleId, 64), ruleVersion: calendarKey(r.ruleVersion, 64), adapter: r.adapter, source,
+    ...(reminder ? { recipientPolicyHash: String(r.recipientPolicyHash) } : {}), ...(r.channel === 'email' ? { channel: 'email' as const } : {}),
+    dueOffsetMs: calendarInteger(r.dueOffsetMs, -CALENDAR_INTEGRATION_LIMITS.horizonMs, reminder ? 0 : CALENDAR_INTEGRATION_LIMITS.horizonMs),
     maxLatenessMs: calendarInteger(r.maxLatenessMs, 0, CALENDAR_INTEGRATION_LIMITS.horizonMs) };
 }
 export function integrationRegistration(input: unknown, policy: CalendarIntegrationPolicySpec): JobSourceRegistration {
@@ -120,7 +132,7 @@ export function integrationInputRecord(input: unknown, fields: readonly string[]
 }
 
 /** Called only after the ordinary receipt/effect seal, within the same canonical writer transaction. */
-export function recordCalendarIntegrationMutation(context: DatabaseWriteCommandContext, actor: CalendarActor, result: CalendarCommandReceipt, sourceEffectId: string): void {
+export function recordCalendarIntegrationMutation(context: DatabaseWriteCommandContext, actor: Pick<CalendarActor, 'scopeId' | 'userId'>, result: CalendarCommandReceipt, sourceEffectId: string): void {
   if (!result.changed || !result.operation.startsWith('appointment.')) return;
   const policies = context.db.find('_calendar_integration_policy_current', { filters: [{ type: 'field', field: 'scope_id', operator: 'eq', value: actor.scopeId }], limit: CALENDAR_INTEGRATION_LIMITS.rules + 1 }) as IntegrationCurrentRow[];
   // No installed policy means no integration. A missing 010 table is not silently treated as disabled.
@@ -141,14 +153,28 @@ export function recordCalendarIntegrationMutation(context: DatabaseWriteCommandC
     if (current.state === 'retired') continue;
     const history = context.db.get('_calendar_integration_policy_history', current.policy_id) as IntegrationPolicyRow | null;
     if (!history) throw new CalendarError('CALENDAR_STATE_INVALID');
-    const { policy } = integrationPolicyView(history, current);
-    const id = calendarHash(['calendar-integration-v1', actor.scopeId, ownerId, current.rule_id, current.epoch, sourceEffectId, result.revision]);
+    const { policy, registration } = integrationPolicyView(history, current);
+    const reminder = policy.adapter === 'native-reminder-v1' ? captureCalendarNativeReminderEffectOnWriter(context, {
+      scopeId: actor.scopeId, ownerId,
+      assertCurrent: () => assertIntegrationOwner(context, { scopeId: actor.scopeId, expectedOwnerId: ownerId }),
+      assertCaptureCurrent(intent) {
+        if (history.id !== current.policy_id || current.epoch !== history.epoch || current.rule_id !== intent.rule.id
+          || history.scope_id !== actor.scopeId || intent.sourceEffectId !== sourceEffectId || intent.appointmentRevision !== result.revision
+          || intent.appointmentId !== result.id || intent.rule.policyHash !== history.source_policy_hash) throw new CalendarError('CALENDAR_STATE_INVALID');
+      },
+    }, { sourceEffectId, appointmentId: result.id, appointmentRevision: result.revision,
+      candidateUserIds: calendarCurrentAppointmentParticipants(context, actor.scopeId, result.id).map(ref => ref.userId),
+      rule: { id: policy.ruleId, version: policy.ruleVersion, epoch: current.epoch, source: policy.source.identity,
+        ...(policy.channel === 'email' ? { channel: policy.channel } : {}),
+        sourceGeneration: registration?.generation ?? null, policyHash: calendarHash(policy.source), workflowHash: calendarHash(policy.source.workflow),
+        dueOffsetMs: policy.dueOffsetMs, maxLatenessMs: policy.maxLatenessMs } }) : null;
+    const id = reminder?.intentId ?? calendarHash(['calendar-integration-v1', actor.scopeId, ownerId, current.rule_id, current.epoch, sourceEffectId, result.revision]);
     const due = calendarInteger(appointment.start_ms + policy.dueOffsetMs, 0, CALENDAR_INTEGRATION_MAX_DUE_MS), expires = integrationTime(due + policy.maxLatenessMs);
-    const input: CalendarIntegrationObservationInput = { kind: 'calendar-observation-v1', intentId: id, appointmentRevision: result.revision, policyEpoch: current.epoch };
+    const input = { kind: reminder ? 'calendar-reminder-v1' : 'calendar-observation-v1', intentId: id, appointmentRevision: result.revision, policyEpoch: current.epoch };
     integrationBudget(context, 'integrationIntents', CALENDAR_INTEGRATION_LIMITS.intents);
     context.db.createStrict('_calendar_integration_intents', { id, scope_id: actor.scopeId, owner_id: ownerId, policy_id: history.id, rule_id: current.rule_id,
       policy_epoch: current.epoch, source_effect_id: sourceEffectId, appointment_id: result.id, appointment_revision: result.revision,
-      create_key: 'cal-create:' + id, cancel_key: 'cal-cancel:' + id, input_json: calendarJson(input), due_ms: due, expires_ms: expires, initiated_by: actor.userId });
+      create_key: reminder ? calendarNativeReminderJobsCreateKey(id) : 'cal-create:' + id, cancel_key: 'cal-cancel:' + id, input_json: calendarJson(input), due_ms: due, expires_ms: expires, initiated_by: actor.userId });
     context.db.createStrict('_calendar_integration_dispatch', { id, scope_id: actor.scopeId, rule_id: current.rule_id, policy_epoch: current.epoch, appointment_id: result.id, appointment_revision: result.revision,
       eligibility: 'current', state: 'pending', claim_nonce: null, claim_generation: 0, claim_until_ms: null, claim_previous_attempted: 0,
       create_attempted: 0, next_attempt_ms: nextAttempt, blocked_code: null });

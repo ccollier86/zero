@@ -4,7 +4,8 @@ import type { CalendarCommandReceipt, CalendarLocationPage } from './contracts';
 import { CalendarService, type CalendarServiceBroker } from './service';
 import { eventuallyCalendar, memoryCalendarServiceFixture } from './test-support/memory-service-fixture';
 
-const interval = { startAt: '2026-12-01T10:00:00.000Z', endAt: '2026-12-01T10:30:00.000Z', timeZone: 'UTC' };
+const futureDay = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+const interval = { startAt: futureDay + 'T10:00:00.000Z', endAt: futureDay + 'T10:30:00.000Z', timeZone: 'UTC' };
 test('visit locations require explicit book/manage authorization for every resource and return only common active assignments', async () => {
   const f = memoryCalendarServiceFixture(), manager = f.session('manager', { manager: true }), owner = f.session('owner'), reader = f.session('reader');
   try {
@@ -43,7 +44,7 @@ test('visits survive facade create/hold/confirmation/reschedule without inferred
     const made = await manager.api.appointments.create({ ...interval, resourceIds, title: 'Visit', visit }, { idempotencyKey: 'appointment' });
     const expected = { ...visit, location: { ...visit.location, label: 'Retained visit', region: 'US.NY' } };
     expect((await manager.api.appointments.get(made.id)).visit).toEqual(expected);
-    const moved = { startAt: '2026-12-01T11:00:00.000Z', endAt: '2026-12-01T11:30:00.000Z', timeZone: 'UTC', bufferBeforeMinutes: 0, bufferAfterMinutes: 0 };
+    const moved = { startAt: futureDay + 'T11:00:00.000Z', endAt: futureDay + 'T11:30:00.000Z', timeZone: 'UTC', bufferBeforeMinutes: 0, bufferAfterMinutes: 0 };
     await manager.api.appointments.reschedule(made.id, moved, { idempotencyKey: 'move', expectedRevision: 1 });
     expect((await manager.api.appointments.get(made.id)).visit).toEqual(expected);
     await manager.api.appointments.reschedule(made.id, { ...moved, visit: null }, { idempotencyKey: 'clear', expectedRevision: 2 });

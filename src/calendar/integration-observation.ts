@@ -5,8 +5,8 @@ import { jobSourcePrincipal, jobSourceId, jobSourceScheduleId } from '../jobs/so
 import type { SourceJobs } from '../jobs/source-service';
 import type { StepContext, WorkflowInstanceRecord } from '../workflows/types';
 import { CalendarError } from './error';
-import { normalizeCalendarObservationInput as observationInput } from './integration-catalog';
-import type { CalendarIntegrationEffectView, CalendarIntegrationIntentView, CalendarIntegrationObservationInput } from './integration-model';
+import { normalizeCalendarObservationInput, normalizeCalendarReminderInput } from './integration-catalog';
+import type { CalendarIntegrationEffectView, CalendarIntegrationIntentView, CalendarIntegrationPolicySpec } from './integration-model';
 import type { CalendarIntegrationOwner } from './integration-runtime';
 import { calendarHash, calendarInteger, calendarJson, calendarKey } from './validation';
 
@@ -24,12 +24,10 @@ export interface CalendarIntegrationObservationDependencies {
 }
 export interface CalendarIntegrationObservationResult { readonly intentId: string; readonly state: 'observed' | 'admitted' }
 
-/** Register only behind a fixed native activity with its sealed context. A historical
- * admission can be inspected, but cannot authorize a second effect. Even though an
- * observation has no external side effect, it exercises the same cutoff discipline.
- */
-export async function observeCalendarIntegration(deps: CalendarIntegrationObservationDependencies,
-  context: StepContext): Promise<CalendarIntegrationObservationResult> {
+/** Shared execution proof. No effect authority is inferred from Jobs acceptance
+ * alone, an activity name, or a system principal in the correct scope. */
+export async function verifyCalendarExecution(deps: CalendarIntegrationObservationDependencies,
+  context: StepContext, adapter: CalendarIntegrationPolicySpec['adapter']) {
   const identity = context.execution;
   if (identity.kind !== 'system' || identity.legacyCompatibility || !(context.signal instanceof AbortSignal)) throw new CalendarError('CALENDAR_FORBIDDEN');
   const expectedScope = serviceDataScopeKey(deps.owner.scope);
@@ -37,25 +35,26 @@ export async function observeCalendarIntegration(deps: CalendarIntegrationObserv
     : expectedScope !== 'tenant:' + identity.tenantId || identity.scopeId !== identity.tenantId) throw new CalendarError('CALENDAR_FORBIDDEN');
   const guard = () => { deps.owner.assertCurrent(); context.signal!.throwIfAborted(); context.assertCurrentAuthority(); };
   guard();
-  const input = observationInput(context.input), workflowInput = observationInput(context.workflowInput);
+  const parse = adapter === 'observation-v1' ? normalizeCalendarObservationInput : normalizeCalendarReminderInput;
+  const input = parse(context.input), workflowInput = parse(context.workflowInput);
   if (calendarJson(input) !== calendarJson(workflowInput)) throw new CalendarError('CALENDAR_FORBIDDEN');
   const intent = await deps.owner.read<CalendarIntegrationIntentView | null>('calendar.integration.intent', { id: input.intentId },
     { signal: context.signal, assertCurrent: guard });
   guard();
   if (!intent || !intent.registration || identity.principal !== jobSourcePrincipal(jobSourceId(intent.policy.source.identity))
-    || calendarJson(input) !== calendarJson(intent.input) || intent.policy.adapter !== 'observation-v1') throw new CalendarError('CALENDAR_FORBIDDEN');
-  const prior = await deps.owner.read<CalendarIntegrationEffectView | null>('calendar.integration.effect', { id: input.intentId },
-    { signal: context.signal, assertCurrent: guard });
+    || calendarJson(input) !== calendarJson(intent.input) || intent.policy.adapter !== adapter) throw new CalendarError('CALENDAR_FORBIDDEN');
+  const prior = adapter === 'observation-v1' ? await deps.owner.read<CalendarIntegrationEffectView | null>('calendar.integration.effect', { id: input.intentId },
+    { signal: context.signal, assertCurrent: guard }) : null;
   guard();
-  const admissionGuard = () => { guard(); if (!prior) deps.assertAdmissionCurrent?.(); };
+  const admissionGuard = () => { guard(); if (adapter === 'observation-v1' && !prior) deps.assertAdmissionCurrent?.(); };
   admissionGuard();
   const instance = deps.inspect(calendarKey(context.instanceId), deps.owner.scope), pin = intent.policy.source.workflow;
   if (!instance || instance.instance_id !== context.instanceId || instance.tenant_id !== identity.tenantId
     || instance.name !== pin.name || instance.definition_id !== pin.definitionId || instance.definition_version !== pin.version
     || instance.definition_version_id !== pin.versionId || instance.graph_fingerprint !== pin.fingerprint
     || instance.status !== 'running' || instance.input === null) throw new CalendarError('CALENDAR_FORBIDDEN');
-  let retainedInput: CalendarIntegrationObservationInput;
-  try { retainedInput = observationInput(JSON.parse(instance.input)); } catch { throw new CalendarError('CALENDAR_STATE_INVALID'); }
+  let retainedInput: typeof input;
+  try { retainedInput = parse(JSON.parse(instance.input)); } catch { throw new CalendarError('CALENDAR_STATE_INVALID'); }
   if (calendarJson(retainedInput) !== calendarJson(input)) throw new CalendarError('CALENDAR_FORBIDDEN');
   const scheduleId = jobSourceScheduleId(intent.policy.source.identity, intent.createKey);
   const evidence = await deps.executions.get(scheduleId, { generation: 1, scheduledAt: Date.parse(intent.at) });
@@ -64,6 +63,13 @@ export async function observeCalendarIntegration(deps: CalendarIntegrationObserv
     || evidence.scheduledAt !== Date.parse(intent.at) || evidence.sourceId !== intent.registration.id
     || evidence.policyGeneration !== intent.registration.generation || evidence.policyHash !== intent.registration.policyHash
     || evidence.inputHash !== calendarHash(input) || calendarJson(evidence.workflow) !== calendarJson(pin)) throw new CalendarError('CALENDAR_FORBIDDEN');
+  admissionGuard();
+  return { intent, input, pin, scheduleId, evidence, guard, prior, admissionGuard, signal: context.signal };
+}
+
+export async function observeCalendarIntegration(deps: CalendarIntegrationObservationDependencies,
+  context: StepContext): Promise<CalendarIntegrationObservationResult> {
+  const { input, intent, pin, guard, prior, admissionGuard } = await verifyCalendarExecution(deps, context, 'observation-v1');
   admissionGuard();
   if (prior) return { intentId: input.intentId, state: prior.outcome === 'observed' ? 'observed' : 'admitted' };
   const now = () => calendarInteger((deps.now ?? Date.now)(), 0, 8_640_000_000_000_000);
