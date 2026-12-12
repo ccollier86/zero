@@ -704,6 +704,8 @@ export function resolveConfig(
     : inputAuth === false || inputAuth === undefined
       ? false
       : inputAuth;
+  // Validate the authored shape before defaults or a spread can turn it into a plain object.
+  if (originalAuth !== false) validateAuthObject(originalAuth);
   const authoredAuth: ResolvedConfig['auth'] = originalAuth === false ? false : withBlogProfileDefaults(originalAuth, config.blog);
   const auth = authoredAuth === false ? false : { ...authoredAuth,
     ...(authoredAuth.userAvatarReadPolicy === undefined ? {} : {
@@ -986,6 +988,17 @@ function registryHasDurableFunctions(
   return registry?.listFunctions().some(({ mode }) => mode === 'durable') ?? false;
 }
 
+function validateAuthObject(config: unknown): void {
+  if (
+    config === null
+    || typeof config !== 'object'
+    || Array.isArray(config)
+    || ![Object.prototype, null].includes(Object.getPrototypeOf(config))
+  ) {
+    throw new Error('[auth] Auth config must be an object.');
+  }
+}
+
 /** Validate behavior and app-only token fields before config reaches startup. */
 function validateAppAuthConfig(
   config: AuthBehaviorConfig & {
@@ -995,14 +1008,6 @@ function validateAppAuthConfig(
     userAvatarReadPolicy?: import('../../auth/auth-user-avatar-read-policy').AuthUserAvatarReadPolicy;
   },
 ): NormalizedAuthBehaviorConfig {
-  if (
-    config === null
-    || typeof config !== 'object'
-    || Array.isArray(config)
-    || ![Object.prototype, null].includes(Object.getPrototypeOf(config))
-  ) {
-    throw new Error('[auth] Auth config must be an object.');
-  }
   const {
     accessTokenTTL,
     refreshTokenTTL,

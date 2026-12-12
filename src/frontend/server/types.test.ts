@@ -241,11 +241,13 @@ describe('resolveConfig', () => {
       tables,
       auth: { tennacy: 'multi' } as never,
     })).toThrow('Auth config contains unsupported field "tennacy"');
-    expect(() => resolveConfig({
-      db: { mode: 'memory' },
-      tables,
-      auth: null as never,
-    })).toThrow('Auth config must be an object');
+    for (const invalid of [null, 0, '', [], new Date(0)]) {
+      expect(() => resolveConfig({
+        db: { mode: 'memory' },
+        tables,
+        auth: invalid as never,
+      })).toThrow('Auth config must be an object');
+    }
     expect(() => resolveConfig({
       db: { mode: 'memory' },
       tables,
