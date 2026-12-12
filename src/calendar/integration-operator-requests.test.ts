@@ -26,6 +26,29 @@ test('source request commits the exact actor-owned local cutoff and replays befo
   } finally { f.close(); }
 });
 
+test('a manager cutover after the worker scan stays due until preparation and then respects the original retry', () => {
+  const f = calendarOperatorRequestFixture(); try {
+    f.install(); expect(f.query('nextWake').nextWakeAt).toBeNull();
+    f.retire(); expect(f.query('nextWake').nextWakeAt).toBe(f.now);
+    f.settleRetirement(); expect(f.query('nextWake').nextWakeAt).toBeNull();
+    const { policy } = f.reactivate(), seq = f.db.currentSeq;
+    expect(f.query('nextWake').nextWakeAt).toBe(f.now);
+    expect(f.db.currentSeq).toBe(seq);
+    const previous = f.registration();
+    const control = f.integration('control.prepare', { ruleId: 'observe', epoch: policy.epoch, action: 'activate',
+      expectedRegistration: { ...previous, state: 'retired', revision: previous.revision + 1 } });
+    f.integration('control.fail', { id: control.id, now: f.now, retryAt: f.now + 700, code: 'JOBS_OUTCOME_UNKNOWN' });
+    expect(f.query('nextWake').nextWakeAt).toBe(f.now + 700);
+  } finally { f.close(); }
+});
+
+test('an operator retirement before any registration can go quiet', () => {
+  const f = calendarOperatorRequestFixture(); try {
+    f.install('observe', 'A', 0, false); f.retire();
+    expect(f.query('nextWake').nextWakeAt).toBeNull();
+  } finally { f.close(); }
+});
+
 test('current management, physical owner scope and original principal/user bind private receipts including replay', () => {
   const f = calendarOperatorRequestFixture({ scopeId: 'tenant:operator-test' }); try {
     f.install('observe', 'A', 0, false); const expected = f.selection(), result = f.retire();

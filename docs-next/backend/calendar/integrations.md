@@ -251,6 +251,13 @@ Jobs/control evidence. The receipt, local policy transition, usage charge and
 enabled semantic audit append share one source transaction. `001`–`014` closures,
 complete historical maps, accepted evidence and original native keys stay intact.
 
+If a manager changes a rule while a worker is finishing a pass, the next
+wake still includes unprepared activation or a requested retirement of a
+registered source. The worker verifies the selected epoch before acting.
+Pending Jobs controls retain their recorded retry time; a retired rule with
+no registration does not keep a worker polling. A local receipt is still
+not confirmation that Jobs has settled the change.
+
 Only explicitly installed policy epochs participate. Their fixed adapter, rule
 and semantic versions, physical source identity, exact Jobs definition, complete
 Torrent pin, due offset and maximum lateness are retained. Job input contains

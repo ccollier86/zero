@@ -61,6 +61,24 @@ export function listPendingCalendarIntegrations(context: DatabaseReadQueryContex
   return selectCalendarIntegrationQueue<{ id: string }>([expired, retired, ready], cursor ? calendarInteger(cursor.next_class, 0, 2) : 0, limit)
     .selected.map(row => intent(context, owner.scopeId, row.id, now));
 }
+/** An operator can commit after the turn's policy scan but before its next
+ * wake checkpoint. A new policy is already durable work, even before Jobs
+ * control preparation. Existing attempts own their backoff; settled controls
+ * (including rejection) must not turn into a busy loop. */
+function needsControl(context: DatabaseReadQueryContext, policy: IntegrationCurrentRow): boolean {
+  if (policy.state !== 'activating' && policy.state !== 'retired') return false;
+  const db = context.database, action = policy.state === 'retired' ? 'retire' : 'activate';
+  if (db.query('SELECT 1 FROM _calendar_integration_controls WHERE policy_id=? AND action=?').get(policy.policy_id, action)
+    || db.query('SELECT 1 FROM _calendar_integration_control_attempts WHERE scope_id=? AND rule_id=? AND result_id IS NULL LIMIT 1')
+      .get(policy.scope_id, policy.rule_id)) return false;
+  if (action === 'activate') return true;
+  // A capture-only retirement with no downstream registration needs no
+  // control. Pre-015 sources do not have the operator request table.
+  return !!db.query('SELECT 1 FROM _calendar_integration_registered_sources WHERE scope_id=? AND rule_id=?').get(policy.scope_id, policy.rule_id)
+    && !!db.query("SELECT 1 FROM _calendar_usage WHERE id='integrationOperatorRetirements'").get()
+    && !!db.query("SELECT 1 FROM _calendar_integration_operator_requests WHERE scope_id=? AND selected_policy_id=? AND action='retire' AND changed=1")
+      .get(policy.scope_id, policy.policy_id);
+}
 /** Exact source-local scheduler hint. Polling this query never claims work or advances fairness. */
 export function readCalendarIntegrationNextWake(context: DatabaseReadQueryContext, input: unknown): CalendarIntegrationNextWake {
   const { owner } = owned(context, input, []), now = integrationTime(calendarNow());
@@ -82,6 +100,7 @@ export function readCalendarIntegrationNextWake(context: DatabaseReadQueryContex
     .all(owner.scopeId, CALENDAR_INTEGRATION_LIMITS.rules + 1);
   if (policies.length > CALENDAR_INTEGRATION_LIMITS.rules) throw new CalendarError('CALENDAR_STATE_INVALID');
   for (const policy of policies) {
+    if (needsControl(context, policy)) include(now);
     // Only healthy acceptance bypasses its expiry marker when policy changes.
     // A cancellation retry has a blocked code and must retain its exact backoff.
     if (context.database.query<{ id: string }>(`SELECT id FROM _calendar_integration_dispatch WHERE scope_id=? AND rule_id=?

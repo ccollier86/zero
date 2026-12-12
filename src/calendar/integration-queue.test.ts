@@ -124,7 +124,7 @@ test('next wake exactly follows dispatch lease, backoff, exclusive expiry and ob
 
 test('next wake includes unresolved registration-control retries, excludes settled controls and remains bounded on policy-only state', () => {
   const f = fixture(); try {
-    f.install('A', 0, false); expect(f.query('nextWake')).toEqual({ nextWakeAt: null });
+    f.install('A', 0, false); expect(f.query('nextWake')).toEqual({ nextWakeAt: f.now });
     const control = f.integration('control.prepare', { ruleId: 'observe', epoch: 1, action: 'activate', expectedRegistration: null });
     expect(f.query('nextWake')).toEqual({ nextWakeAt: f.now });
     f.integration('control.fail', { id: control.id, now: f.now, retryAt: f.now + 700, code: 'JOBS_OUTCOME_UNKNOWN' });

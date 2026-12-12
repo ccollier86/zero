@@ -1011,7 +1011,8 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
         if (cell.hydrated.get(policy.ruleId) === key && !proof.pending) continue;
         controlRule = policy.ruleId;
         if (policy.state === 'retired') {
-          await cell.controller.retire(policy.ruleId); cell.hydrated.set(policy.ruleId, key); controlRule = null; continue;
+          await cell.controller.retire(policy.ruleId, { expected: calendarIntegrationPolicySelection(policy) });
+          cell.hydrated.set(policy.ruleId, key); controlRule = null; continue;
         }
         if (!this.rules.some(rule => rule.id === policy.ruleId)) {
           try { await cell.controller.reconcileRetained(policy.ruleId); }
@@ -1026,7 +1027,7 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
         }
         // Every pass checks pending original controls, not just initial startup.
         // A local retirement preserves policy.id, so cache state is essential.
-        const result = await cell.controller.activate(policy.ruleId); controlRule = null;
+        const result = await cell.controller.activate(policy.ruleId, { expected: calendarIntegrationPolicySelection(policy) }); controlRule = null;
         if (result.policy.state === 'active' && result.result?.state === 'accepted') cell.hydrated.set(policy.ruleId, 'active:' + result.policy.id);
         else pending = true;
       }
@@ -1044,7 +1045,7 @@ export class CalendarIntegrationCoordinator implements CalendarObservationExecut
         const policy = await cell.owner.read<CalendarIntegrationPolicyView | null>('calendar.integration.policy', { ruleId: rule.id });
         if (!policy || policy.state === 'retired' || cell.hydrated.get(rule.id) === 'active:' + policy.id) continue;
         controlRule = rule.id;
-        const result = await cell.controller.activate(rule.id); controlRule = null;
+        const result = await cell.controller.activate(rule.id, { expected: calendarIntegrationPolicySelection(policy) }); controlRule = null;
         if (result.policy.state === 'active' && result.result?.state === 'accepted') cell.hydrated.set(rule.id, 'active:' + result.policy.id);
       }
       dispatching = true; await cell.dispatcher.runBatch(); dispatching = false;
