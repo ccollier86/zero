@@ -5,7 +5,9 @@
  * renderer. The SDK owns auth transport mode and state-sync prerequisites.
  */
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import * as refreshProof from './auth-refresh-proof';
+import { syntheticKeys } from './auth-refresh.test-fixtures';
 import { AUTH_DISABLED_MESSAGE } from './auth-client';
 import { createClient, getClient, type InternalClient } from './sdk';
 import { SYNC_ACK_ERROR_CODES } from '../../sync/types';
@@ -409,63 +411,93 @@ describe('createClient auth configuration', () => {
     expect(todos.getAll()).toEqual({});
   });
 
-  for (const failure of ['server', 'network'] as const) {
-    test(`a live Sync ${failure} refresh failure masks cached rows but retains proof for explicit recovery`, async () => {
-      mockAuthFetch();
-      const healthyFetch = globalThis.fetch;
-      const errors: string[] = [];
-      let outage = false;
-      let refreshes = 0;
-      globalThis.fetch = ((input, init) => {
-        const url = String(input);
-        if (url.endsWith('/auth/refresh')) {
-          refreshes += 1;
-          if (outage) return failure === 'network'
-            ? Promise.reject(new Error('PRIVATE_TRANSPORT_DETAIL'))
-            : Promise.resolve(Response.json({ error: 'PRIVATE_TRANSPORT_DETAIL' }, { status: 503 }));
+  for (const signed of [true, false]) for (const failure of ['server', 'network'] as const) {
+    test(`live Sync ${failure} masks cached rows and ${signed ? 'recovers with signed proof' : 'never replays an unsigned refresh'}`, async () => {
+      const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+      const values = new Map<string, string>();
+      const keys = spyOn(refreshProof, 'browserRefreshKeyStore').mockReturnValue(signed ? syntheticKeys() : null);
+      let stopObserving: (() => void) | undefined;
+      try {
+        Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+          get length() { return values.size; },
+          clear: () => values.clear(),
+          key: index => [...values.keys()][index] ?? null,
+          getItem: key => values.get(key) ?? null,
+          removeItem: key => { values.delete(key); },
+          setItem: (key, value) => { values.set(key, value); },
+        } satisfies Storage });
+        mockAuthFetch();
+        const healthyFetch = globalThis.fetch;
+        const errors: string[] = [];
+        const attempts = new Set<string>();
+        let outage = false;
+        let refreshes = 0;
+        globalThis.fetch = ((input, init) => {
+          const url = String(input);
+          if (url.endsWith('/auth/refresh') || url.endsWith('/auth/refresh/v2')) {
+            refreshes += 1;
+            if (url.endsWith('/v2')) attempts.add(JSON.parse(String(init?.body)).attemptId);
+            if (outage) return failure === 'network'
+              ? Promise.reject(new Error('PRIVATE_TRANSPORT_DETAIL'))
+              : Promise.resolve(Response.json({ error: 'PRIVATE_TRANSPORT_DETAIL' }, { status: 503 }));
+            return Promise.resolve(Response.json({ accessToken: 'access-2', refreshToken: 'refresh-2' }));
+          }
+          if (url.endsWith('/auth/me')) return Promise.resolve(Response.json(SDK_AUTH_TEST_USER));
+          if (url.endsWith('/auth/authorization')) return Promise.resolve(outage
+            ? Response.json({}, { status: 503 })
+            : Response.json(sdkAuthorizationSnapshot()));
+          return healthyFetch(input, init);
+        }) as typeof fetch;
+        const client = createClient({
+          url: 'http://localhost:3000', tables, auth: true,
+          onError: (error) => { errors.push(error); },
+        }) as InternalClient;
+        await flushMicrotasks();
+        await client.login('alice', 'password');
+        stopObserving = client.subscribeAuthorization(() => {});
+        await client.refreshAuthorization();
+        const startingScope = client.auth!.authorizationScopeKey;
+        const collection = client.collection('todos');
+        collection.load([{ id: 'private', title: 'Previous authority' }]);
+        outage = true;
+        MockWebSocket.latest().close(4001, 'Sync read authority changed');
+        expect(collection.getAll()).toEqual({});
+        await waitForSdk(() => errors.length > 0 && client.auth!.sessionTransition.phase === 'idle'
+          && client.authorizationState.status === 'error');
+        expect(refreshes).toBe(signed ? 2 : 1);
+        expect(client.auth!.hasRecoverableSession).toBe(true);
+        expect(client.auth!.authorizationScopeKey).toBe(startingScope);
+        expect(client.isAuthenticated).toBe(true);
+        expect(client.authorizationState.status).toBe('error');
+        expect(isAuthorizationDataReady(
+          client._authorizationDataBoundary.revision,
+          client.authorizationState.status,
+          client.isAuthenticated,
+        )).toBe(false);
+        expect(errors).toEqual(['Auth failed (code 4001): Sync read authority changed']);
+        expect(errors.join(' ')).not.toContain('PRIVATE');
+        outage = false;
+        if (!signed) {
+          expect((await client.auth!.recoverSession()).kind).toBe('retryable');
+          expect(refreshes).toBe(1);
+          expect(attempts.size).toBe(0);
+          expect(collection.getAll()).toEqual({});
+          return;
         }
-        if (url.endsWith('/auth/me')) return Promise.resolve(Response.json(SDK_AUTH_TEST_USER));
-        if (url.endsWith('/auth/authorization')) return Promise.resolve(outage
-          ? Response.json({}, { status: 503 })
-          : Response.json(sdkAuthorizationSnapshot()));
-        return healthyFetch(input, init);
-      }) as typeof fetch;
-      const client = createClient({
-        url: 'http://localhost:3000', tables, auth: true,
-        onError: (error) => { errors.push(error); },
-      }) as InternalClient;
-      await flushMicrotasks();
-      await client.login('alice', 'password');
-      const stopObserving = client.subscribeAuthorization(() => {});
-      await client.refreshAuthorization();
-      const startingScope = client.auth!.authorizationScopeKey;
-      const collection = client.collection('todos');
-      collection.load([{ id: 'private', title: 'Previous authority' }]);
-      outage = true;
-      MockWebSocket.latest().close(4001, 'Sync read authority changed');
-      expect(collection.getAll()).toEqual({});
-      await waitForSdk(() => errors.length > 0 && client.auth!.sessionTransition.phase === 'idle'
-        && client.authorizationState.status === 'error');
-      expect(refreshes).toBe(1);
-      expect(client.auth!.hasRecoverableSession).toBe(true);
-      expect(client.auth!.authorizationScopeKey).toBe(startingScope);
-      expect(client.isAuthenticated).toBe(true);
-      expect(client.authorizationState.status).toBe('error');
-      expect(isAuthorizationDataReady(
-        client._authorizationDataBoundary.revision,
-        client.authorizationState.status,
-        client.isAuthenticated,
-      )).toBe(false);
-      expect(errors).toEqual(['Auth failed (code 4001): Sync read authority changed']);
-      expect(errors.join(' ')).not.toContain('PRIVATE');
-      outage = false;
-      expect(await client.auth!.recoverSession()).toEqual({ kind: 'authenticated' });
-      expect(client.auth!.authorizationScopeKey).toBe(startingScope);
-      expect(client.auth!.hasRecoverableSession).toBe(true);
-      expect(client.authorizationState.status).toBe('ready');
-      expect(collection.getAll()).toEqual({});
-      expect(JSON.parse(MockWebSocket.latest().sent[0]!)).toEqual({ type: 'sync.auth', token: 'access-2' });
-      stopObserving();
+        expect(await client.auth!.recoverSession()).toEqual({ kind: 'authenticated' });
+        expect(refreshes).toBe(3);
+        expect([...attempts]).toEqual([expect.any(String)]);
+        expect(client.auth!.authorizationScopeKey).toBe(startingScope);
+        expect(client.auth!.hasRecoverableSession).toBe(true);
+        expect(client.authorizationState.status).toBe('ready');
+        expect(collection.getAll()).toEqual({});
+        expect(JSON.parse(MockWebSocket.latest().sent[0]!)).toEqual({ type: 'sync.auth', token: 'access-2' });
+      } finally {
+        stopObserving?.();
+        keys.mockRestore();
+        if (storage) Object.defineProperty(globalThis, 'localStorage', storage);
+        else Reflect.deleteProperty(globalThis, 'localStorage');
+      }
     });
   }
 
