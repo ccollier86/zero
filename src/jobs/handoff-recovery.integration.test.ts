@@ -23,7 +23,7 @@ interface StartEvidence {
 interface Session { accessToken: string; refreshToken: string; user: { userId: string } }
 interface OccurrencePage { items: JobOccurrenceView[]; total: number }
 interface RetainedOccurrence {
-  id: string; state: string; lease_until: number | null; lease_generation: number;
+  id: string; state: string; lease_until: number | null; lease_generation: number; has_claim_nonce: number;
   workflow_id: string | null; receipt_json: string | null; terminal_status: string | null;
 }
 
@@ -129,7 +129,7 @@ test('cancelled jobs reconcile the real permanent handoff after creator revocati
     expect(result.status).toBe(200); return result.body;
   };
   const retainedOccurrences = (scheduleId: string) => readOnly(jobsPath, database => database.query(
-    'SELECT id,state,lease_until,lease_generation,workflow_id,receipt_json,terminal_status FROM _jobs_occurrences WHERE schedule_id=?',
+    'SELECT id,state,lease_until,lease_generation,lease_nonce IS NOT NULL AS has_claim_nonce,workflow_id,receipt_json,terminal_status FROM _jobs_occurrences WHERE schedule_id=?',
   ).all(scheduleId) as RetainedOccurrence[]);
   const permanentEvidence = (key: string) => readOnly(systemPath, database => ({
     actors: database.query('SELECT instance_id,name,definition_version FROM _workflow_actor_start_receipts WHERE idempotency_key=?').all(key),
@@ -177,7 +177,7 @@ test('cancelled jobs reconcile the real permanent handoff after creator revocati
     // No private rows, leases, clock values or receipts are inserted or rewritten.
     const pending = retainedOccurrences(accepted.body.id);
     expect(pending).toHaveLength(1);
-    expect(pending[0]).toMatchObject({ state: 'claimed', lease_generation: 1, workflow_id: null, receipt_json: null });
+    expect(pending[0]).toMatchObject({ state: 'claimed', lease_generation: 1, has_claim_nonce: 1, workflow_id: null, receipt_json: null });
     const leaseUntil = pending[0]!.lease_until;
     if (leaseUntil === null) throw new Error('Synthetic committed handoff did not retain its real claim lease.');
     const durable = permanentEvidence(original.key);
@@ -226,8 +226,10 @@ test('cancelled jobs reconcile the real permanent handoff after creator revocati
     expect(activityStarts).toEqual([{ instanceId: original.receipt.instanceId, userId: creator.user.userId }]);
     expect(enqueueCalls).toEqual({ initial: 1, restarted: 0, system: 0 });
     expect(permanentEvidence(original.key)).toEqual(durable);
+    // Receipt-first reconciliation consumes the original nonce. A second
+    // claim would waste a key and incorrectly advance the retained generation.
     expect(retainedOccurrences(accepted.body.id)).toEqual([{ ...pending[0]!, state: 'terminal', lease_until: null,
-      lease_generation: 2, workflow_id: original.receipt.instanceId, receipt_json: jobJson(original.receipt), terminal_status: 'completed' }]);
+      has_claim_nonce: 0, lease_generation: 1, workflow_id: original.receipt.instanceId, receipt_json: jobJson(original.receipt), terminal_status: 'completed' }]);
     await stop();
   } finally {
     const failures: unknown[] = [];

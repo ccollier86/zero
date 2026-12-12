@@ -32,8 +32,9 @@ receipt for the intended runtime and deployment topology. A version number alone
 is not deployment approval.
 The experimental [source-owned native integration](./source-owned-jobs.md) now
 extends this same runner without changing the request HTTP/SDK ownership model.
-It is feature-branch source, not automatic calendar reminders or selected release
-qualification.
+In 2.13.0, [managed Calendar](../../guides/calendar.md) uses this runner
+for recurring publication and optional reminders. Enabling Jobs alone neither
+activates Calendar nor sends a reminder.
 
 ## Responsibilities
 
@@ -292,16 +293,16 @@ external delivery has been undone. Inspect/control that actual run separately.
   1,000 schedules per owner, 100,000 permanent logical receipts, or 100,000
   occurrences. Capacity exhaustion is visible and does not recycle identities
   or delete receipts. This is not an indefinite high-frequency retention plan.
-  The unreleased source-owned extension separately counts live work across all
+  The source-owned extension separately counts live work across all
   generations: a source's 1,000-schedule limit is working occupancy, not a
   lifetime cap. Common file working accounting includes actor and source jobs;
   see [working versus retained capacity](./source-owned-jobs.md#capacity-evidence-and-upgrade).
 - Missing established files, changed roots and inconsistent retained ownership
   require explicit recovery, never empty replacement.
 
-### Branch-source finite capacity policy
+### Finite capacity policy
 
-The unreleased Calendar foundation adds optional typed `jobs.capacity` (also
+Zero 2.13.0 adds optional typed `jobs.capacity` (also
 `JobsCapacityConfig` from `@zero/framework/jobs`). Omission preserves finite
 history defaults; this is not an unlimited disk/receipt promise:
 
@@ -332,10 +333,8 @@ The `004` settlement projection and final native writer conserve transport and
 logical recovery reserve transactionally. Native aggregate inspection remains
 available under pressure. Exact source/transport replay remains evidence, not a
 new operation. See [native capacity](./source-owned-jobs.md#capacity-evidence-and-upgrade)
-for the versioned projection and legacy/hard-full limitations. This branch-source
-policy has MEMORY/type evidence only until a matching installed archive is
-qualified and selected; existing selected-package behavior must not be inferred
-from the examples.
+for the versioned projection and legacy/hard-full limitations. Rehearse
+capacity changes against a copy of the retained Jobs files before rollout.
 
 ## Live reads and logging
 

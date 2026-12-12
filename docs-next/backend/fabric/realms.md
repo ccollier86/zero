@@ -87,8 +87,8 @@ Async handlers and arbitrary returned prototypes fail admission/execution.
 
 ### Registered reads inside a command
 
-The Calendar integration branch adds `context.query(name, input)` to native
-command contexts. This is **not yet part of the selected 2.11.1 archive**. A
+Zero 2.13.0 adds `context.query(name, input)` to native
+command contexts. A
 canonical writer can invoke an existing named read against its exact current
 transaction, including its own uncommitted tracked changes, without obtaining
 raw SQL or another connection. For example:
@@ -127,7 +127,7 @@ Function code stays local; only names and serializable input cross IPC.
 
 ## Native historical table stages
 
-The Calendar integration branch adds an optional native `migrationTableStages`
+Zero 2.13.0 adds an optional native `migrationTableStages`
 contract for a specific legacy pattern: an unchanged historical migration creates
 indexes/triggers on tables supplied by its original runtime rather than creating
 those tables itself. Ordinary application migrations should continue to own their

@@ -12,12 +12,12 @@ maturity: experimental
 
 # Source-owned Jobs: native integration boundary
 
-[Scheduler](./index.md) · [Durable Jobs](./durable-jobs.md) · [Calendar plan](../../_work/calendar-integration-plan.md)
+[Scheduler](./index.md) · [Durable Jobs](./durable-jobs.md) · [Calendar setup](../../guides/calendar.md)
 
-This is implemented feature-branch source, not a selected release archive or a
-public application SDK. It adds a native source ownership/control family to the
+Zero 2.13.0 adds a native source ownership/control family to the
 existing Jobs service, runner and Torrent handoff. It does **not** enable calendar
-reminders, recurring appointments, provider sends or a second scheduling engine.
+reminders or recurring appointments by itself. Apps configure
+[managed Calendar](../calendar/configuration.md) instead of calling private Jobs APIs.
 The [calendar qualification record](../calendar/qualification.md) distinguishes
 memory evidence from physical process/deployment qualification.
 
@@ -95,12 +95,12 @@ Private source create/replace can also supply `expectedRegistration`. Original
 receipt replay precedes that fence; new admission must match its exact active
 ID/generation/revision/policy hash after waits and retain the same live binding
 at the final writer edge. This prevents delayed old work acquiring a newer epoch.
-See the [private calendar protocol](../calendar/integrations.md) for a concrete
-observation-only consumer, not an activated application adapter.
+See [Calendar integrations](../calendar/integrations.md) for the managed
+consumer and the distinction between observations and outbound reminders.
 
 ### Bounded recovery headroom
 
-The next branch-source pass keeps the existing 100,000 ordinary receipt budget
+Zero keeps the default 100,000 ordinary receipt budget
 and adds a **separate 21,024-receipt native source recovery allowance**:
 10,000 retained schedules + 10,000 source policy generations + 1,024 sources.
 Only source cancellation and retirement use that allowance. Registration,
@@ -193,8 +193,7 @@ create key, while all slices retain the same Calendar run, frontier and
 deadline. Before mutating Calendar, a slice proves its exact Jobs occurrence
 and pinned Torrent instance. A lost create response uses the original receipt
 barrier plus its retained input and timing; it does not invent a replacement
-run. This is branch-source and MEMORY evidence, not automatic Calendar
-activation or a new generic recurrence engine.
+run. See [recurring appointments](../calendar/recurrence.md) for the app API.
 
 The [private 026 planner](../calendar/qualification.md#indexed-discovery-and-durable-enrollment-private-026)
 now creates that first retained window from an indexed native publication.
@@ -270,13 +269,14 @@ still precedes new-key admission.
 
 The native runner checks the original sealed Torrent handoff before buying a new
 claim. Accepted original evidence may settle after lease expiry with exact claim
-CAS; it cannot authorize enqueue. Missing evidence remains unknown, not rollback.
+CAS; it cannot authorize enqueue. This clears the original nonce without
+incrementing the claim generation. Missing evidence remains unknown, not rollback.
 Legacy policy deficits freeze ordinary admission and remain visible. Genuine
 settlement may only preserve/reduce those deficits and cannot bypass the hard
 physical key ceiling. An already hard-full file cannot mint another key merely
 because its logical obligations shrink. Result compaction does not erase
-permanent identity tombstones. Larger bounded resident-owner hydration and real
-file/actor qualification remain Calendar production gates.
+permanent identity tombstones. Size the resident-owner budget for the application
+and test the configured limits against its retained files before rollout.
 
 Canonical schedule changes use the existing native logging source/outbox. Events
 distinguish source/policy generation and factual initiation without impersonating
@@ -339,15 +339,13 @@ use an independent bounded source-control pool; schedule operations retain their
 original per-schedule pool/order. A different key in the schedule pool would
 still deadlock when every schedule slot awaited attachment. Early drain keeps
 both evidence lanes available; final close joins both actual callback sets
-before persistence closes. The Calendar registry is now source/MEMORY checked;
-physical file/actor/deployment scalability qualification remains open.
+before persistence closes.
 
 The [private calendar protocol](../calendar/integrations.md) now implements
 bounded indexed dispatch beside immutable effect references, exact Jobs/Torrent
 proof and a source-local observation cutoff. It also has a closed workflow
-catalog, readiness seam and durable registration controller. These are internal
-source foundations, not enabled managed automation. Both cross-file crash
-boundaries still require physical qualification. No cross-file transaction or
+catalog, readiness check and durable registration controller. The managed
+profile composes these internally. No cross-file transaction or
 cancellation recall is promised by this bridge.
 
 Native calendar lifecycle must compose this capability with logging, prove its
@@ -365,8 +363,8 @@ Disabling a native feature without mounting it cannot persist an unobserved
 retirement. This first bridge supports an **explicit durable retire before
 disable** protocol and new-generation reactivation; it does not infer A → disabled
 → A from configuration equality. Automatic feature-manifest retirement is not
-implemented. Calendar automation must not be enabled until that lifecycle and its
-operational procedure are integrated and qualified.
+implemented. Follow [Manage rules](../calendar/integrations.md#manage-rules)
+and confirm downstream retirement before removing a configured rule.
 
 The subsequent source lifecycle now provides private Jobs `quiesce()` and
 `drain()` before final `close()`. Request/mutation intake retires separately from
@@ -381,11 +379,11 @@ unconfirmed work and apply containment, not replay or false rollback.
 Managed Jobs now prepares this dormant owner through Torrent's private
 before-recovery hook, then starts dispatch after recovery/publication. This is
 framework composition, not a provider bag or an application setup callback.
-The private calendar coordinator additionally supplies indexed source wakes and
-durable class fairness, but its public configuration/operator/capacity and
-physical qualification gates are still open.
+The Calendar coordinator additionally supplies indexed source wakes and
+durable class fairness. See [Calendar operations](../calendar/integrations.md)
+and [Jobs capacity](./durable-jobs.md#finite-capacity-policy).
 
-File-backed actors, kill/restart/disk-full behavior, native logging workers,
-bundled Linux/amd64 and exact-archive/updater checks remain release gates. Memory
-tests cannot qualify those boundaries. No app, live database or hosted calendar
-demo is changed by this source-only stage.
+Check [qualification](../calendar/qualification.md) for the file-backed
+actor, restart, browser and bundled-consumer exercises. Separately rehearse
+disk exhaustion, enabled logging workers and recovery on the target topology.
+Memory tests cannot qualify those boundaries.

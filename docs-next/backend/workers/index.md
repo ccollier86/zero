@@ -67,7 +67,7 @@ the [review and qualification record](../../_work/durable-jobs-and-workers-plan.
 before relying on a newer package. Cancellation still retains physical capacity
 until the actual callback/process settles, and a retired audit frame stays retired.
 
-The unreleased calendar-integration branch also adds native
+Zero 2.13.0 also adds native
 `WorkPool.drainPhysical()` after intake closure. `close()` retains its existing
 bounded grace and can reject with an unknown drain outcome. The separate barrier
 joins actual callback bodies without a timeout or database/authority access;
