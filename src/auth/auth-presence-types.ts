@@ -1,13 +1,12 @@
 /** Guardian presence configuration and public observations; presence never grants authority. */
-import type { ZeroAnimatedIconName } from '../components/animate-ui/icons/registry';
 
 export const AUTH_PRESENCE_TONES = ['success', 'warning', 'destructive', 'muted', 'primary'] as const;
 export type AuthPresenceTone = typeof AUTH_PRESENCE_TONES[number];
-/** Bounded semantic status icons, all supplied by Zero's existing icon registry. */
+/** The presentation contract checks these keys against Zero's icons without requiring JSX on the server. */
 export const AUTH_PRESENCE_ICON_KEYS = [
   'check', 'circle-check', 'clock', 'moon', 'pause', 'signal', 'radio', 'users',
   'message-circle', 'message-square', 'star', 'bell',
-] as const satisfies readonly ZeroAnimatedIconName[];
+] as const;
 export type AuthPresenceIcon = typeof AUTH_PRESENCE_ICON_KEYS[number];
 export const AUTH_PRESENCE_BUILTIN_KEYS = ['available', 'idle', 'away', 'busy', 'offline', 'on-call'] as const;
 export type AuthPresenceBuiltinStatus = typeof AUTH_PRESENCE_BUILTIN_KEYS[number];

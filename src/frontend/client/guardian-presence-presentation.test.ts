@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test';
+import { AUTH_PRESENCE_ICON_KEYS } from '../../auth/auth-presence-types';
+import { hasZeroAnimatedIcon, type ZeroAnimatedIconName } from '../../components/animate-ui/icons/registry';
 import { guardianAvatarPresence } from './guardian-presence-presentation';
 import { EMPTY_GUARDIAN_PRESENCE, type GuardianPresenceClientSnapshot } from './guardian-presence-client';
+
+test('every Guardian status icon belongs to the browser registry', () => {
+  const keys = AUTH_PRESENCE_ICON_KEYS satisfies readonly ZeroAnimatedIconName[];
+  for (const key of keys) expect(hasZeroAnimatedIcon(key)).toBe(true);
+});
 
 test('shared presentation requires fresh ready evidence and the actual catalog, not a cached online label', () => {
   const state: GuardianPresenceClientSnapshot = { ...EMPTY_GUARDIAN_PRESENCE, status: 'ready',
