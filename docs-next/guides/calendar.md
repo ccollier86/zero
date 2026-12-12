@@ -1,6 +1,6 @@
 ---
 id: zero.guides.calendar
-type: guide
+type: how-to
 audience: [developer, agent, operator]
 owner: calendar
 status: draft
@@ -12,7 +12,7 @@ maturity: experimental
 
 # Add scheduling to a Zero application
 
-[Start here](../start-here.md) · [Server API](../backend/calendar/facade.md) · [Staff UI](../frontend/calendar/connected-workspace.md) · [Visitor UI](../frontend/calendar/booking.md)
+[Guides](./index.md) · [Start here](../start-here.md) · [Server API](../backend/calendar/facade.md) · [Staff UI](../frontend/calendar/connected-workspace.md) · [Visitor UI](../frontend/calendar/booking.md)
 
 Use **Calendar** for people, rooms, equipment and appointments. A meeting
 belongs to a calendar, not to the cron scheduler. For a scheduled report or

@@ -14,7 +14,7 @@ modes: [single, multi, simple-RBAC, advanced-RBAC, single-topology, Fabric]
 
 # Stupify: move native recovery onto main
 
-[Upgrades](./upgrade.md) · [Guardian](../backend/guardian/sessions.md) ·
+[Guides](./index.md) · [Upgrades](./upgrade.md) · [Guardian](../backend/guardian/sessions.md) ·
 [Native issuer](../backend/guardian/native-provider.md#recover-a-lost-native-rotation) ·
 [Torrent](../backend/torrent/recovery.md)
 
