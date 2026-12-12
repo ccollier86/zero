@@ -149,9 +149,63 @@ test('curated facades preserve every original ordered named/type/star source con
   const workflowTargets = new Set(expectedWorkflowAdditions.map(record => record.target));
   const workflowAdditive = result.records.filter(record => workflowTargets.has(record.target));
   expect(workflowAdditive).toEqual(expectedWorkflowAdditions);
+  const expectedCalendarAdditions: ExportRecord[] = [
+    namedAddition('src/frontend/client/calendar-hooks', false, ['useCalendarResources', 'useCalendarAppointment', 'useCalendarAppointments',
+      'useCalendarAppointmentDates', 'useCalendarLocations', 'useCalendarLocation', 'useCalendarResourceLocations',
+      'useCalendarResourceLocationPolicy', 'useCalendarVisitLocations']),
+    namedAddition('src/frontend/client/calendar-hooks', false, ['useCalendarAppointmentTypes', 'useCalendarAppointmentType',
+      'useCalendarResourceTypes']),
+    namedAddition('src/frontend/client/calendar-hooks', false, ['useCalendarLifecycle', 'useCalendarAppointmentTransitions']),
+    namedAddition('src/frontend/client/calendar-hooks', false, ['useCalendarCapabilities']),
+    namedAddition('src/frontend/client/calendar-hooks', false, ['useCalendarOverrideGrant', 'useCalendarResourceGrants']),
+    namedAddition('src/frontend/client/calendar-hooks', false, ['useCalendarAvailabilityPolicy']),
+    namedAddition('src/frontend/client/calendar-hooks', false, ['useCalendarParticipantDirectory', 'useCalendarAppointmentParticipants',
+      'useCalendarHoldParticipants']),
+    namedAddition('src/frontend/client/calendar-hooks', true, ['CalendarReadResult', 'UseCalendarAppointmentsResult']),
+    namedAddition('src/frontend/client/calendar-client', true, ['CalendarClient']),
+    namedAddition('src/frontend/client/calendar-mutation', false, ['CalendarMutationError', 'CalendarReadError']),
+    namedAddition('src/frontend/client/calendar-mutation', true, ['CalendarOperationOutcome']),
+    namedAddition('src/calendar/contracts', true, ['CalendarResourceKind', 'CalendarResourceView', 'CalendarResourceInput', 'CalendarGrant',
+      'CalendarResourceGrantsView', 'CalendarCapabilities', 'CalendarAppointmentOverride', 'CalendarOverrideReview',
+      'CalendarOverrideGrantInput', 'CalendarOverrideGrantView', 'CalendarAppointmentRequestOptions', 'CalendarAppointmentControlOptions',
+      'CalendarAvailabilityPolicyInput', 'CalendarAvailabilityPolicyView', 'CalendarExplicitAvailabilityPolicyInput',
+      'CalendarWeeklyAvailabilityPolicyInput', 'CalendarWorkingHoursSnapshot', 'CalendarParticipantReference', 'CalendarParticipantView',
+      'CalendarParticipantDirectoryQuery', 'CalendarParticipantDirectoryPage', 'CalendarParticipantsView', 'CalendarVisitMode',
+      'CalendarVisitInput', 'CalendarVisitSnapshot', 'CalendarLocationReference', 'CalendarLocationSnapshot', 'CalendarVisitLocationQuery',
+      'CalendarAppointmentStatus', 'CalendarAppointmentLifecycle', 'CalendarAppointmentTransitionInput', 'CalendarAppointmentTransitions',
+      'CalendarLifecyclePolicyInput', 'CalendarLifecyclePolicy', 'CalendarCancellationOptions', 'CalendarAppointmentTypeReference',
+      'CalendarAppointmentTypeSnapshot', 'CalendarAppointmentTypeInput', 'CalendarAppointmentTypeReplacement', 'CalendarAppointmentTypeView',
+      'CalendarAppointmentTypePageQuery', 'CalendarAppointmentTypePage', 'CalendarResourceTypesInput', 'CalendarResourceTypesView',
+      'CalendarLocationInput', 'CalendarLocationReplacement', 'CalendarLocationView', 'CalendarLocationPageQuery', 'CalendarLocationPage',
+      'CalendarResourceLocationsView', 'CalendarResourceLocationPolicyInput', 'CalendarResourceLocationPolicyView',
+      'CalendarResourceLocationPolicyAssignment', 'CalendarResourceLocationPolicyWindow', 'CalendarAppointmentView',
+      'CalendarAppointmentInput', 'CalendarRescheduleInput', 'CalendarCommandReceipt', 'CalendarAppointmentCreateInput',
+      'CalendarExplicitAppointmentInput', 'CalendarAppointmentIntervalInput', 'CalendarAppointmentUpdateInput',
+      'CalendarAllDayAppointmentInterval', 'CalendarExplicitTimedAppointmentInterval', 'CalendarDateRangeQuery', 'CalendarAvailabilityWindow',
+      'CalendarAvailabilityInput', 'CalendarAvailabilityView', 'CalendarBlockView', 'CalendarBlockInput', 'CalendarBlockRescheduleInput',
+      'CalendarBlockPage', 'CalendarHoldView', 'CalendarHoldInput', 'CalendarHoldConfirmationInput', 'CalendarHoldPage', 'CalendarRangeQuery',
+      'CalendarRequestOptions', 'CalendarControlOptions', 'CalendarReadOptions', 'CalendarResourcePageQuery', 'CalendarResourcePage',
+      'CalendarAppointmentPage', 'CalendarBusyPage', 'CalendarWatchUpdate', 'CalendarWatchOptions', 'ScopedCalendar']),
+    namedAddition('src/frontend/client/calendar-hooks', false, ['useCalendarBlocks']),
+    { target: 'src/calendar/clinical-contracts', type: true, clause: null },
+    { target: 'src/calendar/operations-contracts', type: true, clause: null },
+    { target: 'src/calendar/self-booking-contracts', type: true, clause: null },
+    namedAddition('src/frontend/client/self-booking-client', false, ['createCalendarPublicBookingClient']),
+    { target: 'src/calendar/series-api', type: true, clause: null },
+  ];
+  const calendarTargets = new Set(expectedCalendarAdditions.map(record => record.target));
+  const calendarAdditive = result.records.filter(record => calendarTargets.has(record.target));
+  expect(calendarAdditive).toEqual(expectedCalendarAdditions);
+  const expectedAvatarAdditions = [
+    namedAddition('src/frontend/client/user-avatar-presentation', false, ['useUserAvatarPresentation']),
+    namedAddition('src/frontend/client/auth-user-avatar-parser', true, ['AuthUserAvatarDirectoryEntry']),
+  ];
+  const avatarTargets = new Set(expectedAvatarAdditions.map(record => record.target));
+  const avatarAdditive = result.records.filter(record => avatarTargets.has(record.target));
+  expect(avatarAdditive).toEqual(expectedAvatarAdditions);
   // Only the just-asserted exact declarations are additive; every old record,
   // ordering, alias, declaration/item type marker and frozen digest stays checked.
-  const admittedAdditions = new Set([...jobsAdditive, ...workflowAdditive]);
+  const admittedAdditions = new Set([...jobsAdditive, ...workflowAdditive, ...calendarAdditive, ...avatarAdditive]);
   const preserved = result.records.filter(record => !admittedAdditions.has(record) && record.target !== additiveTarget && !menuPart(record) && !documentPart(record)
     && !loggingTargets.has(record.target) && !feedbackTargets.has(record.target) && !domainPart(record) && !drawerPart(record) && !blogPart(record) && !palettePart(record))
     .map(record => Array.isArray(record.clause) && (record.target === popoverTarget || record.target === appShellTarget)
@@ -178,7 +232,7 @@ test('curated facades preserve every original ordered named/type/star source con
     'JsonDocumentEdit', 'JsonDocumentEditor', 'JsonDocumentEditorHandle', 'JsonDocumentEditorProps', 'JsonDocumentMode',
     'JsonDocumentParseResult', 'JsonDocumentPatch', 'JsonDocumentPath', 'JsonDocumentSaveContext', 'JsonDocumentValue', 'diffJsonDocument', 'parseDocumentSource', 'parseJsonDocument',
   ]);
-  expect(result.files).toHaveLength(42);
+  expect(result.files).toHaveLength(43);
   expect(preserved).toHaveLength(296);
   expect(preserved.reduce((count, record) => count + (Array.isArray(record.clause) ? record.clause.length : 0), 0)).toBe(1455);
   expect(preserved.filter(record => record.clause === null)).toHaveLength(14);

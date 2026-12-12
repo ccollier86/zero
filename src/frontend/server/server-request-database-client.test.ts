@@ -125,6 +125,7 @@ describe('request tenant-database projection', () => {
     });
 
     expect(new Set(Object.keys(zero))).toEqual(new Set([
+      'calendar',
       'messaging',
       'blog',
       'jobs',
@@ -142,6 +143,7 @@ describe('request tenant-database projection', () => {
       'workflows',
       'pdf',
     ]));
+    expect(zero.calendar).toBeNull();
     expect(zero.messaging).toBeNull();
     expect(zero.blog).toBeNull();
     expect(zero.jobs).toBeNull();
