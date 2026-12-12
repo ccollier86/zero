@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test';
 import { messagingRealm } from './realm';
 
-test('portal indexes append to the exact nine migration checksums published in Zero 2.8.0', () => {
+test('portal indexes and membership history preserve published messaging migrations', () => {
   // Read from archive commit 00e1ffcb388a606b82e38f8e5bc64db24882c08e,
   // SHA-256 56f699821cf26aaad587e587cc42c8b959f53749acf5a220f70d79d7dec6e020.
   const released = [
@@ -16,7 +16,11 @@ test('portal indexes append to the exact nine migration checksums published in Z
     'd9012328296a7f4799792efe76d87fb4795af186a807e8fdfe048629e1cbbccb',
     'cc4c85546d3a9142f05994472055c6c43a8fb4fd2431ed265a7a6375bf3b09c2',
   ];
-  expect(messagingRealm.version).toBe('10');
+  expect(messagingRealm.version).toBe('11');
   expect(messagingRealm.migrationChecksums.slice(0, 9).map(value => value.checksum)).toEqual(released);
-  expect(messagingRealm.migrationChecksums.slice(9).map(value => value.version)).toEqual(['010']);
+  // Pin both additions from the Zero 2.12.0 main release (9d5cf1c6).
+  expect(messagingRealm.migrationChecksums.slice(9)).toEqual([
+    { version: '010', checksum: '0943e36fe4d86cc4f652a5f65a9b1354d195f175179bb430f9074f409952e15d' },
+    { version: '011', checksum: '833083d02da8dd29b0937ec390eac3d14e5d007eb1d884ae6a324ceef529436d' },
+  ]);
 });
