@@ -1,5 +1,5 @@
 /** Browser-safe, engine-free normalization. No host timezone, Buffer, Temporal or server imports. */
-import { CalendarError } from './error';
+import { CalendarError } from './error-contract';
 import type { CalendarAvailabilityPolicyInput, CalendarWorkingHoursWindow } from './working-hours-contracts';
 
 export const CALENDAR_WORKING_HOURS_MAX_COVERAGE_DAYS = 366;
