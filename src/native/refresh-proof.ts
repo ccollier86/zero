@@ -44,8 +44,9 @@ export class NativeRefreshProof {
   ): Promise<string> {
     const { jwk, thumbprint } = await this.loadKey();
     if (thumbprint !== keyThumbprint) {
+      // A replacement key cannot continue a saved grant, even if it signs successfully.
       throw new NativeAuthError(
-        'The installation signing key has changed.', 'NATIVE_REFRESH_PROOF_UNAVAILABLE',
+        'The installation signing key has changed.', 'NATIVE_REFRESH_KEY_LOST',
       );
     }
     const target = new URL(endpoint);

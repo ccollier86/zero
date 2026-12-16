@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { calculateJwkThumbprint, jwtVerify, SignJWT } from 'jose';
 import { encodeBase64Url, utf8 } from './crypto';
+import { NativeAuthError } from './errors';
 import type { NativeRefreshProofSigner } from './adapter-types';
 import type { NativeStoredSession } from './oidc-types';
 import { testClientId, testIssuer, testJson, testMetadata, testTokenResponse } from './test-provider';
@@ -51,6 +52,22 @@ test('a bound vault cannot fall back to a bearer refresh when the signer is unav
   expect(f.stored()).toEqual(saved);
   expect(f.proofs).toHaveLength(1);
 });
+
+test.each(['NATIVE_STORAGE_LOCKED', 'NATIVE_REFRESH_KEY_LOST'])(
+  'a v1 tenant switch blocked by %s preserves the saved bound session for repair', async code => {
+    const f = await fixture();
+    const auth = f.client();
+    await auth.signIn();
+    await auth.refresh();
+    const saved = f.stored();
+    f.signerFailure = code;
+    await expect(auth.switchTenant('other')).rejects.toMatchObject({ code });
+    expect(f.stored()).toEqual(saved);
+    expect(f.revocations).toHaveLength(0);
+    f.signerFailure = '';
+    expect((await auth.switchTenant('other')).activeTenant?.tenantId).toBe('other');
+  },
+);
 
 test('recovered access renewal keeps the issuer receipt expiry', async () => {
   const f = await fixture();
@@ -280,7 +297,10 @@ async function fixture() {
   let signingHold: ReturnType<typeof operationHold> | undefined;
   let heartbeatHold: ReturnType<typeof operationHold> | undefined;
   const signer: NativeRefreshProofSigner = {
-    async publicKey() { return { kty: 'EC', crv: 'P-256', x: appKey.x!, y: appKey.y! }; },
+    async publicKey() {
+      if (state.signerFailure) throw new NativeAuthError('Key unavailable.', state.signerFailure);
+      return { kty: 'EC', crv: 'P-256', x: appKey.x!, y: appKey.y! };
+    },
     async sign(input) {
       const hold = signingHold;
       signingHold = undefined;
@@ -301,7 +321,7 @@ async function fixture() {
   let receipt: { attemptId: string; result: object; expiry: number } | undefined;
   let currentRefresh = 'refresh-initial';
   const state = {
-    advertise: true, acknowledge: true, loseReply: false, failAttempt: false,
+    advertise: true, acknowledge: true, loseReply: false, failAttempt: false, signerFailure: '',
     failSuccessor: undefined as 'before' | 'after' | undefined,
     keysUnavailable: false, subject: 'user-1', rejectBearer: false, refreshUnavailable: false,
     clockOffsetMs: 0,

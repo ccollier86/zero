@@ -4,6 +4,15 @@ All notable Zero Platform changes are tracked here.
 
 ## Unreleased
 
+## 2.14.1 - 2026-12-16
+
+- Preserve a [durable native approval](docs-next/backend/native-auth/framework-client.md#durable-installation-credentials)
+  when its storage acknowledgement is lost. Withhold access until the SDK
+  reloads the matching grant and validates a fresh renewal.
+- Report a changed installation key as `key_lost`. Keep temporary signer
+  lockout retryable and preserve saved credentials for repair. No new
+  migration or issuer protocol change is required from 2.14.0.
+
 ## 2.14.0 - 2026-12-16
 
 - Add opt-in [durable native renewal](docs-next/backend/native-auth/framework-client.md#durable-installation-credentials).

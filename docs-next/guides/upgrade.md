@@ -8,7 +8,7 @@ visibility: internal
 system: cross-system
 feature: upgrade
 maturity: supported
-applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0"]
+applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1"]
 modes: [single, multi, simple-RBAC, advanced-RBAC, single-topology, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -50,6 +50,11 @@ them before enabling them.
 ## Changes That Need An App Plan
 
 ### Durable native renewal in 2.14.0
+
+Use 2.14.1 or later for native clients. This patch handles a lost initial
+approval acknowledgement and distinguishes a different key from a locked
+signer. Upgrading from 2.14.0 requires no additional migration or change to
+the issuer protocol. Keep existing vault revisions and installation keys.
 
 1. Verify the selected archive, source commit and digest. Rehearse SYSTEM
    migration 054 with populated v1 credentials and browser lineage, then

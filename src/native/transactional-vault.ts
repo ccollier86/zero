@@ -2,7 +2,7 @@
 
 import { raceWithSignal, throwIfAborted } from './abort';
 import type { NativeSecureVault } from './adapter-types';
-import { NativeAuthError } from './errors';
+import { NativeApprovalCommitPending, NativeAuthError } from './errors';
 import { supersededOperation } from './lifecycle';
 import type { NativeStoredSession } from './oidc-types';
 
@@ -45,13 +45,23 @@ export class TransactionalSessionVault {
     if (!revision) throw supersededOperation();
     if (signal) throwIfAborted(signal);
     const value = next && JSON.stringify({ version: 1, value: next });
-    const result = this.host.compareAndSetSession!(this.key, revision, value);
-    const accepted = await (signal ? raceWithSignal(result, signal) : result);
-    if (accepted !== true) throw supersededOperation();
-    if (next) {
-      const latest = await (signal ? raceWithSignal(this.snapshot(), signal) : this.snapshot());
-      if (latest.revision === revision || latest.value !== value) throw supersededOperation();
-      this.remember(next, latest.revision);
+    // Only a new approval writes a session against the PKCE snapshot revision.
+    // A missing reply or failed readback can follow a successful durable write.
+    const approval = typeof expected === 'string' && next !== null;
+    let accepted: boolean;
+    try {
+      const result = this.host.compareAndSetSession!(this.key, revision, value);
+      accepted = await (signal ? raceWithSignal(result, signal) : result);
+      if (accepted === true && next) {
+        const latest = await (signal ? raceWithSignal(this.snapshot(), signal) : this.snapshot());
+        if (latest.revision === revision || latest.value !== value) throw supersededOperation();
+        this.remember(next, latest.revision);
+      }
+    } catch (error) {
+      if (approval) throw new NativeApprovalCommitPending();
+      throw error;
     }
+    if (approval && typeof accepted !== 'boolean') throw new NativeApprovalCommitPending();
+    if (accepted !== true) throw supersededOperation();
   }
 }

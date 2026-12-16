@@ -24,6 +24,128 @@ test('v2 binds PKCE and proves the installation before persisting an approved se
   expect(f.committed()).toBeNull();
 });
 
+test.each(['lost reply', 'readback', 'timeout'] as const)(
+  'an uncertain approval (%s) is restored by the initialized owner only from durable state', async phase => {
+    const f = await fixture();
+    let committed = false;
+    let failReadback = phase === 'readback';
+    const client = f.client({
+      ...f.vault,
+      async compareAndSetSession(key, revision, value) {
+        const accepted = await f.vault.compareAndSetSession!(key, revision, value);
+        if (!committed) {
+          committed = true;
+          if (phase === 'lost reply') throw new Error('Lost acknowledgement');
+          if (phase === 'timeout') return new Promise<boolean>(() => undefined);
+        }
+        return accepted;
+      },
+      async readSession(key) {
+        if (failReadback && committed) {
+          failReadback = false;
+          throw new Error('Readback unavailable');
+        }
+        return f.vault.readSession!(key);
+      },
+    });
+    await client.initialize();
+    await expect(client.signIn()).rejects.toMatchObject({ outcome: 'pending' });
+    expect(client.getUser()).toBeNull();
+    expect(client.state.error?.outcome).toBe('pending');
+    expect(f.committed()?.refreshToken).toBe('refresh-1');
+    expect((await client.refresh()).status).toBe('authenticated');
+    expect(f.refreshes).toEqual(['refresh-1']);
+    expect(f.proofs).toHaveLength(4);
+  },
+);
+
+test('an uncertain replacement approval cannot restore the previous login before it commits', async () => {
+  const f = await fixture();
+  const client = f.client();
+  await client.signIn();
+  const write = f.block('successor');
+  await expect(client.signIn()).rejects.toMatchObject({ outcome: 'pending' });
+  await expect(client.refresh()).rejects.toMatchObject({ outcome: 'pending' });
+  expect(f.refreshes).toEqual([]);
+  write.release();
+  await write.settled;
+  expect((await client.refresh()).status).toBe('authenticated');
+  expect(f.refreshes).toEqual(['refresh-2']);
+});
+
+test('explicit sign-out still owns an uncertain replacement that committed', async () => {
+  const f = await fixture();
+  const client = f.client();
+  await client.signIn();
+  f.loseCommitReply = true;
+  await expect(client.signIn()).rejects.toMatchObject({ outcome: 'pending' });
+  await client.signOut();
+  expect(f.committed()).toBeNull();
+  expect(client.getUser()).toBeNull();
+  expect(await client.getAccessToken()).toBeNull();
+  expect(f.proofs.at(-1)?.refresh_token_hash).toBe(await digest('refresh-2'));
+});
+
+test('a pending first approval cannot log out an unrelated newer grant', async () => {
+  const f = await fixture();
+  const stale = f.client();
+  f.loseCommitReply = true;
+  await expect(stale.signIn()).rejects.toMatchObject({ outcome: 'pending' });
+  await f.client().signIn();
+  const newer = f.committed();
+  await expect(stale.refresh()).rejects.toMatchObject({ code: 'NATIVE_OPERATION_SUPERSEDED' });
+  expect(f.refreshes).toEqual([]);
+  await expect(stale.signOut()).rejects.toMatchObject({ code: 'NATIVE_OPERATION_SUPERSEDED' });
+  expect(f.committed()).toEqual(newer);
+});
+
+test('a definitively rejected approval CAS revokes only the unused credential', async () => {
+  const f = await fixture();
+  const stale = f.client({
+    ...f.vault,
+    async compareAndSetSession(key, revision, value) {
+      return value ? false : f.vault.compareAndSetSession!(key, revision, value);
+    },
+  });
+  await expect(stale.signIn()).rejects.toMatchObject({ code: 'NATIVE_OPERATION_SUPERSEDED' });
+  for (let i = 0; i < 100 && f.proofs.length < 4; i++) await Bun.sleep(2);
+  expect(f.proofs).toHaveLength(4);
+  expect(f.proofs.at(-1)?.refresh_token_hash).toBe(await digest('refresh-1'));
+  expect(f.committed()).toBeNull();
+  await f.client().signIn();
+  await expect(stale.refresh()).rejects.toMatchObject({ code: 'NATIVE_OPERATION_SUPERSEDED' });
+  await expect(stale.signOut()).rejects.toMatchObject({ code: 'NATIVE_OPERATION_SUPERSEDED' });
+  expect(f.committed()?.refreshToken).toBe('refresh-2');
+});
+
+test('logout during approval readback removes the committed grant without publishing it', async () => {
+  const f = await fixture();
+  const started = deferred();
+  let block = true;
+  const client = f.client({
+    ...f.vault,
+    async readSession(key) {
+      if (block && f.committed()) {
+        block = false;
+        started.release();
+        return new Promise<never>(() => undefined);
+      }
+      return f.vault.readSession!(key);
+    },
+  });
+  const states: string[] = [];
+  const unsubscribe = client.subscribe(state => states.push(state.status));
+  const signingIn = client.signIn().catch(error => error);
+  await started.promise;
+  await client.signOut();
+  expect(await signingIn).toMatchObject({ code: 'NATIVE_OPERATION_SUPERSEDED' });
+  unsubscribe();
+  expect(states).not.toContain('authenticated');
+  expect(f.committed()).toBeNull();
+  expect(f.proofs).toHaveLength(4);
+  expect(f.proofs.at(-1)?.refresh_token_hash).toBe(await digest('refresh-1'));
+});
+
 test('a gateway denial at tenant switch withholds access but preserves the committed source', async () => {
   const f = await fixture();
   const client = f.client();
@@ -66,6 +188,24 @@ test('an empty tombstone fences a delayed first approval write after sign-out', 
   await write.settled;
   expect(f.staleWrites).toBe(1);
   expect(f.committed()).toBeNull();
+});
+
+test('a delayed first approval cannot overwrite or adopt a newer login', async () => {
+  const f = await fixture();
+  const stale = f.client();
+  const write = f.block('successor');
+  await expect(stale.signIn()).rejects.toMatchObject({ outcome: 'pending' });
+  const newer = f.client();
+  await newer.signIn();
+  const current = f.committed();
+  write.release();
+  await write.settled;
+  expect(f.staleWrites).toBe(1);
+  await expect(stale.refresh()).rejects.toMatchObject({ code: 'NATIVE_OPERATION_SUPERSEDED' });
+  await expect(stale.signOut()).rejects.toMatchObject({ code: 'NATIVE_OPERATION_SUPERSEDED' });
+  expect(f.committed()).toEqual(current);
+  await newer.refresh();
+  expect(f.refreshes).toEqual([current!.refreshToken]);
 });
 
 test('a stale process cannot delete or revoke a replacement login', async () => {
@@ -169,17 +309,47 @@ test.each([-60_000, 600_000])('a signed ID token outside skew %i never authorize
   expect(f.committed()?.refreshRecovery?.attemptId).toHaveLength(22);
 });
 
-test('locked and lost keys remain distinct, and replacement keys never spend the credential', async () => {
+test('a locked signer retains verified access and resumes the pending attempt on unlock', async () => {
   const f = await fixture();
   const client = f.client();
   await client.signIn();
   f.keyFailure = 'NATIVE_STORAGE_LOCKED';
-  await expect(client.refresh()).rejects.toMatchObject({ outcome: 'storage_locked' });
-  f.keyFailure = 'NATIVE_REFRESH_KEY_LOST';
-  await expect(client.refresh()).rejects.toMatchObject({ outcome: 'key_lost' });
-  expect(client.state.identity).toBeNull();
-  expect(f.proofs).toHaveLength(2);
+  await expect(client.refresh()).rejects.toMatchObject({ code: 'NATIVE_STORAGE_LOCKED', outcome: 'storage_locked' });
+  const attempt = f.committed()?.refreshRecovery?.attemptId;
+  expect(attempt).toHaveLength(22);
+  expect(client.getUser()).not.toBeNull();
+  expect(await client.getAccessToken()).not.toBeNull();
+  expect(f.dispatches).toBe(2);
+  f.keyFailure = '';
+  expect((await client.refresh()).status).toBe('authenticated');
+  expect(f.proofs[2]!.refresh_attempt_id).toBe(attempt);
 });
+
+test.each(['refresh', 'listTenants'] as const)(
+  'a different valid signer on %s retires local access and preserves the original grant', async operation => {
+    const f = await fixture();
+    const client = f.client();
+    await client.signIn();
+    const previous = f.committed()!;
+    const original = f.signer;
+    const replacement = await generateKeyPair('ES256');
+    f.signer = { publicKey: await exportJWK(replacement.publicKey), privateKey: replacement.privateKey };
+    const lost = { code: 'NATIVE_REFRESH_KEY_LOST', outcome: 'key_lost' };
+    await expect(client[operation]()).rejects.toMatchObject(lost);
+    expect(client.getUser()).toBeNull();
+    expect(client.state.error).toMatchObject(lost);
+    await expect(client.getAccessToken()).rejects.toMatchObject(lost);
+    expect(f.dispatches).toBe(2);
+    expect(f.committed()).toMatchObject(previous);
+    f.keyFailure = 'NATIVE_REFRESH_KEY_LOST';
+    await expect(client.refresh()).rejects.toMatchObject(lost);
+    expect(f.dispatches).toBe(2);
+    f.keyFailure = '';
+    f.signer = original;
+    expect((await client.refresh()).status).toBe('authenticated');
+    expect(f.refreshes).toEqual([previous.refreshToken]);
+  },
+);
 
 test.each([200, 401, 403, 429, 503])('intermediary %i preserves the pending grant', async status => {
   const f = await fixture();
@@ -322,6 +492,7 @@ async function fixture() {
   };
   const f = {
     vault, proofs, thumbprint, offset: 0, advertiseClient: true, staleWrites: 0, repeatChallenge: false, supported: true,
+    signer: { publicKey, privateKey: key.privateKey }, dispatches: 0,
     refreshes: [] as string[], gateway: 0, keyFailure: '', loseCommitReply: false,
     committed(): NativeStoredSession | null { return session === null ? null : JSON.parse(session).value; },
     block(phase: string) {
@@ -336,11 +507,12 @@ async function fixture() {
         refreshProofSigner: {
           async publicKey() {
             if (f.keyFailure) throw new NativeAuthError('Key unavailable.', f.keyFailure);
-            return { crv: 'P-256', kty: 'EC', x: publicKey.x!, y: publicKey.y! };
+            const { x, y } = f.signer.publicKey;
+            return { crv: 'P-256', kty: 'EC', x: x!, y: y! };
           },
           async sign(data) {
             return new Uint8Array(await crypto.subtle.sign(
-              { name: 'ECDSA', hash: 'SHA-256' }, key.privateKey, new Uint8Array(data),
+              { name: 'ECDSA', hash: 'SHA-256' }, f.signer.privateKey, new Uint8Array(data),
             ));
           },
         },
@@ -354,6 +526,7 @@ async function fixture() {
             native_refresh_recovery_version: 1, native_refresh_recovery_client_ids: f.advertiseClient ? [testClientId] : undefined,
           });
           if (url.endsWith('/jwks')) return testJson({ keys: [{ ...jwk, kid: 'test-key', alg: 'ES256' }] });
+          f.dispatches++;
           const form = new URLSearchParams(String(init?.body));
           expect(form.get('refresh_proof_version')).toBe('2');
           const proof = new Headers(init?.headers).get('DPoP')!;

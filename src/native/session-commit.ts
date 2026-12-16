@@ -1,7 +1,7 @@
 /** Ordered native-session persistence shared by authorization and refresh. */
 
 import { throwIfAborted, raceWithSignal, runNativeStage } from './abort';
-import { NativeAuthError } from './errors';
+import { NativeApprovalCommitPending, NativeAuthError } from './errors';
 import { supersededOperation } from './lifecycle';
 import type { NativeStoredRefreshRecovery, NativeStoredSession, NativeTokenSet } from './oidc-types';
 import { revokeNativeRefreshTokenBestEffort } from './best-effort-revocation';
@@ -11,6 +11,7 @@ interface NativeSessionCommitInput {
   context: NativeSessionContext;
   current: () => NativeStoredSession | null;
   replaceCurrent: (session: NativeStoredSession | null) => void;
+  deferApproval: (session: NativeStoredSession, revision: string) => void;
 }
 
 export async function persistNativeRefreshAttempt(
@@ -55,8 +56,17 @@ export async function commitNativeSession(
     try {
       if (signal) throwIfAborted(signal);
       await input.context.vault.saveSession(stored, authorizationRevision ?? previous ?? undefined, signal);
+      if (authorizationRevision !== undefined
+        && (signal?.aborted || !input.context.lifecycle.isCurrent(generation))) {
+        throw new NativeApprovalCommitPending();
+      }
       if (signal) throwIfAborted(signal);
     } catch (error) {
+      if (authorizationRevision !== undefined && error instanceof NativeApprovalCommitPending) {
+        // Fence stale sign-out before releasing the lifecycle queue.
+        input.deferApproval(stored, authorizationRevision);
+        throw error;
+      }
       // The next lock owner re-reads committed storage after any uncertain CAS.
       if (input.context.vault.transactional || signal?.aborted) throw error;
       if (!binding || replaceAuthorization) {

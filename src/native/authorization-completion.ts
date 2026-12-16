@@ -8,7 +8,7 @@ import {
 } from './authorization-callback-state';
 import { validateAuthorizationCallback } from './callback';
 import { revokeNativeRefreshTokenBestEffort } from './best-effort-revocation';
-import { NativeAuthError } from './errors';
+import { NativeApprovalCommitPending, NativeAuthError } from './errors';
 import type { NativeCredentialProof } from './refresh-proof';
 import { enrollmentProof } from './refresh-enrollment';
 import { exchangeAuthorizationCode } from './token-endpoint';
@@ -91,7 +91,10 @@ export class NativeAuthorizationCompletion {
       }
       await runNativeStage(undefined, () => this.input.vault.clearPending()).catch(() => undefined);
     } catch (error) {
-      if (issuedRefreshToken) this.revokeUncommitted(issuedRefreshToken, proof);
+      // An ambiguous vault result may already belong to a live installation.
+      if (issuedRefreshToken && !(error instanceof NativeApprovalCommitPending)) {
+        this.revokeUncommitted(issuedRefreshToken, proof);
+      }
       if (shouldDiscardPendingAuthorization(error)) {
         await runNativeStage(undefined, () => this.input.vault.clearPending()).catch(() => undefined);
       }

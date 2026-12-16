@@ -2,7 +2,7 @@
 
 import type { NativePendingAuthorization, NativeStoredSession, NativeTokenSet } from './oidc-types';
 import { isSupersededOperation, supersededOperation } from './lifecycle';
-import { NativeAuthError, toNativeAuthError } from './errors';
+import { NativeApprovalCommitPending, NativeAuthError, toNativeAuthError } from './errors';
 import { commitNativeSession, discardNativeSession, persistNativeRefreshAttempt } from './session-commit';
 import { assertNativeVaultScope, storedSessionMatchesClient, type NativeSessionContext } from './session-context';
 import { isTerminalRefreshRecoveryFailure } from './refresh-failure';
@@ -18,6 +18,9 @@ import type { NativeAuthenticatedFetchOptions, NativeTenantListResult } from './
 export class NativeSessionManager {
   private stored: NativeStoredSession | null = null;
   private lastOwnedGrant?: string;
+  private pendingApproval?: {
+    revision: string; grantId: string; subject: string; keyThumbprint: string; tenantId?: string;
+  };
   private refreshing: { generation: number; promise: Promise<string | null> } | null = null;
   private switching: { tenantId: string; promise: Promise<void> } | null = null;
   private listing: Promise<NativeTenantListResult> | null = null;
@@ -25,6 +28,10 @@ export class NativeSessionManager {
   constructor(private readonly input: NativeSessionContext) {}
   async initialize(generation = this.input.lifecycle.capture()): Promise<void> {
     if (!this.input.lifecycle.isCurrent(generation)) return;
+    if (this.pendingApproval) {
+      await this.refresh(true, generation);
+      return;
+    }
     const bound = createOperationSignal(undefined, Math.min(5000, this.input.networkTimeoutMs));
     let stored;
     try {
@@ -38,6 +45,9 @@ export class NativeSessionManager {
     if (!this.input.lifecycle.isCurrent(generation)) return;
     if (!stored) return this.input.state.setAnonymous();
     assertNativeVaultScope(stored, this.input);
+    if (this.lastOwnedGrant && stored.refreshRecovery?.grantId !== this.lastOwnedGrant) {
+      throw supersededOperation();
+    }
     this.stored = stored;
     this.lastOwnedGrant = stored.refreshRecovery?.grantId;
     try {
@@ -60,6 +70,9 @@ export class NativeSessionManager {
     enrollment?: NativePendingAuthorization['enrollment'],
     signal?: AbortSignal,
   ): Promise<void> {
+    this.input.lifecycle.assertCurrent(generation);
+    // A rejected first approval must never own a later login in the same vault.
+    this.lastOwnedGrant ??= enrollment?.binding.grantId;
     await commitNativeSession(
       this.commitInput(), tokens, identity, generation, true, enrollment?.binding,
       signal, enrollment?.revision,
@@ -99,7 +112,7 @@ export class NativeSessionManager {
       const current = this.input.state.usableAccessToken();
       if (current) return Promise.resolve(current);
     }
-    if (!this.stored) return Promise.resolve(null);
+    if (!this.stored && !this.pendingApproval) return Promise.resolve(null);
     if (!this.refreshing || this.refreshing.generation !== generation) {
       const promise = this.runCredentialOperation(
         generation, (signal) => this.performRefresh(generation, signal),
@@ -117,8 +130,11 @@ export class NativeSessionManager {
 
   async clearLocal(expected?: NativeStoredSession | string): Promise<void> {
     const grant = this.stored?.refreshRecovery?.grantId ?? this.lastOwnedGrant;
+    const candidate = this.pendingApproval?.grantId;
+    this.pendingApproval = undefined;
     this.stored = null;
-    if (grant && typeof expected === 'object' && expected.refreshRecovery?.grantId !== grant) {
+    if (grant && typeof expected === 'object' && expected.refreshRecovery?.grantId !== grant
+      && (!candidate || expected.refreshRecovery?.grantId !== candidate)) {
       throw supersededOperation();
     }
     if (expected || !this.input.vault.transactional) await this.input.vault.clearSession(expected);
@@ -211,9 +227,11 @@ export class NativeSessionManager {
       await commitNativeSession(this.commitInput(), tokens, identity, generation, true, previous.refreshRecovery, signal);
     } catch (error) {
       const authError = toNativeAuthError(error, 'NATIVE_TENANT_SWITCH_FAILED');
-      // An interrupted v2 exchange has no verified target. Withhold both
-      // tenants until the next owner re-reads and validates committed state.
-      if (previous.refreshRecovery?.grantId && !isTerminalRefreshRecoveryFailure(authError)) {
+      // A blocked signer cannot establish a tenant change. Preserve the
+      // source credential for repair, including on older bound clients.
+      const signerBlocked = authError.outcome === 'key_lost' || authError.outcome === 'storage_locked';
+      const uncertainSwitch = previous.refreshRecovery?.grantId && !isTerminalRefreshRecoveryFailure(authError);
+      if ((previous.refreshRecovery && signerBlocked) || uncertainSwitch) {
         if (!this.input.lifecycle.isCurrent(generation)) throw supersededOperation();
         const reported = !authError.outcome || authError.code === 'OIDC_TOKEN_REQUEST_FAILED'
           ? pendingRefresh(authError.retryAfterMs) : authError;
@@ -311,6 +329,8 @@ export class NativeSessionManager {
         const reported = pendingRefresh();
         this.input.state.setRefreshError(reported);
         throw reported;
+      } else if (error instanceof NativeAuthError && error.outcome === 'key_lost') {
+        if (this.input.state.state.error?.code !== error.code) this.input.state.setError(error);
       } else if (error instanceof NativeAuthError && error.outcome === 'storage_locked') {
         this.input.state.setRefreshError(error);
       }
@@ -323,9 +343,25 @@ export class NativeSessionManager {
 
   /** Re-read after exclusive acquisition without crossing a sign-in or tenant boundary. */
   private async reloadCredential(generation: number, signal: AbortSignal): Promise<void> {
-    const current = await runNativeStage(signal, () => this.input.vault.loadSession());
+    const { session: current, revision } = await runNativeStage(signal, () => this.input.vault.sessionSnapshot());
     this.input.lifecycle.assertCurrent(generation);
     const prior = this.stored;
+    const pending = this.pendingApproval;
+    if (pending) {
+      // The original revision may still be waiting on a delayed CAS. Never
+      // use the prior login, even if the subject and installation key match.
+      if (revision === pending.revision) throw new NativeApprovalCommitPending();
+      if (!current || !storedSessionMatchesClient(current, this.input.issuer, this.input.clientId)
+        || current.refreshRecovery?.grantId !== pending.grantId
+        || current.refreshRecovery.keyThumbprint !== pending.keyThumbprint
+        || current.subject !== pending.subject || current.activeTenant?.tenantId !== pending.tenantId) {
+        throw supersededOperation();
+      }
+      this.pendingApproval = undefined;
+      this.lastOwnedGrant = pending.grantId;
+      this.stored = current;
+      return;
+    }
     if (!current || !prior || !storedSessionMatchesClient(current, this.input.issuer, this.input.clientId)
       || current.subject !== prior.subject
       || current.activeTenant?.tenantId !== prior.activeTenant?.tenantId
@@ -339,8 +375,20 @@ export class NativeSessionManager {
     return {
       context: this.input,
       current: () => this.stored,
+      deferApproval: (session: NativeStoredSession, revision: string) => {
+        const binding = session.refreshRecovery;
+        if (!binding?.grantId) throw supersededOperation();
+        this.pendingApproval = {
+          revision, grantId: binding.grantId, keyThumbprint: binding.keyThumbprint,
+          subject: session.subject, tenantId: session.activeTenant?.tenantId,
+        };
+        this.stored = null;
+      },
       replaceCurrent: (session: NativeStoredSession | null) => {
-        if (session) this.lastOwnedGrant = session.refreshRecovery?.grantId;
+        if (session) {
+          this.lastOwnedGrant = session.refreshRecovery?.grantId;
+          this.pendingApproval = undefined;
+        }
         this.stored = session;
       },
     };

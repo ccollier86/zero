@@ -859,8 +859,11 @@ async function startIssuer(
   return instance;
 }
 
-for (const entry of ['upgrade', 'approval'] as const) {
-  test(`public SDK and issuer survive clock lead, lost rotation and both restarts after ${entry}`, async () => {
+for (const entry of ['upgrade', 'approval', 'approval-ack'] as const) {
+  const name = entry === 'approval-ack'
+    ? 'a lost durable approval acknowledgement withholds access and preserves issuer authority until explicit logout'
+    : `public SDK and issuer survive clock lead, lost rotation and both restarts after ${entry}`;
+  test(name, async () => {
     const authorize = ({ ownerUserId }: { ownerUserId: string }) => ownerUserId === userId;
     let server = await startIssuer(undefined, [clientId], authorize, authorize);
     const pair = await generateKeyPair('ES256');
@@ -884,6 +887,8 @@ for (const entry of ['upgrade', 'approval'] as const) {
         if (value === null) data.delete(key);
         else data.set(key, value);
         revision++;
+        // The host committed the approved family, then lost its completion message.
+        if (entry === 'approval-ack' && revision === 1) throw new Error('Lost durable approval acknowledgement');
         return true;
       },
     };
@@ -896,8 +901,9 @@ for (const entry of ['upgrade', 'approval'] as const) {
       } }));
     }
     let approvalUrl = '';
-    let loseReply = true;
+    let loseReply = entry !== 'approval-ack';
     const results: number[] = [];
+    const revocations: number[] = [];
     const redirectUri = 'com.example.' + clientId + ':/oauth/callback';
     const client = () => createNativeAuthClient({
       issuer, clientId, durableRefresh: true, scopes: ['openid'], storageNamespace: 'installation',
@@ -927,6 +933,7 @@ for (const entry of ['upgrade', 'approval'] as const) {
       async fetch(url, init) {
         if (String(url) === issuer + '/jwks') return Response.json(server.runtime.getTokenService()!.getJWKS());
         const reply = await server.app.handle(new Request(url, init));
+        if (String(url) === issuer + '/oauth/revoke') revocations.push(reply.status);
         if (String(url) === issuer + '/oauth/token') {
           results.push(reply.status);
           if ((init?.body as URLSearchParams).get('grant_type') === 'refresh_token' && reply.ok && loseReply) {
@@ -938,6 +945,33 @@ for (const entry of ['upgrade', 'approval'] as const) {
       },
     });
     const initial = client();
+    if (entry === 'approval-ack') {
+      const states: string[] = [];
+      const unsubscribe = initial.subscribe(state => states.push(state.status));
+      await expect(initial.signIn()).rejects.toMatchObject({ outcome: 'pending' });
+      unsubscribe();
+      expect(states).not.toContain('authenticated');
+      expect(initial.state.error?.outcome).toBe('pending');
+      expect(initial.getUser()).toBeNull();
+      expect(results.splice(0)).toEqual([400, 200]);
+      expect(data.get(sessionKey)?.includes('grantId')).toBeTrue();
+      expect(revocations).toEqual([]);
+      expect(server.db.prepare('SELECT COUNT(*) AS n FROM _auth_native_sessions').get()).toEqual({ n: 1 });
+
+      const restored = client();
+      expect((await restored.initialize()).status).toBe('authenticated');
+      expect(results).toEqual([400, 200]);
+      expect(revocations).toEqual([]);
+      const bearer = (await restored.getAccessToken())!;
+      expect((await server.acknowledge(bearer)).status).toBe(200);
+      await restored.signOut();
+      expect(restored.state.status).toBe('anonymous');
+      expect(data.has(sessionKey)).toBeFalse();
+      expect(revocations).toEqual([400, 200]);
+      expect((await server.acknowledge(bearer)).status).toBe(401);
+      expect(server.db.prepare('SELECT COUNT(*) AS n FROM _auth_native_sessions').get()).toEqual({ n: 0 });
+      return;
+    }
     if (entry === 'approval') {
       expect((await initial.signIn()).status).toBe('authenticated');
       expect(results.splice(0)).toEqual([400, 200]);

@@ -21,6 +21,13 @@ export class NativeAuthError extends Error {
   }
 }
 
+/** Internal marker for a dispatched approval write whose result is unknown. */
+export class NativeApprovalCommitPending extends NativeAuthError {
+  constructor() {
+    super('Could not confirm the saved approval. Retry from secure storage.', 'NATIVE_AUTHORIZATION_COMMIT_PENDING');
+  }
+}
+
 /** Normalize unknown failures without copying secret-bearing response bodies. */
 export function toNativeAuthError(
   error: unknown,
@@ -35,6 +42,7 @@ export function toNativeAuthError(
 /** Report stable recovery decisions without embedding transport or platform details. */
 function refreshOutcome(code: string): NativeRefreshOutcome | undefined {
   switch (code) {
+    case 'NATIVE_AUTHORIZATION_COMMIT_PENDING':
     case 'OIDC_ID_TOKEN_CLOCK_UNVERIFIED':
     case 'NATIVE_REFRESH_RECOVERY_PENDING': return 'pending';
     case 'OIDC_TOKEN_USE_DPOP_NONCE': return 'clock_challenge';

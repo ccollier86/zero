@@ -8,7 +8,7 @@ visibility: internal
 system: native-auth-sdks
 feature: public-typescript-client
 maturity: supported
-applies_to: ["2.1.1 framework source; independent SDK previews are not released", "2.14.0"]
+applies_to: ["2.1.1 framework source; independent SDK previews are not released", "2.14.0", "2.14.1"]
 modes: [native-client, multi-tenant-native, desktop, extension]
 reviewed_against:
   package: "@zero/framework"
@@ -113,6 +113,15 @@ revision or return an empty record on I/O failure. Migrate any existing
 session, pending operation and installation key together. Test power loss,
 blocked saves and sign-out racing a delayed writer on the target OS.
 
+From 2.14.1, if the initial approval write loses its acknowledgement or
+readback, the SDK reports `NATIVE_AUTHORIZATION_COMMIT_PENDING` with
+outcome `pending`. Withhold access and retry `refresh()` on the same client
+with backoff. It re-reads the committed grant under the installation lock
+and validates a renewal. An unchanged revision remains pending. A different
+grant supersedes this attempt. On cold start, use normal `initialize()`.
+Never resubmit the authorization code or erase the vault on a timeout.
+An explicit false CAS result still rejects the stale approval.
+
 Keep the storage namespace unique to the issuer, edition and client ID.
 If the SDK reports `NATIVE_VAULT_SCOPE_MISMATCH`, correct the namespace
 before retrying. The SDK preserves the other client's stored credentials
@@ -139,7 +148,10 @@ The helper applies jitter and backs off to one minute, respecting a longer
 issuer delay. The SDK handles the nonce retry itself. A remaining
 `clock_challenge` or `invalid_proof` calls for transport and signer checks.
 Use `NATIVE_STORAGE_LOCKED` for temporary host lockout and
-`NATIVE_REFRESH_KEY_LOST` only for confirmed loss. On `key_lost`, `denied`
+`NATIVE_REFRESH_KEY_LOST` only for confirmed loss. From 2.14.1 a different
+installation thumbprint also yields `key_lost`. The SDK stops using the
+bearer and preserves the saved binding. Restore the original signer or
+obtain fresh approval. On `key_lost`, `denied`
 or `approval_required`, withhold access and follow the appropriate repair or
 authorization flow. Never infer successful authentication from a cached user.
 
