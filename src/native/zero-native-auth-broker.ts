@@ -43,6 +43,7 @@ function brokerFingerprint(options: ZeroNativeAuthOptions, issuer: string, clien
     issuer,
     clientId,
     redirectUri: options.redirectUri ?? null,
+    durableRefresh: options.durableRefresh ?? false,
     scopes: [...new Set(['openid', ...(options.scopes ?? ['profile', 'email'])])].sort(),
     authorizationTimeoutMs: options.authorizationTimeoutMs ?? 900_000,
     networkTimeoutMs: options.networkTimeoutMs ?? 15_000,

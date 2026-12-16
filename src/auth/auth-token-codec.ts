@@ -122,6 +122,7 @@ export class AuthTokenCodec {
     scope: string;
     authGeneration: number;
     sessionId: string;
+    refreshSuccessorId?: string;
     ttl: string;
   }): Promise<string> {
     return signNativeAccessToken({

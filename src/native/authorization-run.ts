@@ -1,6 +1,6 @@
 /** One cancellable system-browser authorization attempt. */
 
-import { createAuthorizationSignal, raceWithSignal, throwIfAborted } from './abort';
+import { createAuthorizationSignal, raceWithSignal, runNativeStage, throwIfAborted } from './abort';
 import { cleanupNativeAuthorization } from './authorization-cleanup';
 import type { NativeAuthorizationCompletion } from './authorization-completion';
 import type { NativeAuthorizationContext } from './authorization-context';
@@ -8,6 +8,7 @@ import { createPendingAuthorization } from './authorization-pending';
 import { createAuthorizationUrl } from './authorization-url';
 import type { NativeSignInOptions, NativeSignUpOptions } from './client-types';
 import { supersededOperation } from './lifecycle';
+import { prepareEnrollment } from './refresh-enrollment';
 import { createAuthorizationProof } from './pkce';
 import { assertNativeRedirectUri } from './redirect-uri';
 
@@ -41,14 +42,20 @@ export class NativeAuthorizationRun {
         signal: this.bounded.signal,
       }), this.bounded.signal);
       assertNativeRedirectUri(callback.redirectUri);
-      const proof = await raceWithSignal(
-        createAuthorizationProof(this.input.config.crypto), this.bounded.signal,
+      const storageBudget = Math.min(5_000, this.input.config.networkTimeoutMs);
+      const enrollment = await runNativeStage(
+        this.bounded.signal, () => prepareEnrollment(this.input), storageBudget,
+      );
+      const proof = await runNativeStage(this.bounded.signal,
+        () => createAuthorizationProof(this.input.config.crypto, enrollment?.binding.keyThumbprint),
+        storageBudget,
       );
       const pending = createPendingAuthorization(
         this.input.config, callback.redirectUri, proof,
       );
+      if (enrollment) pending.enrollment = enrollment;
       pendingAttempted = true;
-      await this.input.vault.savePending(pending);
+      await runNativeStage(this.bounded.signal, () => this.input.vault.savePending(pending), storageBudget);
       throwIfAborted(this.bounded.signal);
       const url = createAuthorizationUrl({
         metadata: this.input.metadata, clientId: this.input.config.clientId,
@@ -67,7 +74,7 @@ export class NativeAuthorizationRun {
       await this.completion.run(callbackUrl, this.bounded.signal, this.generation);
     } catch (error) {
       if (pendingAttempted && !completionStarted) {
-        await this.input.vault.clearPending().catch(() => undefined);
+        await runNativeStage(undefined, () => this.input.vault.clearPending()).catch(() => undefined);
       }
       throw error;
     } finally {

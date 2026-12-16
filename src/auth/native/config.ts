@@ -61,7 +61,7 @@ export function resolveNativeAuthConfig(
   const recovery = config.refreshRecovery;
   if (recovery !== undefined) {
     assertRecord(recovery, 'refreshRecovery');
-    assertOnlyKeys(recovery, ['encryptionKey', 'clientIds', 'authorizeFamily'], 'refreshRecovery');
+    assertOnlyKeys(recovery, ['encryptionKey', 'clientIds', 'authorizeFamily', 'authorizeOrphan'], 'refreshRecovery');
     if (typeof recovery.encryptionKey !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(recovery.encryptionKey)
       || Buffer.from(recovery.encryptionKey, 'base64url').toString('base64url') !== recovery.encryptionKey) {
       fail('refreshRecovery needs a base64url-encoded 32-byte encryption key.');
@@ -72,6 +72,10 @@ export function resolveNativeAuthConfig(
     }
     if (recovery.authorizeFamily !== undefined && typeof recovery.authorizeFamily !== 'function') {
       fail('refreshRecovery authorizeFamily must be a synchronous function.');
+    }
+    if (recovery.authorizeOrphan !== undefined
+      && (typeof recovery.authorizeOrphan !== 'function' || !recovery.authorizeFamily)) {
+      fail('refreshRecovery authorizeOrphan requires synchronous authorizeFamily and authorizeOrphan callbacks.');
     }
   }
   return {
@@ -88,6 +92,7 @@ export function resolveNativeAuthConfig(
         encryptionKey: recovery.encryptionKey,
         clientIds: [...new Set(recovery.clientIds)],
         authorizeFamily: recovery.authorizeFamily,
+        authorizeOrphan: recovery.authorizeOrphan,
       },
     } : {}),
   };

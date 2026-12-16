@@ -1,9 +1,10 @@
 /** Proves Cascader's public root/subpath exports in an actual freshly installed packed consumer. */
+import { packageScratch, packageCache } from '../../test-support/package-storage';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'bun:test';
 
-const SCRATCH = '/Volumes/code-bank/tmp/scratch/zero-platform';
+const SCRATCH = packageScratch;
 const consumers = new Map<string, (name: string) => void>();
 afterAll(async () => {
   for (const [root, stage] of consumers) {
@@ -53,7 +54,7 @@ test('packed Cascader exports browser-build and server-render with full-path sel
 async function checked(arguments_: string[], cwd: string): Promise<string> {
   const child = Bun.spawn([process.execPath, '--no-env-file', ...arguments_], {
     cwd, stdout: 'pipe', stderr: 'pipe',
-    env: { PATH: process.env.PATH, TMPDIR: SCRATCH, BUN_INSTALL_CACHE_DIR: '/Volumes/code-bank/caches/bun/install-cache' },
+    env: { PATH: process.env.PATH, TMPDIR: SCRATCH, BUN_INSTALL_CACHE_DIR: packageCache },
   });
   let expired = false;
   const timeout = setTimeout(() => { expired = true; child.kill(); }, 90_000);

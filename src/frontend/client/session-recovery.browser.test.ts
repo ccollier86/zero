@@ -520,7 +520,7 @@ async function openHarness(options: Partial<AuthorityState> & { cookie?: string 
         const body = await request.json() as { refreshToken?: string };
         if (state.refreshUnavailable) return Response.json({ error: 'Temporarily unavailable', code: 'AUTH_NOT_READY' }, { status: 503 });
         if (state.rejectRefresh || body.refreshToken !== state.credential) {
-          return Response.json({ error: 'Invalid refresh', code: 'UNAUTHORIZED' }, { status: 401 });
+          return Response.json({ error: 'Invalid refresh', code: 'INVALID_REFRESH_TOKEN' }, { status: 401 });
         }
         if (state.stallRefreshBody) {
           return new Response(new ReadableStream<Uint8Array>({
@@ -536,7 +536,7 @@ async function openHarness(options: Partial<AuthorityState> & { cookie?: string 
         return Response.json({ error: 'PRIVATE_RECOVERY_DETAIL', code: 'AUTH_NOT_READY' }, { status: 503 });
       }
       if (path === `/auth/${state.rejectedEndpoint}`) {
-        return Response.json({ error: 'Rejected session', code: 'UNAUTHORIZED' }, { status: state.rejectStatus });
+        return Response.json({ error: 'Rejected session', code: state.rejectStatus === 401 ? 'UNAUTHORIZED' : 'ACCOUNT_SUSPENDED' }, { status: state.rejectStatus });
       }
       if ((path === '/auth/me' || path === '/auth/authorization')
         && !request.headers.get('Authorization')?.startsWith('Bearer header.')) {
@@ -562,7 +562,7 @@ async function openHarness(options: Partial<AuthorityState> & { cookie?: string 
       if (path === '/auth/tenants/switch') {
         const body = await request.json() as { tenantId: string; refreshToken: string };
         if (body.refreshToken !== state.credential) {
-          return Response.json({ error: 'Invalid refresh', code: 'UNAUTHORIZED' }, { status: 401 });
+          return Response.json({ error: 'Invalid refresh', code: 'INVALID_REFRESH_TOKEN' }, { status: 401 });
         }
         state.tenant = body.tenantId;
         state.credential = `synthetic-tenant-${state.refreshes}`;

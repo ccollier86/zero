@@ -1,12 +1,13 @@
 /** Native session restoration, persistence, and serialized refresh rotation. */
 
-import type { NativeStoredSession, NativeTokenSet } from './oidc-types';
-import { isSupersededOperation } from './lifecycle';
+import type { NativePendingAuthorization, NativeStoredSession, NativeTokenSet } from './oidc-types';
+import { isSupersededOperation, supersededOperation } from './lifecycle';
 import { NativeAuthError, toNativeAuthError } from './errors';
 import { commitNativeSession, discardNativeSession, persistNativeRefreshAttempt } from './session-commit';
-import { storedSessionMatchesClient, type NativeSessionContext } from './session-context';
+import { assertNativeVaultScope, storedSessionMatchesClient, type NativeSessionContext } from './session-context';
+import { isTerminalRefreshRecoveryFailure } from './refresh-failure';
 import { performNativeSessionRefresh } from './session-refresh';
-import { createOperationSignal, raceWithSignal } from './abort';
+import { createOperationSignal, raceWithSignal, runNativeStage, throwIfAborted } from './abort';
 import { revokeNativeRefreshTokenBestEffort } from './best-effort-revocation';
 import {
   listNativeTenants,
@@ -16,6 +17,7 @@ import type { NativeAuthenticatedFetchOptions, NativeTenantListResult } from './
 
 export class NativeSessionManager {
   private stored: NativeStoredSession | null = null;
+  private lastOwnedGrant?: string;
   private refreshing: { generation: number; promise: Promise<string | null> } | null = null;
   private switching: { tenantId: string; promise: Promise<void> } | null = null;
   private listing: Promise<NativeTenantListResult> | null = null;
@@ -23,18 +25,21 @@ export class NativeSessionManager {
   constructor(private readonly input: NativeSessionContext) {}
   async initialize(generation = this.input.lifecycle.capture()): Promise<void> {
     if (!this.input.lifecycle.isCurrent(generation)) return;
-    const stored = await this.input.vault.loadSession();
+    const bound = createOperationSignal(undefined, Math.min(5000, this.input.networkTimeoutMs));
+    let stored;
+    try {
+      stored = await raceWithSignal(this.input.vault.loadSession(), bound.signal);
+    } catch (error) {
+      if (bound.signal.aborted) throw pendingRefresh();
+      throw error;
+    } finally {
+      bound.dispose();
+    }
     if (!this.input.lifecycle.isCurrent(generation)) return;
     if (!stored) return this.input.state.setAnonymous();
-    if (!storedSessionMatchesClient(stored, this.input.issuer, this.input.clientId)) {
-      await this.input.lifecycle.commit(async () => {
-        if (!this.input.lifecycle.isCurrent(generation)) return;
-        await this.input.vault.clearSession();
-        this.input.state.setAnonymous();
-      });
-      return;
-    }
+    assertNativeVaultScope(stored, this.input);
     this.stored = stored;
+    this.lastOwnedGrant = stored.refreshRecovery?.grantId;
     try {
       await this.refresh(true, generation);
     } catch (error) {
@@ -52,8 +57,13 @@ export class NativeSessionManager {
     tokens: NativeTokenSet,
     identity: NativeStoredSession['identity'],
     generation: number,
+    enrollment?: NativePendingAuthorization['enrollment'],
+    signal?: AbortSignal,
   ): Promise<void> {
-    await commitNativeSession(this.commitInput(), tokens, identity, generation, true);
+    await commitNativeSession(
+      this.commitInput(), tokens, identity, generation, true, enrollment?.binding,
+      signal, enrollment?.revision,
+    );
   }
   async accessToken(options?: NativeAuthenticatedFetchOptions): Promise<string | null> {
     if (this.switching) return this.switching.promise.then(() => this.input.state.usableAccessToken(0));
@@ -92,7 +102,7 @@ export class NativeSessionManager {
     if (!this.stored) return Promise.resolve(null);
     if (!this.refreshing || this.refreshing.generation !== generation) {
       const promise = this.runCredentialOperation(
-        () => this.performRefresh(generation),
+        generation, (signal) => this.performRefresh(generation, signal),
       ).finally(() => {
         if (this.refreshing?.promise === promise) this.refreshing = null;
       });
@@ -100,15 +110,24 @@ export class NativeSessionManager {
     }
     return this.refreshing.promise;
   }
-  async clearLocal(): Promise<void> {
+  /** Retire this process only when the shared vault no longer belongs to this client. */
+  forgetLocal(): void {
     this.stored = null;
-    await this.input.vault.clearSession();
+  }
+
+  async clearLocal(expected?: NativeStoredSession | string): Promise<void> {
+    const grant = this.stored?.refreshRecovery?.grantId ?? this.lastOwnedGrant;
+    this.stored = null;
+    if (grant && typeof expected === 'object' && expected.refreshRecovery?.grantId !== grant) {
+      throw supersededOperation();
+    }
+    if (expected || !this.input.vault.transactional) await this.input.vault.clearSession(expected);
   }
   listTenants(): Promise<NativeTenantListResult> {
     if (this.listing) return this.listing;
     const generation = this.input.lifecycle.capture();
     const promise = this.runCredentialOperation(
-      () => this.performTenantList(generation),
+      generation, (signal) => this.performTenantList(generation, signal),
     ).finally(() => {
       if (this.listing === promise) this.listing = null;
     });
@@ -116,10 +135,10 @@ export class NativeSessionManager {
     return promise;
   }
 
-  private async performTenantList(generation: number): Promise<NativeTenantListResult> {
-    const current = await this.currentForTenantOperation(generation);
+  private async performTenantList(generation: number, signal: AbortSignal): Promise<NativeTenantListResult> {
+    const current = await this.currentForTenantOperation(generation, signal);
     const bounded = createOperationSignal(
-      undefined, this.input.networkTimeoutMs, 'Tenant list request timed out.',
+      signal, this.input.networkTimeoutMs, 'Tenant list request timed out.',
     );
     try {
       return await raceWithSignal(listNativeTenants(
@@ -149,7 +168,7 @@ export class NativeSessionManager {
     }
     const generation = this.input.lifecycle.capture();
     const promise = this.runCredentialOperation(
-      () => this.performTenantSwitch(normalized, generation),
+      generation, (signal) => this.performTenantSwitch(normalized, generation, signal),
     ).finally(() => {
       if (this.switching?.promise === promise) this.switching = null;
     });
@@ -157,14 +176,14 @@ export class NativeSessionManager {
     return promise;
   }
 
-  private async performTenantSwitch(tenantId: string, generation: number): Promise<void> {
-    const previous = await this.currentForTenantOperation(generation);
+  private async performTenantSwitch(tenantId: string, generation: number, signal: AbortSignal): Promise<void> {
+    const previous = await this.currentForTenantOperation(generation, signal);
     const proof = this.proofFor(previous, generation);
     this.input.state.setAuthorizing();
     let tokens: NativeTokenSet | null = null;
     try {
       const bounded = createOperationSignal(
-        undefined, this.input.networkTimeoutMs, 'Tenant switch request timed out.',
+        signal, this.input.networkTimeoutMs, 'Tenant switch request timed out.',
       );
       let identity: NativeStoredSession['identity'];
       try {
@@ -189,20 +208,26 @@ export class NativeSessionManager {
       } finally {
         bounded.dispose();
       }
-      await commitNativeSession(this.commitInput(), tokens, identity, generation, true, previous.refreshRecovery);
+      await commitNativeSession(this.commitInput(), tokens, identity, generation, true, previous.refreshRecovery, signal);
     } catch (error) {
-      // Once a switch request is sent, a lost response cannot prove whether
-      // the server committed it. Discard the old local proof rather than risk
-      // crossing a tenant boundary with stale process state.
+      const authError = toNativeAuthError(error, 'NATIVE_TENANT_SWITCH_FAILED');
+      // An interrupted v2 exchange has no verified target. Withhold both
+      // tenants until the next owner re-reads and validates committed state.
+      if (previous.refreshRecovery?.grantId && !isTerminalRefreshRecoveryFailure(authError)) {
+        if (!this.input.lifecycle.isCurrent(generation)) throw supersededOperation();
+        const reported = !authError.outcome || authError.code === 'OIDC_TOKEN_REQUEST_FAILED'
+          ? pendingRefresh(authError.retryAfterMs) : authError;
+        this.input.state.setError(reported);
+        throw reported;
+      }
       if (tokens?.refreshToken) this.revokeUncommitted(tokens.refreshToken, previous);
       if (!this.input.lifecycle.isCurrent(generation)) throw error;
-      await discardNativeSession(this.commitInput(), previous, generation).catch(() => undefined);
-      const authError = toNativeAuthError(error, 'NATIVE_TENANT_SWITCH_FAILED');
-      if (this.input.lifecycle.isCurrent(generation)) this.input.state.setError(authError);
+      this.input.state.setError(authError);
+      await discardNativeSession(this.commitInput(), previous, generation, signal).catch(() => undefined);
       throw authError;
     }
   }
-  private performRefresh(generation: number): Promise<string> {
+  private performRefresh(generation: number, signal: AbortSignal): Promise<string> {
     this.input.lifecycle.assertCurrent(generation);
     const previous = this.stored;
     if (!previous) throw new Error('Native session disappeared during refresh.');
@@ -210,20 +235,21 @@ export class NativeSessionManager {
       context: this.input,
       previous,
       generation,
-      saveAttempt: async (binding) => {
-        await persistNativeRefreshAttempt(this.commitInput(), previous, binding, generation);
+      signal,
+      saveAttempt: async (binding, abort) => {
+        await persistNativeRefreshAttempt(this.commitInput(), previous, binding, generation, abort);
       },
-      establish: (tokens, identity, binding) =>
-        commitNativeSession(this.commitInput(), tokens, identity, generation, false, binding),
-      discard: () => discardNativeSession(this.commitInput(), previous, generation),
+      establish: (tokens, identity, binding, abort) =>
+        commitNativeSession(this.commitInput(), tokens, identity, generation, false, binding, abort),
+      discard: () => discardNativeSession(this.commitInput(), previous, generation, signal),
     });
   }
 
-  private async currentForTenantOperation(generation: number): Promise<NativeStoredSession> {
+  private async currentForTenantOperation(generation: number, signal: AbortSignal): Promise<NativeStoredSession> {
     this.input.lifecycle.assertCurrent(generation);
     // Resolve a possibly spent predecessor before using the credential on a
     // different endpoint. This is already inside the credential operation queue.
-    if (this.stored?.refreshRecovery?.attemptId) await this.performRefresh(generation);
+    if (this.stored?.refreshRecovery?.attemptId) await this.performRefresh(generation, signal);
     this.input.lifecycle.assertCurrent(generation);
     if (!this.stored) throw sessionRequired();
     return this.stored;
@@ -238,17 +264,85 @@ export class NativeSessionManager {
   }
 
   /** Serialize every operation that reads or consumes the rotating proof. */
-  private runCredentialOperation<T>(operation: () => Promise<T>): Promise<T> {
-    const pending = this.credentialOperationTail.then(operation, operation);
+  private async runCredentialOperation<T>(
+    generation: number, operation: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    const bounded = createOperationSignal(undefined, this.input.networkTimeoutMs);
+    const { signal } = bounded;
+    const storage = this.input.vault.transactional;
+    const previousError = this.input.state.state.error;
+    const queueTimer = setTimeout(() => bounded.abort(), 5_000);
+    const run = async () => {
+      throwIfAborted(signal);
+      this.input.lifecycle.assertCurrent(generation);
+      if (!storage) {
+        clearTimeout(queueTimer);
+        return operation(signal);
+      }
+      return raceWithSignal(storage.run(signal, async () => {
+        clearTimeout(queueTimer);
+        await this.reloadCredential(generation, signal);
+        throwIfAborted(signal);
+        this.input.lifecycle.assertCurrent(generation);
+        return operation(signal);
+      }), signal);
+    };
+    const pending = this.credentialOperationTail.then(run, run);
     this.credentialOperationTail = pending.then(() => undefined, () => undefined);
-    return pending;
+    try {
+      return await raceWithSignal(pending, signal);
+    } catch (error) {
+      if (!this.input.lifecycle.isCurrent(generation)) throw supersededOperation();
+      if (signal.aborted) {
+        // A cleanup deadline cannot change an issuer denial to a retryable failure.
+        const denied = this.input.state.state.error;
+        if (denied !== previousError && denied
+          && (denied.outcome === 'denied' || denied.outcome === 'approval_required')) {
+          throw new NativeAuthError(denied.message, denied.code, denied.status);
+        }
+        const reported = pendingRefresh();
+        this.input.state.setRefreshError(reported);
+        throw reported;
+      }
+      if (storage && isSupersededOperation(error)) {
+        this.stored = null;
+        this.input.state.setAnonymous();
+      } else if (storage && !(error instanceof NativeAuthError)) {
+        const reported = pendingRefresh();
+        this.input.state.setRefreshError(reported);
+        throw reported;
+      } else if (error instanceof NativeAuthError && error.outcome === 'storage_locked') {
+        this.input.state.setRefreshError(error);
+      }
+      throw error;
+    } finally {
+      clearTimeout(queueTimer);
+      bounded.dispose();
+    }
+  }
+
+  /** Re-read after exclusive acquisition without crossing a sign-in or tenant boundary. */
+  private async reloadCredential(generation: number, signal: AbortSignal): Promise<void> {
+    const current = await runNativeStage(signal, () => this.input.vault.loadSession());
+    this.input.lifecycle.assertCurrent(generation);
+    const prior = this.stored;
+    if (!current || !prior || !storedSessionMatchesClient(current, this.input.issuer, this.input.clientId)
+      || current.subject !== prior.subject
+      || current.activeTenant?.tenantId !== prior.activeTenant?.tenantId
+      || (prior.refreshRecovery?.grantId
+        ? prior.refreshRecovery.grantId !== current.refreshRecovery?.grantId
+        : prior.refreshToken !== current.refreshToken)) throw supersededOperation();
+    this.stored = current;
   }
 
   private commitInput() {
     return {
       context: this.input,
       current: () => this.stored,
-      replaceCurrent: (session: NativeStoredSession | null) => { this.stored = session; },
+      replaceCurrent: (session: NativeStoredSession | null) => {
+        if (session) this.lastOwnedGrant = session.refreshRecovery?.grantId;
+        this.stored = session;
+      },
     };
   }
 
@@ -263,4 +357,9 @@ function sessionRequired(): NativeAuthError {
   return new NativeAuthError(
     'An authenticated native session is required.', 'NATIVE_SESSION_REQUIRED', 401,
   );
+}
+
+/** A deadline never proves that a pending credential write or issuer request failed. */
+function pendingRefresh(retryAfterMs?: number): NativeAuthError {
+  return new NativeAuthError('Could not confirm sign-in renewal. Try again.', 'NATIVE_REFRESH_RECOVERY_PENDING', undefined, { retryAfterMs });
 }

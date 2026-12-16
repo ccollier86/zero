@@ -1,10 +1,11 @@
 /** Public-client authorization-code, refresh, and revocation requests. */
 
+import { signedNativeForm } from './signed-form';
 import type { NativeFetch } from './adapter-types';
 import { NativeAuthError } from './errors';
 import type { NativeOidcMetadata, NativeTokenSet } from './oidc-types';
 import type { NativeTenantListResult, NativeTenantSummary } from './client-types';
-import { credentialProofHeader, type NativeCredentialProof } from './refresh-proof';
+import type { NativeCredentialProof } from './refresh-proof';
 
 interface TokenClient {
   metadata: NativeOidcMetadata;
@@ -16,6 +17,7 @@ interface TokenClient {
 export async function exchangeAuthorizationCode(
   client: TokenClient,
   input: { code: string; redirectUri: string; codeVerifier: string; signal?: AbortSignal },
+  proof?: NativeCredentialProof,
 ): Promise<NativeTokenSet> {
   const tokens = await requestTokens(client, {
     grant_type: 'authorization_code',
@@ -23,7 +25,8 @@ export async function exchangeAuthorizationCode(
     redirect_uri: input.redirectUri,
     code_verifier: input.codeVerifier,
     client_id: client.clientId,
-  }, input.signal);
+    ...(proof?.binding.attemptId ? { refresh_attempt_id: proof.binding.attemptId } : {}),
+  }, input.signal, client.metadata.token_endpoint, proof);
   if (!tokens.refreshToken) {
     throw new NativeAuthError('Token response omitted native session tokens.', 'OIDC_TOKEN_RESPONSE_INVALID');
   }
@@ -57,11 +60,10 @@ export async function listNativeTenants(
   proof?: NativeCredentialProof,
 ): Promise<NativeTenantListResult> {
   const capability = requireTenantCapability(client.metadata);
-  const response = await requestForm(client, capability.list_endpoint, {
+  const { response, body } = await signedNativeForm(client, capability.list_endpoint, {
     refresh_token: refreshToken,
     client_id: client.clientId,
   }, signal, proof);
-  const body = await response.json().catch(() => null) as Record<string, unknown> | null;
   if (!response.ok) throw tokenEndpointError(body, response.status);
   if (!body || (body.activeTenantId !== null && typeof body.activeTenantId !== 'string')
     || !Array.isArray(body.tenants)) {
@@ -101,9 +103,11 @@ async function requestTokens(
   proof?: NativeCredentialProof,
 ): Promise<NativeTokenSet> {
   const sentAt = proof?.signer?.now();
-  const response = await requestForm(client, endpoint, params, signal, proof);
-  const body = await response.json().catch(() => null) as Record<string, unknown> | null;
-  if (!response.ok) throw tokenEndpointError(body, response.status);
+  const started = proof?.binding.grantId ? globalThis.performance?.now() : undefined;
+  const { response, body } = await signedNativeForm(client, endpoint, params, signal, proof);
+  if (!response.ok) {
+    throw tokenEndpointError(body, response.status, response.headers.get('Retry-After'));
+  }
   if (!body || typeof body.access_token !== 'string' || !body.access_token
     || typeof body.expires_in !== 'number' || !Number.isFinite(body.expires_in)
     || body.expires_in <= 0 || String(body.token_type).toLowerCase() !== 'bearer') {
@@ -124,36 +128,12 @@ async function requestTokens(
     refreshToken: typeof body.refresh_token === 'string' ? body.refresh_token : '',
     idToken: typeof body.id_token === 'string' ? body.id_token : undefined,
     expiresIn: body.expires_in,
+    ...(started === undefined ? {} : { accessLifetimeStartedAt: started }),
     ...(sentAt === undefined ? {} : { accessExpiresAt: sentAt + body.expires_in * 1000 }),
     ...(refreshTokenBinding ? { refreshTokenBinding } : {}),
     scope: typeof body.scope === 'string' ? body.scope : undefined,
     activeTenant,
   };
-}
-
-async function requestForm(
-  client: TokenClient,
-  endpoint: string,
-  params: Record<string, string>,
-  signal?: AbortSignal,
-  proof?: NativeCredentialProof,
-): Promise<Response> {
-  const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' });
-  if (proof) {
-    headers.set('DPoP', await credentialProofHeader(proof, endpoint, params.refresh_token!, {
-      ...(params.refresh_attempt_id ? { refresh_attempt_id: params.refresh_attempt_id } : {}),
-      ...(params.tenant_id ? { tenant_id: params.tenant_id } : {}),
-    }, signal));
-  }
-  return client.fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body: new URLSearchParams(params),
-    signal,
-    cache: 'no-store',
-    credentials: 'omit',
-    redirect: 'error',
-  });
 }
 
 function requireTenantCapability(metadata: NativeOidcMetadata) {
@@ -183,8 +163,17 @@ function parseTenantSummary(value: unknown): NativeTenantSummary | null {
   };
 }
 
-function tokenEndpointError(body: Record<string, unknown> | null, status: number): NativeAuthError {
+/** Only a protocol error from the token endpoint can establish a terminal denial. */
+function tokenEndpointError(
+  body: Record<string, unknown> | null, status: number, retryAfter?: string | null,
+): NativeAuthError {
   const error = typeof body?.error === 'string' ? body.error : 'request_failed';
-  const code = error.toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 64);
-  return new NativeAuthError('Token request failed.', `OIDC_TOKEN_${code}`, status);
+  const allowed = ['invalid_grant', 'invalid_client', 'unauthorized_client', 'invalid_dpop_proof',
+    'use_dpop_nonce', 'temporarily_unavailable', 'server_error'];
+  const code = status === 400 && allowed.includes(error) || error === 'temporarily_unavailable'
+    || error === 'server_error' ? error.toUpperCase() : 'REQUEST_FAILED';
+  const delay = retryAfter && /^[0-9]{1,10}$/.test(retryAfter)
+    ? Number(retryAfter) * 1000 : Date.parse(retryAfter ?? '') - Date.now();
+  return new NativeAuthError('Token request failed.', `OIDC_TOKEN_${code}`, status,
+    Number.isFinite(delay) && delay >= 0 ? { retryAfterMs: Math.min(delay, 86_400_000) } : undefined);
 }

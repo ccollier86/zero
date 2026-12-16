@@ -8,6 +8,8 @@ import type { TokenService } from '../token-service';
 import { AuthError, type UserRecord } from '../types';
 import type { UserStore } from '../user-store';
 import type { PreparedNativeSession } from './native-auth-records';
+import { accessSecondsRemaining } from './native-credential-lifetime';
+import { NativeTokenError, nativeTokenErrorResponse } from './native-token-error';
 import { rotateNativeRefresh } from './native-refresh-flow';
 import type { NativeServiceContext } from './native-service-context';
 import { NativeSessionStore } from './native-session-store';
@@ -35,6 +37,13 @@ function prepared(raw: string, familyId: string, createdAt: number, rotationCoun
 }
 
 describe('NativeSessionStore refresh-family bounds', () => {
+  test('a receipt never rounds the signed access deadline upward', () => {
+    expect(accessSecondsRemaining(3_000, 1_000)).toBe(2);
+    expect(accessSecondsRemaining(3_000, 1_001)).toBe(1);
+    expect(accessSecondsRemaining(3_000, 2_001)).toBe(0);
+    expect(accessSecondsRemaining(3_000, 4_001)).toBe(0);
+  });
+
   test('rejects an async runtime profile guard', () => {
     const { db, store } = setup({});
     try {
@@ -97,9 +106,14 @@ describe('NativeSessionStore refresh-family bounds', () => {
       expect(store.get('bound')).not.toBeNull();
 
       store.consumeCodeAndInsert(() => true, prepared('paced', 'family-paced', now, 1));
-      await expect(rotateNativeRefresh(context, {
+      const rejection = await rotateNativeRefresh(context, {
         refreshToken: 'paced', clientId: 'desktop',
-      })).rejects.toMatchObject({ code: 'temporarily_unavailable' });
+      }).catch(error => error);
+      expect(rejection).toBeInstanceOf(NativeTokenError);
+      expect(rejection).toMatchObject({ code: 'temporarily_unavailable' });
+      const response = nativeTokenErrorResponse(rejection);
+      expect(response.status).toBe(429);
+      expect(Number(response.headers.get('Retry-After'))).toBeWithin(1, 31);
       expect(store.get('paced')?.consumedAt).toBeNull();
       now += 30_000;
       const rotated = await rotateNativeRefresh(context, {

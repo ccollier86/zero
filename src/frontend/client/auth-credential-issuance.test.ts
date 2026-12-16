@@ -131,7 +131,7 @@ describe('operation-owned credential issuance', () => {
   test('owned rejected refresh retires inline instead of nesting the logout lock', async () => {
     const fixture = environment(), session = controller(fixture.options);
     await session.completeAuthentication(result());
-    mock(() => Response.json({}, { status: 401 }));
+    mock(() => Response.json({ code: 'INVALID_REFRESH_TOKEN' }, { status: 401 }));
     const scope = session.authorizationScopeKey;
     const response = await session.runCredentialIssuance(() => session.assertAuthorizationScopeCurrent(scope), async lease => {
       return lease.requestWithAuth(async () => Response.json({}, { status: 401 }));

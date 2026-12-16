@@ -1,3 +1,4 @@
+/** Coordinate one browser refresh attempt with its durable recovery journal. */
 import type { BrowserAuthCoordinator, BrowserAuthCredentialRecord } from './auth-browser-coordination';
 import { parseAuthRefreshResponse } from './auth-completion-parser';
 import { browserRefreshKeyStore, signRefresh, type RefreshKeyStore } from './auth-refresh-proof';
@@ -90,7 +91,7 @@ export class AuthRefreshExchange {
           if (!validTime()) throw new Error('Expired browser refresh attempt');
         });
         this.check(current);
-        if (recovered.response.status === 401 || recovered.response.status === 403) {
+        if (recovered.denied) {
           return { record: current, data: null };
         }
         if (!recovered.response.ok) throw new Error('Browser refresh unavailable');

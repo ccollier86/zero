@@ -6,6 +6,7 @@
  * package runtime boundary is exercised by package-distribution.test.ts.
  */
 
+import { packageScratch } from '../test-support/package-storage';
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
@@ -15,7 +16,7 @@ import { buildZeroApp } from '../build/build-app';
 import { BUN_ENGINE_RANGE, MINIMUM_BUN_VERSION } from '../runtime/bun-runtime';
 
 async function createTempRoot(): Promise<string> {
-  const baseDir = '/Volumes/code-bank/tmp/scratch/zero-platform';
+  const baseDir = packageScratch;
   await mkdir(baseDir, { recursive: true });
   return mkdtemp(join(baseDir, 'test-create-zero-'));
 }

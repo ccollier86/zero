@@ -8,7 +8,7 @@ visibility: internal
 system: cross-system
 feature: upgrade
 maturity: supported
-applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1"]
+applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0"]
 modes: [single, multi, simple-RBAC, advanced-RBAC, single-topology, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -48,6 +48,27 @@ Dry-run first. Optional check scripts can execute arbitrary app code; inspect
 them before enabling them.
 
 ## Changes That Need An App Plan
+
+### Durable native renewal in 2.14.0
+
+1. Verify the selected archive, source commit and digest. Rehearse SYSTEM
+   migration 054 with populated v1 credentials and browser lineage, then
+   boot twice. Stop old writers first. Keep a consistent pre-upgrade restore
+   point including issuer keys. The updater does not run migrations.
+2. Upgrade the [issuer](../backend/guardian/native-provider.md#negotiated-installation-proof-in-2140)
+   before hosts. Retain the recovery key, issuer, client IDs and exact
+   installation authority. Existing clients keep v1 behavior. Opt into late
+   replacement only after reviewing both callbacks and testing revocation.
+3. Upgrade host storage and proxy filters before enabling
+   [durableRefresh](../backend/native-auth/framework-client.md#durable-installation-credentials).
+   Verify two installations, both restart paths, denied access, long
+   disconnects and simultaneous sign-out. Package installation alone enables
+   no new enrollments. Device approval duration is unchanged.
+4. To pause new enrollment, retain the verifier, keys and callbacks with
+   `clientIds: []`. Keep serving enrolled devices. Never run a pre-054 writer
+   on migrated state or discard pending attempts. Prefer a compatible forward
+   repair. Any restore must reconcile subsequent revocations and generations
+   with writers stopped before reopening access.
 
 ### Scheduling foundation versus full Calendar
 

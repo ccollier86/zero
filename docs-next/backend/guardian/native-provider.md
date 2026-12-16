@@ -8,7 +8,7 @@ visibility: internal
 system: guardian
 feature: native-and-extension-oidc-public-clients
 maturity: supported
-applies_to: ["2.6.0 native foundation", "2.10.4 consent callback correction"]
+applies_to: ["2.6.0 native foundation", "2.10.4 consent callback correction", "2.14.0"]
 modes: [single-simple, single-advanced, multi-simple, multi-advanced]
 reviewed_against:
   package: "@zero/framework"
@@ -266,6 +266,62 @@ This allows a still-valid bearer while a shared proactive rotation runs.
 It does not permit expired/rejected bearers or replay arbitrary writes.
 [Stupify upgrade and rehearsal](../../guides/stupify-auth-recovery.md)
 includes pairing, application lease and rollback checks.
+
+## Negotiated installation proof in 2.14.0
+
+Use the [TypeScript client](../native-auth/framework-client.md#durable-installation-credentials)
+with `durableRefresh: true` only after upgrading every issuer writer and testing
+the gateway. HTTPS discovery advertises `native_refresh_proof_version: 2`
+when the verifier is configured. The existing recovery client list controls
+new enrollment. A fresh approval commits the installation key thumbprint in
+the S256 PKCE verifier. A valid existing credential can enroll during renewal.
+A spent credential cannot establish a new binding. Preserve subject, tenant,
+MFA, client, redirect, registration and current-account checks throughout.
+
+Each v2 operation uses the form field `refresh_proof_version=2`, protected
+header `zero_native_proof: 2` and signed version claim. Guardian first checks
+the signature and request binding, then returns HTTP 400 `use_dpop_nonce`
+with a 60-second `DPoP-Nonce` before spending anything. This is expected
+even on a synchronized device. Allow one extra round trip and signature.
+The client signs again with a new proof ID, the nonce and the same credential,
+key and attempt. The verifier binds the nonce to the issuer, method, endpoint,
+client, grant, key, credential digest, attempt and applicable tenant. It spends
+the answer against server time. ID validation, TLS and v1 time checks remain
+independent. Preserve `DPoP`, `DPoP-Nonce`, error JSON and `Retry-After` through
+host and proxy filters. Never cache replies or retry a POST in middleware.
+Count `auth.native.proof_challenged` separately from `auth.native.proof_rejected`.
+
+For bound tenant listing and switching, Guardian checks the source family
+again, including at switch commit. The replacement keeps its key and has a
+new family ID. Bind it to the correct installation before further protected
+operations. Revocation remains possible when the application denies access.
+
+### Late recovery
+
+Add `auth.nativeApps.refreshRecovery.authorizeOrphan` only when the application
+can synchronously prove an active installation. Both callbacks receive
+`{ ownerUserId, familyId, clientId }` and must return a boolean. Use indexed
+reads of current registration, account and device generations. Return false
+for removed, replaced or expired trust. Throw if authority is temporarily
+unavailable. A missing row may pass `authorizeFamily` only with independent
+evidence of a valid pending registration. Require full approval for
+`authorizeOrphan`. A client ID or local vault reference never suffices.
+
+With both checks configured, migration 054 lets Guardian track one outstanding
+v2 rotation per family. An exact retry first uses the short encrypted receipt.
+After its deadline, a fresh challenge and both live checks can replace only
+the unused, unacknowledged successor. The writer atomically invalidates its
+refresh and access credentials and replaces the same rotation. Losing that
+reply is recoverable again. The family ID, absolute expiry and rotation count
+do not advance on replacement. No expired access is returned.
+
+Use an authenticated Guardian request after the durable save to acknowledge
+the successor. The first verified use of its bearer (including UserInfo)
+or signed use of the successor refresh credential retires late replacement.
+Keep access verification on Guardian. Offline JWT verification alone cannot
+observe an orphan replacement. An acknowledged family with lost local storage
+requires repair. This protocol does not extend expired trust, create a new
+family on exhaustion or grant a playback lease.
 
 ## SDK Boundary
 

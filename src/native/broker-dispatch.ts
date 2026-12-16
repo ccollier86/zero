@@ -37,7 +37,11 @@ export async function dispatchNativeAuthBrokerCommand(
     return {
       ok: false,
       snapshot: channel.snapshot(),
-      error: { code: safe.code, message: safe.message, status: safe.status },
+      error: {
+        code: safe.code, message: safe.message, status: safe.status,
+        ...(safe.outcome && { outcome: safe.outcome }),
+        ...(safe.retryAfterMs !== undefined && { retryAfterMs: safe.retryAfterMs }),
+      },
     };
   }
 }

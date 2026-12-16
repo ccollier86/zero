@@ -4,6 +4,8 @@ import type { Statement } from 'bun:sqlite';
 import type { ReactiveDB } from '../../sync/reactive-db';
 import { hashToken } from '../../tokens/token-utils';
 import type { NativeSessionRecord, PreparedNativeSession } from './native-auth-records';
+import { requireNativeLifetime } from './native-credential-lifetime';
+import { NativePendingRefreshStore } from './native-pending-refresh-store';
 import { toNativeSession } from './native-row-mappers';
 import {
   NativeSessionPolicyStore,
@@ -19,7 +21,7 @@ import { invokeSynchronousAuthCallback } from '../auth-synchronous-callback';
 import type { NativeTokenResult } from './native-auth-service-types';
 import type { NativeRefreshProof } from './native-refresh-proof';
 import {
-  accessSecondsRemaining, BOUND_REFRESH_HASH_PREFIX, boundRefreshHash, NativeRefreshRecoveryStore,
+  BOUND_REFRESH_HASH_PREFIX, boundRefreshHash, NativeRefreshRecoveryStore,
 } from './native-refresh-recovery-store';
 
 export type NativeRotationResult = 'rotated' | 'reused' | 'throttled' | 'exhausted' | 'proof-required';
@@ -31,6 +33,7 @@ interface RecoverableRotation {
   encryptionKey: string;
   admit: (session: NativeSessionRecord) => boolean;
   admitFamily?: (session: NativeSessionRecord) => boolean;
+  admitOrphan?: (session: NativeSessionRecord) => boolean;
   successor?: {
     session: PreparedNativeSession;
     reply: NativeTokenResult;
@@ -48,6 +51,7 @@ export class NativeSessionStore {
   private readonly getByHash: Statement;
   private readonly getById: Statement;
   private readonly recovery: NativeRefreshRecoveryStore;
+  private readonly pending: NativePendingRefreshStore;
   private readonly consumeStatement: Statement;
   private readonly revokeFamilyStatement: Statement;
   private readonly hasOwnedBoundFamily: Statement;
@@ -76,6 +80,7 @@ export class NativeSessionStore {
     this.getByHash = db.prepare(readSession + ' WHERE sessions.token_hash IN (?, ?) LIMIT 1');
     this.getById = db.prepare(readSession + ' WHERE sessions.token_id = ?');
     this.recovery = new NativeRefreshRecoveryStore(db);
+    this.pending = new NativePendingRefreshStore(db);
     this.consumeStatement = db.prepare(`UPDATE _auth_native_sessions
       SET consumed_at = ?, replaced_by = ?
       WHERE token_id = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ?
@@ -113,6 +118,7 @@ export class NativeSessionStore {
     consumeCode: () => boolean,
     session: PreparedNativeSession,
     admit: () => boolean = () => true,
+    proof?: NativeRefreshProof,
   ): boolean {
     return this.db.transaction(() => {
       this.assertCurrentProfile();
@@ -122,6 +128,8 @@ export class NativeSessionStore {
         '[auth] Native session admission must be synchronous.',
       );
       if (!admitted) return false;
+      if (proof && (proof.thumbprint !== session.refreshKeyThumbprint
+        || !this.recovery.claimProof(proof, this.policy.now()))) return false;
       const consumed = this.invokeBooleanCallback(
         consumeCode,
         'authorization-code-consumer-async',
@@ -173,6 +181,22 @@ export class NativeSessionStore {
     });
   }
 
+  /** Avoid pre-signing on short receipt hits. This lookup grants no authority. */
+  mayReplaceOrphan(current: NativeSessionRecord): boolean {
+    this.assertCurrentProfile();
+    return Boolean(current.replacedBy && this.pending.eligible(current, current.replacedBy, this.policy.now()));
+  }
+
+  /** Resolve a signed access identifier and atomically retire late recovery on first use. */
+  acceptIssuedAccess(tokenId: string, familyId: string, commit: boolean): boolean | null {
+    this.assertCurrentProfile();
+    const now = this.policy.now();
+    return commit
+      ? this.pending.acceptAccess(tokenId, familyId, now)
+      : this.pending.checkAccess(tokenId, familyId, now);
+  }
+
+  /** Admit one rotation, its encrypted result or an explicitly authorized orphan replacement. */
   rotateRecoverable(input: RecoverableRotation): NativeRecoverableRotationResult {
     return this.db.transaction(() => {
       this.assertCurrentProfile();
@@ -212,43 +236,67 @@ export class NativeSessionStore {
             'receipt-admission-async',
             '[auth] Native refresh receipt admission must be synchronous.',
           )) return { status: 'invalid' };
-        const reply = this.recovery.recover(current, active.tokenId, proof, encryptionKey, now);
-        return reply ? { status: 'recovered', reply } : { status: 'invalid' };
+        const deliveredAt = this.policy.now();
+        if (proof.expiresAt <= deliveredAt) return { status: 'proof-required' };
+        const reply = this.recovery.recover(current, active.tokenId, proof, encryptionKey, deliveredAt);
+        if (reply) return { status: 'recovered', reply };
+        if (proof.version !== 2 || !input.admitFamily || !input.admitOrphan
+          || !this.pending.eligible(current, active.tokenId, deliveredAt)) return { status: 'invalid' };
+        if (!proof.nonceVerified) return { status: 'proof-required' };
+        // Receipt expired after preflight. The next attempt can prepare outside the lock.
+        if (!successor) return { status: 'throttled' };
+        if (successor.session.refreshKeyThumbprint !== proof.thumbprint
+          || active.rotationCount !== current.rotationCount + 1
+          || active.expiresAt !== current.expiresAt
+          || !this.checkInstallationAuthority(input.admitOrphan, active)) return { status: 'invalid' };
+        this.pending.replace(current, active.tokenId, successor.session.tokenId);
+      } else {
+        // A valid proof over this successor confirms receipt even if rotation is throttled.
+        this.pending.acknowledge(current.tokenId);
+        const readiness = this.policy.rotationReadiness(current);
+        if (readiness === 'throttled') return { status: 'throttled' };
+        if (readiness === 'exhausted') {
+          this.policy.revokeFamily(current.familyId);
+          return { status: 'invalid' };
+        }
+        if (!successor || successor.session.refreshKeyThumbprint !== proof.thumbprint) return { status: 'invalid' };
+        const consumed = this.consumeStatement.get(now, successor.session.tokenId, current.tokenId, now);
+        if (!consumed) return { status: 'invalid' };
       }
-      const readiness = this.policy.rotationReadiness(current);
-      if (readiness === 'throttled') return { status: 'throttled' };
-      if (readiness === 'exhausted') {
-        this.policy.revokeFamily(current.familyId);
-        return { status: 'invalid' };
-      }
-      if (!successor || successor.session.refreshKeyThumbprint !== proof.thumbprint) return { status: 'invalid' };
-      const consumed = this.consumeStatement.get(now, successor.session.tokenId, current.tokenId, now);
-      if (!consumed) return { status: 'invalid' };
       this.insert(successor.session);
+      const committedAt = this.policy.now();
+      if (proof.expiresAt <= committedAt) throw new Error('Native proof expired before commit.');
       const reply = {
-        ...successor.reply, expires_in: accessSecondsRemaining(successor.accessExpiresAt, now),
+        ...successor.reply, expires_in: requireNativeLifetime(successor, committedAt),
       };
-      this.recovery.commitRotation({
-        current, successorId: successor.session.tokenId, proof, now, reply, encryptionKey,
+      const recoverAfter = this.recovery.commitRotation({
+        current, successorId: successor.session.tokenId, proof, now: committedAt, reply, encryptionKey,
         accessExpiresAt: successor.accessExpiresAt, identityExpiresAt: successor.identityExpiresAt,
       });
-      return { status: 'rotated', reply };
+      if (proof.version === 2 && input.admitFamily && input.admitOrphan) {
+        this.pending.record(current, successor.session.tokenId, recoverAfter);
+      }
+      return { status: current.consumedAt === null ? 'rotated' : 'recovered', reply };
     });
   }
 
   /** Check the binding and spend a fresh proof before non-rotation token use. */
   authorizeRefreshProof(
     session: NativeSessionRecord, proof?: NativeRefreshProof,
-  ): boolean {
+    admitFamily?: (session: NativeSessionRecord) => boolean,
+  ): 'authorized' | 'denied' | 'proof-required' {
     return this.db.transaction(() => {
       this.assertCurrentProfile();
       const current = this.readSession(this.getById.get(session.tokenId));
-      if (!current) return false;
-      if (!current.refreshProofRequired) return true;
-      if (!proof || current.refreshKeyThumbprint !== proof.thumbprint) return false;
+      if (!current) return 'denied';
+      if (!current.refreshProofRequired) return 'authorized';
+      if (!proof || current.refreshKeyThumbprint !== proof.thumbprint) return 'proof-required';
       const now = this.policy.now();
       this.recovery.cleanup(now, this.policy.config.cleanupBatchSize);
-      return this.recovery.claimProof(proof, now);
+      if (!this.recovery.claimProof(proof, now)) return 'proof-required';
+      if (admitFamily && !this.checkInstallationAuthority(admitFamily, current)) return 'denied';
+      this.pending.acknowledge(current.tokenId);
+      return 'authorized';
     });
   }
 
@@ -297,6 +345,7 @@ export class NativeSessionStore {
     replacement: PreparedNativeSession,
     admit: () => boolean,
     afterSwitch?: () => void,
+    admitFamily?: (session: NativeSessionRecord) => boolean,
   ): boolean {
     return this.db.transaction(() => {
       this.assertCurrentProfile();
@@ -310,6 +359,7 @@ export class NativeSessionStore {
       if (!active || active.tokenId !== current.tokenId || !fresh
         || fresh.refreshKeyThumbprint !== (current.refreshKeyThumbprint ?? null)
         || fresh.refreshKeyThumbprint !== (replacement.refreshKeyThumbprint ?? null)) return false;
+      if (fresh.refreshProofRequired && admitFamily && !this.checkInstallationAuthority(admitFamily, fresh)) return false;
       if (!this.invokeBooleanCallback(
         admit,
         'switch-admission-async',

@@ -148,6 +148,23 @@ describe('native request observability', () => {
     }).events).toHaveLength(0);
   });
 
+  test('separates proof challenges from rejections and redacts the nonce and request', () => {
+    const capture = eventCapture();
+    const config = nativeConfig(failingNativeService(), capture.emitCode);
+    for (const [code, definition] of [
+      ['use_dpop_nonce', OBS_CODES.AUTH_NATIVE_PROOF_CHALLENGED],
+      ['invalid_dpop_proof', OBS_CODES.AUTH_NATIVE_PROOF_REJECTED],
+    ] as const) {
+      emitUnexpectedNativeRequestFailure(config, 'token.exchange',
+        new NativeTokenError(code, PRIVATE_FAILURE, 400, undefined, PRIVATE_FAILURE));
+      const events = capture.events.query({ code: definition.code }).events;
+      expect(events).toHaveLength(1);
+      expect(events[0]?.metadata).toEqual({ operation: 'token.exchange' });
+      expect(JSON.stringify(events)).not.toContain(PRIVATE_FAILURE);
+    }
+    expect(capture.events.query({ code: OBS_CODES.AUTH_NATIVE_REQUEST_FAILED.code }).events).toHaveLength(0);
+  });
+
   test('reports and redacts an authorization server_error description', async () => {
     const capture = eventCapture();
     const service = {

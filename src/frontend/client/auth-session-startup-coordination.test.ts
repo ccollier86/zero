@@ -104,7 +104,7 @@ describe('startup rotation and identity hydration share one credential lock', ()
       mock((url, init) => {
         routes.push(new URL(url).pathname);
         if (url.endsWith('/auth/refresh')) return rotated();
-        if (url.endsWith('/auth/me')) return Response.json({}, { status });
+        if (url.endsWith('/auth/me')) return Response.json({ code: status === 401 ? 'UNAUTHORIZED' : 'ACCOUNT_SUSPENDED' }, { status });
         submittedLogout = JSON.parse(String(init?.body));
         return Response.json({ ok: true });
       });

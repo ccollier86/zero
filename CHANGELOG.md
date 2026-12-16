@@ -4,6 +4,19 @@ All notable Zero Platform changes are tracked here.
 
 ## Unreleased
 
+## 2.14.0 - 2026-12-16
+
+- Add opt-in [durable native renewal](docs-next/backend/native-auth/framework-client.md#durable-installation-credentials).
+  Guardian can bind the installation at approval and challenge signed requests
+  with issuer time. The TypeScript client supports transactional host storage,
+  bounded recovery, proactive renewal and typed retry decisions.
+- SYSTEM migration 054 tracks one pending rotation per participating family.
+  Optional late replacement requires fresh proof and two live application
+  checks. Keep the same family lifetime and rotation limits.
+- Browser recovery preserves pending proof across unrecognized gateway denials.
+  Guardian audits user generation changes even when zero browser sessions close.
+  Follow the [server-first upgrade plan](docs-next/guides/upgrade.md#durable-native-renewal-in-2140).
+
 ## 2.13.0 - 2026-12-11
 
 - Add [Calendar](docs-next/backend/calendar/index.md), opt-in scheduling on a

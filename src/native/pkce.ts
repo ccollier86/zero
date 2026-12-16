@@ -14,8 +14,11 @@ export interface NativeAuthorizationProof {
 /** Generate independent high-entropy PKCE, state, and OIDC nonce values. */
 export async function createAuthorizationProof(
   crypto: NativeCryptoAdapter,
+  keyThumbprint?: string,
 ): Promise<NativeAuthorizationProof> {
-  const codeVerifier = randomValue(crypto);
+  const codeVerifier = keyThumbprint
+    ? `zr2.${keyThumbprint}.${randomValue(crypto)}`
+    : randomValue(crypto);
   const codeChallenge = encodeBase64Url(await crypto.sha256(utf8(codeVerifier)));
   if (codeChallenge.length !== 43) throw invalidCrypto();
   return {

@@ -1,9 +1,11 @@
 /** Authorization-code verification and atomic native session creation. */
 
+import { nativeCredentialLifetime, requireNativeLifetime } from './native-credential-lifetime';
 import { assistedBindingForExchange } from './assisted-device-grant';
 import { OBS_CODES } from '../../observability/codes';
 import { withAuthCommitAdmission } from '../auth-commit-admission';
 import { verifyPkceS256 } from '../native';
+import { invalidRefreshProof } from './native-refresh-proof';
 import type { NativeCodeExchangeInput, NativeTokenResult } from './native-auth-service-types';
 import type { NativeServiceContext } from './native-service-context';
 import { prepareNativeSession } from './native-session-factory';
@@ -20,6 +22,16 @@ export async function exchangeNativeCode(
   if (code.clientId !== input.clientId || code.redirectUri !== input.redirectUri) invalidGrant();
   if (!await verifyPkceS256(input.codeVerifier, code.codeChallenge)) invalidGrant();
   tokenClient(context, input.clientId);
+  // S256 commits the installation key before approval. A gateway stripping
+  // every DPoP field cannot turn this approved exchange into a bearer family.
+  const proof = input.refreshProof;
+  const installation = /^zr2\.([A-Za-z0-9_-]{43})\.[A-Za-z0-9_-]{43}$/.exec(input.codeVerifier);
+  if (installation || proof) {
+    if (!installation || !proof || proof.version !== 2 || !proof.nonceVerified || !proof.attemptHash
+      || proof.thumbprint !== installation[1]
+      || !context.config.issuer.startsWith('https://')
+      || !context.config.native.refreshRecovery?.clientIds.includes(code.clientId)) invalidRefreshProof();
+  }
 
   const user = context.users.getUserById(code.userId);
   if (!user || !canReceiveTokens(user)) invalidGrant();
@@ -37,6 +49,7 @@ export async function exchangeNativeCode(
     authGeneration: code.authGeneration, ttlMs: context.config.refreshTtlMs,
     mfaVerifiedAt: code.mfaVerifiedAt,
     authority: authority.snapshot,
+    refreshKeyThumbprint: proof?.thumbprint,
   });
   const [accessToken, idToken] = await Promise.all([
     context.tokens.signNativeAccessToken(
@@ -48,10 +61,12 @@ export async function exchangeNativeCode(
   const stillCurrent = context.authority.resolve(user.userId, code);
   if (!stillCurrent
     || !sameNativeAuthority(authority.snapshot, stillCurrent.snapshot)) invalidGrant();
+  const lifetime = proof && nativeCredentialLifetime(accessToken, idToken, prepared.session.expiresAt);
   const committed = await withAuthCommitAdmission(context.users, () => context.sessions.consumeCodeAndInsert(
     () => context.codes.consume(code.codeId),
     prepared.session,
     () => {
+      if (lifetime) requireNativeLifetime(lifetime);
       tokenClient(context, code.clientId);
       assertNativeProfileCompletion(context.tokens, user.userId);
       const liveUser = context.users.getUserById(user.userId);
@@ -62,6 +77,7 @@ export async function exchangeNativeCode(
           || code.mfaVerifiedAt !== null)
         && Boolean(live && sameNativeAuthority(authority.snapshot, live.snapshot));
     },
+    proof,
   ));
   if (!committed) invalidGrant();
   if (assisted) {
@@ -80,7 +96,7 @@ export async function exchangeNativeCode(
     userId: user.userId,
     metadata: { clientId: code.clientId, familyId: prepared.session.familyId },
   });
-  return tokenResult(
+  const result = tokenResult(
     context,
     accessToken,
     prepared.rawRefreshToken,
@@ -88,6 +104,11 @@ export async function exchangeNativeCode(
     idToken,
     authority.activeTenant ?? undefined,
   );
+  if (lifetime) {
+    result.refresh_token_binding = 'dpop-v1';
+    result.expires_in = requireNativeLifetime(lifetime);
+  }
+  return result;
 }
 
 export function tokenResult(

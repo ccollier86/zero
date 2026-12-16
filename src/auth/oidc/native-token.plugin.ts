@@ -6,7 +6,6 @@ import { NativeAuthorizationError } from '../native';
 import type { NativeAuthorizationService } from './native-authorization-service';
 import { rejectNativeClientAuthorization } from './native-client-auth';
 import {
-  optionalFormField,
   readNativeForm,
   rejectClientSecret,
   requiredFormField,
@@ -18,7 +17,7 @@ import {
   nativeRuntimeUnavailableError,
 } from './native-request-failure';
 import { NativeTokenError, nativeTokenErrorResponse } from './native-token-error';
-import { readRefreshProof } from './native-refresh-proof';
+import { readNativeFormProof } from './native-form-proof';
 import { authAuditRequestFromRequest } from '../auth-audit-service';
 
 export function createNativeTokenPlugin(config: NativeAuthHttpConfig) {
@@ -36,9 +35,13 @@ async function tokenRequest(config: NativeAuthHttpConfig, request: Request): Pro
     const grantType = requiredFormField(form, 'grant_type');
     const service = requireService(config);
     if (grantType === 'authorization_code') {
+      const code = requiredFormField(form, 'code');
+      const clientId = requiredFormField(form, 'client_id');
+      const refreshProof = await readNativeFormProof(service, request, form, {
+        path: '/oauth/token', grantType, clientId, credential: code,
+      });
       const result = await service.exchangeCode({
-        code: requiredFormField(form, 'code'),
-        clientId: requiredFormField(form, 'client_id'),
+        code, clientId, refreshProof,
         redirectUri: requiredFormField(form, 'redirect_uri'),
         codeVerifier: requiredFormField(form, 'code_verifier'),
       });
@@ -46,13 +49,11 @@ async function tokenRequest(config: NativeAuthHttpConfig, request: Request): Pro
     }
     if (grantType === 'refresh_token') {
       const refreshToken = requiredFormField(form, 'refresh_token');
-      const attempt = optionalFormField(form, 'refresh_attempt_id');
-      const refreshProof = await readRefreshProof(
-        request, config.issuer, '/oauth/token', refreshToken, form.has('refresh_attempt_id') ? attempt ?? '' : undefined,
-      );
-      const result = await service.refresh({
-        refreshToken, clientId: requiredFormField(form, 'client_id'), refreshProof,
+      const clientId = requiredFormField(form, 'client_id');
+      const refreshProof = await readNativeFormProof(service, request, form, {
+        path: '/oauth/token', grantType, clientId, credential: refreshToken,
       });
+      const result = await service.refresh({ refreshToken, clientId, refreshProof });
       return oauthJson(result);
     }
     throw new NativeTokenError('unsupported_grant_type', 'Unsupported grant type.');
@@ -68,9 +69,12 @@ async function revokeRequest(config: NativeAuthHttpConfig, request: Request): Pr
     const form = await readNativeForm(request);
     rejectClientSecret(form);
     const rawToken = requiredFormField(form, 'token');
-    const proof = await readRefreshProof(request, config.issuer, '/oauth/revoke', rawToken);
+    const clientId = requiredFormField(form, 'client_id');
+    const proof = await readNativeFormProof(requireService(config), request, form, {
+      path: '/oauth/revoke', clientId, credential: rawToken,
+    });
     await withAuthCommitAdmission(config, () => requireService(config).revoke(
-      rawToken, requiredFormField(form, 'client_id'), authAuditRequestFromRequest(request), proof,
+      rawToken, clientId, authAuditRequestFromRequest(request), proof,
     ), request.signal);
   } catch (error) {
     emitUnexpectedNativeRequestFailure(config, 'token.revoke', error);

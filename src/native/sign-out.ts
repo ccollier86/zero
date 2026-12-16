@@ -1,10 +1,12 @@
-/** Provider revocation followed by unconditional local credential deletion. */
+/** Retire the local generation, then revoke the same credential at the issuer. */
 
 import type { ResolvedNativeAuthConfig } from './config';
 import { revokeNativeRefreshToken } from './revocation';
 import type { NativeAuthRuntime } from './runtime';
-import { createOperationSignal, invokeAsync, raceWithSignal } from './abort';
+import { createOperationSignal, raceWithSignal, runNativeStage } from './abort';
+import { isSupersededOperation } from './lifecycle';
 import type { NativeLifecycle } from './lifecycle';
+import { assertNativeVaultScope } from './session-context';
 import { NativeRefreshProof } from './refresh-proof';
 import type { NativeVaultStore } from './vault-store';
 
@@ -23,23 +25,33 @@ export async function performNativeSignOut(
   const local = await input.lifecycle.commit(async () => {
     let failure: unknown;
     let stored: Awaited<ReturnType<NativeVaultStore['loadSession']>> = null;
+    let emptyRevision: string | undefined;
     try {
-      stored = await input.vault.loadSession();
+      const snapshot = await runNativeStage(undefined, () => input.vault.sessionSnapshot(), input.config.networkTimeoutMs);
+      stored = snapshot.session;
+      if (!stored) emptyRevision = snapshot.revision;
+      assertNativeVaultScope(stored, input.config);
     } catch (error) {
-      failure = error;
+      input.active?.sessions.forgetLocal();
+      throw error;
     }
-    const cleanup = await Promise.allSettled([
-      invokeAsync(() => input.active
-        ? input.active.sessions.clearLocal()
-        : input.vault.clearSession()),
-      invokeAsync(() => input.vault.clearPending()),
-    ]);
-    failure ??= cleanup.find((result) => result.status === 'rejected')?.reason;
+    const expected = stored ?? emptyRevision;
+    try {
+      await runNativeStage(undefined, () => input.active
+        ? input.active.sessions.clearLocal(expected)
+        : input.vault.clearSession(expected), input.config.networkTimeoutMs);
+    } catch (error) {
+      failure ??= error;
+    }
+    if (!isSupersededOperation(failure)) {
+      await runNativeStage(undefined, () => input.vault.clearPending(), input.config.networkTimeoutMs)
+        .catch(error => { failure ??= error; });
+    }
     input.onLocalCleared();
     return { failure, stored };
   });
   let failure = local.failure;
-  if (local.stored) {
+  if (local.stored && !isSupersededOperation(failure)) {
     try {
       const active = input.active ?? await input.runtime();
       const bounded = createOperationSignal(

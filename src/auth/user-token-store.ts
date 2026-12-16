@@ -47,7 +47,7 @@ export interface RefreshTokenReplacement {
 
 export interface AuthSessionRevoker {
   revoke(sessionId: string, reason: string, now?: number): boolean;
-  revokeAllForUser(userId: string, reason: string, now?: number): number;
+  revokeAllForUser(userId: string, reason: string, now?: number, generation?: number): number;
   deleteExpiredSessions?(now?: number): number;
 }
 
@@ -312,18 +312,22 @@ export class UserTokenStore {
   }
 
   revokeAllUserTokens(userId: string): void {
-    this.hooks.mutation(() => {
-      this.stmts.revokeAllUserTokens.run(Date.now(), userId);
-      this.authGenerations.bump(userId);
-      const revoker = this.hooks.getSessionRevoker();
-      if (revoker) {
-        this.invokeSessionRevoker(
-          () => revoker.revokeAllForUser(userId, 'security-state-changed'),
-          'user-session-revoker-async',
-          '[auth] User session revocation callback must be synchronous.',
-        );
-      }
-    });
+    this.hooks.mutation(() => this.invalidateAccount(userId, 'security-state-changed', Date.now()));
+  }
+
+  /** Bump and audit in the same writer transaction, including when no web parent exists. */
+  private invalidateAccount(userId: string, reason: string, now: number): void {
+    this.stmts.revokeAllUserTokens.run(now, userId);
+    this.authGenerations.bump(userId);
+    const revoker = this.hooks.getSessionRevoker();
+    if (revoker) {
+      const generation = this.authGenerations.get(userId);
+      this.invokeSessionRevoker(
+        () => revoker.revokeAllForUser(userId, reason, now, generation),
+        'user-session-revoker-async',
+        '[auth] User session revocation callback must be synchronous.',
+      );
+    }
   }
 
   getAuthGeneration(userId: string): number {
@@ -480,9 +484,7 @@ export class UserTokenStore {
   private invalidateRefreshReplay(userId: string, now: number): void {
     const user = this.hooks.getUserById(userId);
     if (!user || user.passwordChangeRequired) return;
-    this.stmts.revokeAllUserTokens.run(now, userId);
-    this.authGenerations.bump(userId);
-    this.hooks.getSessionRevoker()?.revokeAllForUser(userId, 'refresh-replay', now);
+    this.invalidateAccount(userId, 'refresh-replay', now);
   }
 
   private insertRefresh(

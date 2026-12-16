@@ -23,7 +23,7 @@ export type {
   NativeTenantListResult,
   NativeTenantSummary,
 } from './client-types';
-export { NativeAuthError } from './errors';
+export { NativeAuthError, type NativeRefreshOutcome } from './errors';
 export type {
   NativeAuthBrokerRequest,
   NativeAuthBrokerResponse,
@@ -45,3 +45,4 @@ export type { NativeSyncAuthConfig } from './sync-auth';
 export { createZeroNativeAuth } from './zero-native-auth';
 export type { ZeroNativeAuth, ZeroNativeAuthOptions } from './zero-native-auth';
 export { createZeroNativeAuthBroker } from './zero-native-auth-broker';
+export { nativeRefreshRetryDelayMs } from './refresh-retry';

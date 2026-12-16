@@ -1,4 +1,4 @@
-import type { JWK } from 'jose';
+import { decodeJwt, type JWK } from 'jose';
 import type { UserStore } from './user-store';
 import { withReactiveDBCommitAdmission } from '../sync/reactive-db-commit-admission';
 import type {
@@ -22,6 +22,8 @@ import type {
   NativeAccessSessionClaims,
   NativeAccessSessionValidator,
 } from './oidc/native-access-session';
+import { withAuthCommitAdmission } from './auth-commit-admission';
+import { PENDING_NATIVE_ACCESS_PREFIX } from './oidc/native-pending-refresh-store';
 import { AuthSessionService } from './auth-session-service';
 import { AuthSessionStore } from './auth-session-store';
 import { WebRefreshRecovery, type WebRefreshRequest } from './web-refresh-recovery';
@@ -277,6 +279,33 @@ export class TokenService {
         issuer: this.nativeIssuer, audience: this.nativeAudience,
       });
       this.assertRuntimeProfileCurrent();
+      if (payload?.jti?.startsWith(PENDING_NATIVE_ACCESS_PREFIX)) {
+        if (!payload.sessionId || !this.userStore || !this.nativeSessionValidator?.acceptIssuedAccess) return null;
+        const familyId = payload.sessionId;
+        const tokenId = payload.jti.slice(PENDING_NATIVE_ACCESS_PREFIX.length);
+        const validator = this.nativeSessionValidator;
+        const accept = (commit: boolean) => invokeSynchronousAuthCallback(
+          () => validator.acceptIssuedAccess!(tokenId, familyId, commit),
+          {
+            component: 'token-service',
+            invariant: 'native-access-acknowledgement-async',
+            message: '[auth] Native access acknowledgement must be synchronous.',
+            emitCode: this.emitCode,
+          },
+        );
+        // Only first use needs a write. Neither a replacement nor JWT expiry
+        // while waiting for writer admission may leave an orphan usable.
+        const state = accept(false);
+        if (state === null) {
+          const { exp } = decodeJwt(token);
+          if (typeof exp !== 'number') return null;
+          const deadline = exp * 1_000;
+          const accepted = await withAuthCommitAdmission(this.userStore,
+            () => Date.now() < deadline && accept(true));
+          this.assertRuntimeProfileCurrent();
+          if (accepted !== true || Date.now() >= deadline) return null;
+        } else if (state !== true) return null;
+      }
       return payload;
     }
   }
@@ -288,6 +317,7 @@ export class TokenService {
     scope: string,
     authGeneration: number,
     sessionId: string,
+    refreshSuccessorId?: string,
   ): Promise<string> {
     this.assertRuntimeProfileCurrent();
     this.assertFullSessionAdmission(user.userId);
@@ -302,6 +332,7 @@ export class TokenService {
       user,
       authGeneration,
       sessionId,
+      refreshSuccessorId,
       ttl: this.accessTokenTTL,
     });
     this.assertRuntimeProfileCurrent();

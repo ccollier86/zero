@@ -87,3 +87,18 @@ function abortReason(signal: AbortSignal): Error {
     ? signal.reason
     : new Error('Native authentication cancelled.');
 }
+
+/** Limit a single operation while preserving its caller's earlier cancellation or deadline. */
+export async function runNativeStage<T>(
+  source: AbortSignal | undefined,
+  operation: (signal: AbortSignal) => Promise<T>,
+  timeoutMs = 5_000,
+): Promise<T> {
+  const bounded = createOperationSignal(source, timeoutMs);
+  try {
+    throwIfAborted(bounded.signal);
+    return await raceWithSignal(operation(bounded.signal), bounded.signal);
+  } finally {
+    bounded.dispose();
+  }
+}

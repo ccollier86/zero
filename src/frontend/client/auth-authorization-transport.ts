@@ -1,5 +1,6 @@
 /** Authenticated transport for the current browser authorization snapshot. */
 
+import { guardianSessionDenied } from './auth-session-denial';
 import type { AuthAuthorizationSnapshot } from './auth-authorization-types';
 import { AuthSessionRecoveryRequest } from './auth-session-recovery-request';
 
@@ -29,9 +30,10 @@ export class AuthAuthorizationTransport {
           { method: 'GET', signal: ownedSignal, cache: 'no-store' },
         );
         ownedSignal.throwIfAborted();
-        // Definitive admission denial is in the status, not an optional body.
-        // A stalled proxy error body must not defer revocation until timeout.
         if (response.status === 401 || response.status === 403) {
+          const denied = await guardianSessionDenied(response);
+          ownedSignal.throwIfAborted();
+          if (!denied) throw new Error('Unable to confirm current authorization.');
           throw this.options.createResponseError(response, null, 'Failed to load current authorization');
         }
         const body = await response.json().catch(() => null);

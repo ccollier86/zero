@@ -222,7 +222,34 @@ describe('explicit browser session recovery', () => {
     expect(fixture.credential()?.refreshToken).toBeNull();
   });
 
-  for (const status of [404, 429, 500, 503]) {
+  for (const endpoint of ['refresh/v2', 'me', 'authorization']) {
+    for (const status of [401, 403]) {
+      test(`unrecognized gateway ${status} on ${endpoint} withholds access and preserves recovery`, async () => {
+        const fixture = seeded();
+        let available = false;
+        let logouts = 0;
+        mockFetch(url => {
+          if (!available && url.endsWith('/auth/' + endpoint)) {
+            return new Response('<html>Service interrupted</html>', { status });
+          }
+          if (url.endsWith('/auth/logout')) logouts++;
+          if (url.endsWith('/auth/refresh/v2')) return refreshed();
+          if (url.endsWith('/auth/me')) return Response.json(user());
+          return Response.json(authorization());
+        });
+        const client = createClient(fixture.environment, scopeLifecycle().api);
+        await settled(client);
+        expect((await client.recoverSession()).kind).toBe('retryable');
+        expect(client.hasRecoverableSession).toBe(true);
+        expect(client.authorizationState.status).not.toBe('ready');
+        expect(logouts).toBe(0);
+        available = true;
+        expect((await client.recoverSession()).kind).toBe('authenticated');
+      });
+    }
+  }
+
+  for (const status of [401, 403, 404, 429, 500, 503]) {
     test(`startup refresh HTTP ${status} retains proof for a complete retry`, async () => {
       const fixture = seeded();
       let available = false;
@@ -312,9 +339,9 @@ describe('explicit browser session recovery', () => {
         mockFetch((url) => {
           if (url.endsWith('/auth/refresh/v2')) {
             if (startup) return Response.json({}, { status: 503 });
-            return route === 'refresh' ? Response.json({}, { status }) : refreshed();
+            return route === 'refresh' ? Response.json({ code: status === 401 ? 'INVALID_REFRESH_TOKEN' : 'ACCOUNT_SUSPENDED' }, { status }) : refreshed();
           }
-          if (url.endsWith('/auth/me')) return Response.json({}, { status });
+          if (url.endsWith('/auth/me')) return Response.json({ code: status === 401 ? 'UNAUTHORIZED' : 'ACCOUNT_SUSPENDED' }, { status });
           throw new Error('Authorization must not run for rejected identity');
         });
         const lifecycle = scopeLifecycle();
@@ -358,7 +385,7 @@ describe('explicit browser session recovery', () => {
       mockFetch((url) => {
         if (url.endsWith('/auth/refresh/v2')) return startup ? Response.json({}, { status: 503 }) : refreshed();
         if (url.endsWith('/auth/me')) return Response.json(user());
-        return Response.json({}, { status });
+        return Response.json({ code: status === 401 ? 'UNAUTHORIZED' : 'ACCOUNT_SUSPENDED' }, { status });
       });
       const client = createClient(fixture.environment, scopeLifecycle().api);
       await settled(client);
@@ -468,7 +495,7 @@ describe('explicit browser session recovery', () => {
       let submitted: unknown;
       mockFetch((url, init) => {
         if (url.endsWith('/auth/refresh/v2')) return refreshed();
-        if (url.endsWith('/auth/me')) return Response.json({}, { status });
+        if (url.endsWith('/auth/me')) return Response.json({ code: status === 401 ? 'UNAUTHORIZED' : 'ACCOUNT_SUSPENDED' }, { status });
         if (url.endsWith('/auth/logout')) {
           cleanupRequested = true;
           submitted = JSON.parse(String(init?.body));
@@ -494,7 +521,7 @@ describe('explicit browser session recovery', () => {
     const fixture = seeded();
     mockFetch((url) => {
       if (url.endsWith('/auth/refresh/v2')) return refreshed();
-      if (url.endsWith('/auth/me')) return Response.json({}, { status: 401 });
+      if (url.endsWith('/auth/me')) return Response.json({ code: 'UNAUTHORIZED' }, { status: 401 });
       return Response.json({}, { status: 503 });
     });
     const client = createClient(fixture.environment);

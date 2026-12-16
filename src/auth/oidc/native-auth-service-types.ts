@@ -24,6 +24,7 @@ export interface NativeTokenResult {
 
 export interface NativeCodeExchangeInput {
   code: string;
+  refreshProof?: NativeRefreshProof;
   clientId: string;
   redirectUri: string;
   codeVerifier: string;

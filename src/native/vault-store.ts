@@ -1,5 +1,6 @@
 /** Versioned persistence over an app-provided OS secure-vault adapter. */
 
+import { TransactionalSessionVault } from './transactional-vault';
 import type { NativeSecureVault } from './adapter-types';
 import { NativeAuthError } from './errors';
 import type { NativePendingAuthorization, NativeStoredSession } from './oidc-types';
@@ -13,20 +14,36 @@ export class NativeVaultStore {
   private readonly sessionKey: string;
   private readonly pendingKey: string;
 
-  constructor(private readonly vault: NativeSecureVault, namespace: string) {
+  readonly transactional?: TransactionalSessionVault;
+
+  constructor(private readonly vault: NativeSecureVault, namespace: string, durableRefresh = false) {
     this.sessionKey = `${namespace}.session.v1`;
+    if (durableRefresh) this.transactional = new TransactionalSessionVault(vault, this.sessionKey);
     this.pendingKey = `${namespace}.authorization.v1`;
   }
 
-  loadSession(): Promise<NativeStoredSession | null> {
-    return this.read(this.sessionKey, isStoredSession);
+  async loadSession(): Promise<NativeStoredSession | null> {
+    return (await this.sessionSnapshot()).session;
   }
 
-  saveSession(value: NativeStoredSession): Promise<void> {
+  /** Preserve empty revisions too, so sign-out can fence an in-flight first sign-in. */
+  async sessionSnapshot(): Promise<{ session: NativeStoredSession | null; revision?: string }> {
+    if (!this.transactional) return { session: await this.read(this.sessionKey, isStoredSession) };
+    const { revision, value } = await this.transactional.snapshot();
+    const session = this.parse(value, isStoredSession);
+    if (session) this.transactional.remember(session, revision);
+    return { session, revision };
+  }
+
+  saveSession(
+    value: NativeStoredSession, expected?: NativeStoredSession | string, signal?: AbortSignal,
+  ): Promise<void> {
+    if (this.transactional) return this.transactional.replace(expected, value, signal);
     return this.write(this.sessionKey, value);
   }
 
-  clearSession(): Promise<void> {
+  clearSession(expected?: NativeStoredSession | string, signal?: AbortSignal): Promise<void> {
+    if (this.transactional) return this.transactional.replace(expected, null, signal);
     return this.vault.delete(this.sessionKey);
   }
 
@@ -47,7 +64,10 @@ export class NativeVaultStore {
   }
 
   private async read<T>(key: string, guard: (value: unknown) => value is T): Promise<T | null> {
-    const raw = await this.vault.get(key);
+    return this.parse(await this.vault.get(key), guard);
+  }
+
+  private parse<T>(raw: string | null, guard: (value: unknown) => value is T): T | null {
     if (raw === null) return null;
     try {
       const parsed = JSON.parse(raw) as Partial<VaultEnvelope<unknown>>;
@@ -74,6 +94,8 @@ function isRefreshRecovery(value: unknown): boolean {
   return isRecord(value)
     && typeof value.keyThumbprint === 'string'
     && /^[A-Za-z0-9_-]{43}$/.test(value.keyThumbprint)
+    && (value.grantId === undefined || typeof value.grantId === 'string'
+      && /^[A-Za-z0-9_-]{22}$/.test(value.grantId))
     && (value.attemptId === undefined || typeof value.attemptId === 'string'
       && /^[A-Za-z0-9_-]{22}$/.test(value.attemptId));
 }
@@ -87,7 +109,9 @@ function isTenantSummary(value: unknown): boolean {
 function isPendingAuthorization(value: unknown): value is NativePendingAuthorization {
   return isRecord(value)
     && strings(value, ['issuer', 'clientId', 'redirectUri', 'state', 'nonce', 'codeVerifier'])
-    && typeof value.createdAt === 'number';
+    && typeof value.createdAt === 'number'
+    && (value.enrollment === undefined || isRecord(value.enrollment)
+      && typeof value.enrollment.revision === 'string' && isRefreshRecovery(value.enrollment.binding));
 }
 
 function strings(value: Record<string, unknown>, fields: string[]): boolean {

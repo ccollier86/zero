@@ -23,7 +23,9 @@ export async function invokeNativeAuthBroker(input: {
     );
     input.publish(response.snapshot);
     if (!response.ok) {
-      throw new NativeAuthError(response.error.message, response.error.code, response.error.status);
+      throw new NativeAuthError(response.error.message, response.error.code, response.error.status, {
+        retryAfterMs: response.error.retryAfterMs,
+      });
     }
     return response;
   } catch (error) {

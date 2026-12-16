@@ -1,6 +1,7 @@
 /** Native OIDC ID-token and audience-bound JWT access-token primitives. */
 
 import { SignJWT, jwtVerify } from 'jose';
+import { PENDING_NATIVE_ACCESS_PREFIX } from './native-pending-refresh-store';
 import { readAuthGeneration } from '../auth-token-generation';
 import type { AccessTokenPayload, UserRecord } from '../types';
 
@@ -14,7 +15,7 @@ interface SignNativeTokenInput {
 export async function signNativeAccessToken(
   input: SignNativeTokenInput & {
     audience: string; clientId: string; scope: string; ttl: string;
-    authGeneration: number; sessionId: string;
+    authGeneration: number; sessionId: string; refreshSuccessorId?: string;
   }
 ): Promise<string> {
   return new SignJWT({
@@ -23,7 +24,8 @@ export async function signNativeAccessToken(
   })
     .setProtectedHeader({ alg: 'ES256', kid: input.keyId, typ: 'at+jwt' })
     .setSubject(input.user.userId).setIssuer(input.issuer).setAudience(input.audience)
-    .setJti(crypto.randomUUID()).setIssuedAt().setExpirationTime(input.ttl)
+    .setJti(input.refreshSuccessorId ? PENDING_NATIVE_ACCESS_PREFIX + input.refreshSuccessorId : crypto.randomUUID())
+    .setIssuedAt().setExpirationTime(input.ttl)
     .sign(input.privateKey);
 }
 

@@ -220,6 +220,9 @@ export function createAuthPlugin(config: AuthPluginConfig) {
           });
         }
         set.status = error.status;
+        if ((error.status === 401 || error.status === 403) && /^[A-Z_]{1,64}$/.test(error.code)) {
+          set.headers['X-Zero-Auth-Error'] = error.code;
+        }
         return {
           error: getPublicAuthErrorMessage(error),
           code: error.code,

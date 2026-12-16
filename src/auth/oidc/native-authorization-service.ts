@@ -24,7 +24,8 @@ import {
 } from './native-authorization-requests';
 import { exchangeNativeCode } from './native-code-exchange';
 import type { NativeCodeStore } from './native-code-store';
-import type { NativeRefreshProof } from './native-refresh-proof';
+import { invalidRefreshProof, proofMatchesCredential, readRefreshProof, type NativeRefreshProof } from './native-refresh-proof';
+import type { NativeProofInput } from './native-form-proof';
 import { rotateNativeRefresh, revokeNativeSession } from './native-refresh-flow';
 import type { NativeRequestStore } from './native-request-store';
 import type {
@@ -51,6 +52,7 @@ export interface NativeSessionAdministration {
 
 export class NativeAuthorizationService {
   private readonly context: NativeServiceContext;
+  private readonly verified = new WeakMap<NativeRefreshProof, Omit<NativeProofInput, 'credential'>>();
   private cleanupTimer?: ReturnType<typeof setInterval>;
   private cleanupController?: AbortController;
   constructor(
@@ -174,19 +176,58 @@ export class NativeAuthorizationService {
   }
   exchangeCode(input: NativeCodeExchangeInput) {
     this.assertCurrentProfile();
+    this.assertProof(input.refreshProof, {
+      path: '/oauth/token', grantType: 'authorization_code', clientId: input.clientId, credential: input.code,
+    });
     return exchangeNativeCode(this.context, input);
+  }
+
+  /** Verify negotiated proof without exposing key material to the HTTP plugin. */
+  async readNativeCredentialProof(request: Request, input: NativeProofInput, version: 1 | 2, attempt?: string) {
+    this.assertCurrentProfile();
+    const { path, clientId, grantType, credential, tenantId } = input;
+    const { issuer, native } = this.context.config;
+    const recovery = native.refreshRecovery;
+    if (version === 2 && (!recovery || (grantType === 'authorization_code' && !recovery.clientIds.includes(clientId)))) {
+      invalidRefreshProof();
+    }
+    // A paused enrollment list must not strand previously bound refresh families.
+    const proof = await readRefreshProof(request, issuer, path, credential, attempt, tenantId, version === 2 && recovery ? {
+      grantType, clientId, encryptionKey: recovery.encryptionKey,
+    } : undefined);
+    if (!proof) invalidRefreshProof();
+    this.verified.set(Object.freeze(proof), { path, clientId, grantType, tenantId });
+    return proof;
+  }
+
+  /** Only this service's signature verifier can admit a proof for this operation. */
+  private assertProof(proof: NativeRefreshProof | undefined, input: NativeProofInput): void {
+    if (!proof) return;
+    const verified = this.verified.get(proof);
+    if (!verified || verified.path !== input.path || verified.grantType !== input.grantType
+      || verified.clientId !== input.clientId || verified.tenantId !== input.tenantId
+      || !proofMatchesCredential(proof, input.credential)) invalidRefreshProof();
   }
 
   refresh(input: NativeRefreshInput) {
     this.assertCurrentProfile();
+    this.assertProof(input.refreshProof, {
+      path: '/oauth/token', grantType: 'refresh_token', clientId: input.clientId, credential: input.refreshToken,
+    });
     return rotateNativeRefresh(this.context, input);
   }
   listTenants(input: NativeTenantListInput) {
     this.assertCurrentProfile();
+    this.assertProof(input.refreshProof, {
+      path: '/oauth/tenants', clientId: input.clientId, credential: input.refreshToken,
+    });
     return listNativeTenants(this.context, input);
   }
   switchTenant(input: NativeTenantSwitchInput) {
     this.assertCurrentProfile();
+    this.assertProof(input.refreshProof, {
+      path: '/oauth/tenants/switch', clientId: input.clientId, credential: input.refreshToken, tenantId: input.tenantId,
+    });
     return switchNativeTenant(this.context, input);
   }
   revoke(
@@ -196,6 +237,7 @@ export class NativeAuthorizationService {
     proof?: NativeRefreshProof,
   ): void {
     this.assertCurrentProfile();
+    this.assertProof(proof, { path: '/oauth/revoke', clientId, credential: rawToken });
     revokeNativeSession(this.context, rawToken, clientId, auditRequest, proof);
   }
 

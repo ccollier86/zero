@@ -1,3 +1,4 @@
+import { packageScratch } from '../test-support/package-storage';
 import {
   copyFile,
   mkdir,
@@ -23,7 +24,7 @@ interface PackedFixture {
 }
 
 test('real Bun updates a root local archive override with a workspace peer', async () => {
-  const scratchRoot = '/Volumes/code-bank/tmp/scratch/zero-platform';
+  const scratchRoot = packageScratch;
   await mkdir(scratchRoot, { recursive: true });
   const rootDir = await mkdtemp(join(scratchRoot, 'zero-update-override-peer-'));
   const bun = createLocalArchiveFixtureBun(rootDir);

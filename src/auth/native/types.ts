@@ -29,6 +29,8 @@ export interface NativeAuthConfig {
     clientIds: readonly string[];
     /** Read current app installation authority synchronously inside the issuer commit. */
     authorizeFamily?: (input: Readonly<{ ownerUserId: string; familyId: string; clientId: string }>) => boolean;
+    /** Opt into v2 late recovery. Require a current, fully approved installation in addition to authorizeFamily. */
+    authorizeOrphan?: (input: Readonly<{ ownerUserId: string; familyId: string; clientId: string }>) => boolean;
   };
   clients?: readonly NativeAuthClientConfig[];
 }

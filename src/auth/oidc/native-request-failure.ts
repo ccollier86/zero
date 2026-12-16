@@ -36,9 +36,9 @@ export function isNativeRuntimeUnavailableError(
 }
 
 /**
- * Protocol errors are expected request outcomes. Report only failures that the
- * HTTP boundary is about to hide behind a generic OAuth response, and never
- * attach the original error because provider/database messages may be private.
+ * Separate expected proof outcomes from unexpected operational failures.
+ * Only record an allowlisted operation. Request values and provider/database
+ * messages may be private.
  */
 export function emitUnexpectedNativeRequestFailure(
   config: NativeAuthHttpConfig,
@@ -46,7 +46,14 @@ export function emitUnexpectedNativeRequestFailure(
   error: unknown,
 ): void {
   if (error instanceof NativeAuthorizationError && error.code !== 'server_error') return;
-  if (error instanceof NativeTokenError) return;
+  if (error instanceof NativeTokenError) {
+    if (error.code === 'invalid_dpop_proof' || error.code === 'use_dpop_nonce') {
+      config.emitCode(error.code === 'use_dpop_nonce'
+        ? OBS_CODES.AUTH_NATIVE_PROOF_CHALLENGED
+        : OBS_CODES.AUTH_NATIVE_PROOF_REJECTED, { metadata: { operation } });
+    }
+    return;
+  }
   config.emitCode(OBS_CODES.AUTH_NATIVE_REQUEST_FAILED, {
     metadata: { operation },
   });

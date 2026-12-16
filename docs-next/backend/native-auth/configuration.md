@@ -8,7 +8,7 @@ visibility: internal
 system: native-auth-sdks
 feature: client-options-and-preview-boundaries
 maturity: supported
-applies_to: ["2.6.0"]
+applies_to: ["2.6.0", "2.14.0"]
 modes: [native-client, multi-tenant-native, desktop, extension]
 reviewed_against:
   package: "@zero/framework"
@@ -49,6 +49,8 @@ Public imports come from `@zero/framework/native`.
 | clientId | Required public identifier, 1–128 allowed ASCII characters. | Exact registered ID. |
 | redirectUri | Optional string. | Passed to host callback preparation; must match server policy. |
 | vault | Required NativeSecureVault. | OS-backed async get/set/delete. |
+| refreshProofSigner | Optional NativeRefreshProofSigner. | Stable P-256 public key and ES256 signing adapter. |
+| durableRefresh | Boolean, off by default. | Requires the signer, [transactional vault](./framework-client.md#durable-installation-credentials) and negotiated v2 support in 2.14.0. |
 | browser | Required NativeSystemBrowser. | External browser open and optional close. |
 | callbacks | Required NativeCallbackAdapter. | prepare arms a concrete callback session before browser open. |
 | fetch | NativeFetch; global fetch. | Trusted/test network adapter, not a UI-selected provider. |

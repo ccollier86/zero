@@ -4,12 +4,13 @@
  * It owns only fresh disposable consumer data, never any application's state.
  */
 
+import { packageScratch, packageCache } from '../../test-support/package-storage';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
 
 const REPOSITORY_ROOT = process.cwd();
-const SCRATCH_ROOT = '/Volumes/code-bank/tmp/scratch/zero-platform';
+const SCRATCH_ROOT = packageScratch;
 const FIXTURE_ROOT = join(REPOSITORY_ROOT, 'src/frontend/server/test-fixtures');
 
 test('packed multi-tenant gateway and Fabric actors preserve all declared schema loading modes', async () => {
@@ -50,7 +51,7 @@ async function checked(command: string[], cwd: string): Promise<string> {
     cwd, stdout: 'pipe', stderr: 'pipe',
     env: {
       PATH: process.env.PATH,
-      BUN_INSTALL_CACHE_DIR: '/Volumes/code-bank/caches/bun/install-cache',
+      BUN_INSTALL_CACHE_DIR: packageCache,
       TMPDIR: SCRATCH_ROOT,
     },
   });

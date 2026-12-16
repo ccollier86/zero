@@ -1,6 +1,6 @@
 /** OIDC callback continuation and authorization-code exchange. */
 import type { NativeAuthorizationContext } from './authorization-context';
-import { createOperationSignal, raceWithSignal } from './abort';
+import { createOperationSignal, raceWithSignal, runNativeStage } from './abort';
 import {
   nativeCallbackKey,
   requirePendingAuthorization,
@@ -9,6 +9,8 @@ import {
 import { validateAuthorizationCallback } from './callback';
 import { revokeNativeRefreshTokenBestEffort } from './best-effort-revocation';
 import { NativeAuthError } from './errors';
+import type { NativeCredentialProof } from './refresh-proof';
+import { enrollmentProof } from './refresh-enrollment';
 import { exchangeAuthorizationCode } from './token-endpoint';
 export class NativeAuthorizationCompletion {
   private completing: { key: string; promise: Promise<void> } | null = null;
@@ -47,8 +49,11 @@ export class NativeAuthorizationCompletion {
     signal: AbortSignal | undefined,
     generation: number,
   ): Promise<void> {
-    const pending = await requirePendingAuthorization(this.input);
+    const pending = await runNativeStage(
+      signal, () => requirePendingAuthorization(this.input), Math.min(5_000, this.input.config.networkTimeoutMs),
+    );
     this.input.lifecycle.assertCurrent(generation);
+    let proof: NativeCredentialProof | undefined;
     let issuedRefreshToken: string | null = null;
     try {
       const { code } = validateAuthorizationCallback(callbackUrl, pending);
@@ -58,6 +63,7 @@ export class NativeAuthorizationCompletion {
       let tokens;
       let identity;
       try {
+        proof = await raceWithSignal(enrollmentProof(this.input, pending, generation), bounded.signal);
         tokens = await raceWithSignal(exchangeAuthorizationCode({
           metadata: this.input.metadata,
           clientId: this.input.config.clientId,
@@ -65,7 +71,7 @@ export class NativeAuthorizationCompletion {
         }, {
           code, redirectUri: pending.redirectUri,
           codeVerifier: pending.codeVerifier, signal: bounded.signal,
-        }), bounded.signal);
+        }, proof), bounded.signal);
         issuedRefreshToken = tokens.refreshToken;
         if (!tokens.idToken) {
           throw new NativeAuthError(
@@ -77,24 +83,26 @@ export class NativeAuthorizationCompletion {
           accessToken: tokens.accessToken,
           expectedNonce: pending.nonce,
         }), bounded.signal);
+        await this.input.sessions.establishAuthorization(
+          tokens, identity, generation, pending.enrollment, bounded.signal,
+        );
       } finally {
         bounded.dispose();
       }
-      await this.input.sessions.establishAuthorization(tokens, identity, generation);
-      await this.input.vault.clearPending().catch(() => undefined);
+      await runNativeStage(undefined, () => this.input.vault.clearPending()).catch(() => undefined);
     } catch (error) {
-      if (issuedRefreshToken) this.revokeUncommitted(issuedRefreshToken);
+      if (issuedRefreshToken) this.revokeUncommitted(issuedRefreshToken, proof);
       if (shouldDiscardPendingAuthorization(error)) {
-        await this.input.vault.clearPending().catch(() => undefined);
+        await runNativeStage(undefined, () => this.input.vault.clearPending()).catch(() => undefined);
       }
       throw error;
     }
   }
-  private revokeUncommitted(refreshToken: string): void {
+  private revokeUncommitted(refreshToken: string, proof?: NativeCredentialProof): void {
     revokeNativeRefreshTokenBestEffort({
       metadata: this.input.metadata, clientId: this.input.config.clientId,
       fetch: this.input.config.fetch,
       networkTimeoutMs: this.input.config.networkTimeoutMs,
-    }, refreshToken);
+    }, refreshToken, proof && { signer: proof.signer, binding: proof.binding });
   }
 }

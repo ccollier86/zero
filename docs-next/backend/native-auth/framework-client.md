@@ -8,7 +8,7 @@ visibility: internal
 system: native-auth-sdks
 feature: public-typescript-client
 maturity: supported
-applies_to: ["2.1.1 framework source; independent SDK previews are not released"]
+applies_to: ["2.1.1 framework source; independent SDK previews are not released", "2.14.0"]
 modes: [native-client, multi-tenant-native, desktop, extension]
 reviewed_against:
   package: "@zero/framework"
@@ -82,6 +82,66 @@ Refresh credentials and pending PKCE state belong in a real host secure store.
 localStorage/plain preferences are not an interchangeable secure-vault adapter.
 Only the host can establish OS permissions, callback ownership and browser
 lifecycle guarantees; TypeScript structural typing cannot certify them.
+
+## Durable installation credentials
+
+In 2.14.0 opt in with `createZeroNativeAuth({ ...options, durableRefresh: true,
+refreshProofSigner, secureStorage })`. Use the [issuer setup](../guardian/native-provider.md#negotiated-installation-proof-in-2140)
+first. Keep a stable, protected P-256 key. A transactional vault implements
+the original methods for PKCE and these additional methods for session data.
+
+```ts
+interface SessionStorage {
+  withSessionLock<T>(key: string, signal: AbortSignal, operation: () => Promise<T>): Promise<T>
+  readSession(key: string): Promise<{ revision: string, value: string | null }>
+  compareAndSetSession(key: string, expectedRevision: string, value: string | null): Promise<boolean>
+}
+```
+
+The host must provide a monotonic `performance.now()` clock in addition to the
+trusted wall clock. Each local stage and lock admission has a five-second cap.
+The token request including challenge has a ten-second cap. The overall
+renewal deadline still wins if it comes first.
+
+Coordinate all processes sharing that credential. Cancel queued lock admission
+on abort, release ownership in a finally block and keep storage transactions
+short. Re-read committed data after admission. Store the whole encrypted
+envelope and its new revision atomically. Return true only after durable
+commit, false on stale revision, and throw on unknown storage failure.
+Advance the revision even when deleting an empty value. Never reuse a
+revision or return an empty record on I/O failure. Migrate any existing
+session, pending operation and installation key together. Test power loss,
+blocked saves and sign-out racing a delayed writer on the target OS.
+
+Keep the storage namespace unique to the issuer, edition and client ID.
+If the SDK reports `NATIVE_VAULT_SCOPE_MISMATCH`, correct the namespace
+before retrying. The SDK preserves the other client's stored credentials
+and refuses to send them to the configured issuer.
+
+A renewal persists an attempt before dispatch and validates identity before
+committing the successor. One owner covers the queue, signing, challenge,
+transport, validation and save under `networkTimeoutMs`. Timeout can leave
+an unknown outcome. Retry from committed storage. Do not erase the session,
+mint a replacement operation, or send a raw credential from an app retry loop.
+Missing capability or storage fails closed. Keep v2 enabled for enrolled hosts.
+
+Normal access checks start renewal roughly three minutes before a 15-minute
+expiry, with jitter and allowance for slow commits. The SDK uses the earlier
+wall or monotonic deadline. It does not start an unattended keepalive.
+Check access on wake and foreground. A heartbeat may set
+`useUnexpiredAccessToken: true` while an active renewal runs. Respect the
+application's independent lease deadline.
+
+Read `NativeAuthError.outcome` or `state.error?.outcome`. For `transient`,
+`pending` or `storage_locked`, have one owner schedule a retry using
+`nativeRefreshRetryDelayMs(consecutiveFailures, error.retryAfterMs)`.
+The helper applies jitter and backs off to one minute, respecting a longer
+issuer delay. The SDK handles the nonce retry itself. A remaining
+`clock_challenge` or `invalid_proof` calls for transport and signer checks.
+Use `NATIVE_STORAGE_LOCKED` for temporary host lockout and
+`NATIVE_REFRESH_KEY_LOST` only for confirmed loss. On `key_lost`, `denied`
+or `approval_required`, withhold access and follow the appropriate repair or
+authorization flow. Never infer successful authentication from a cached user.
 
 ## Restore, Sign In And Register
 

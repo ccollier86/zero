@@ -3,7 +3,8 @@
 import type { NativeFetch } from './adapter-types';
 import { NativeAuthError } from './errors';
 import type { NativeOidcMetadata } from './oidc-types';
-import { credentialProofHeader, type NativeCredentialProof } from './refresh-proof';
+import { signedNativeForm } from './signed-form';
+import type { NativeCredentialProof } from './refresh-proof';
 
 /** Revoke when advertised; local session deletion remains authoritative. */
 export async function revokeNativeRefreshToken(
@@ -14,22 +15,11 @@ export async function revokeNativeRefreshToken(
 ): Promise<void> {
   if (!client.metadata.revocation_endpoint) return;
   const endpoint = client.metadata.revocation_endpoint;
-  const body = new URLSearchParams({
+  const { response } = await signedNativeForm(client, endpoint, {
     token: refreshToken,
     token_type_hint: 'refresh_token',
     client_id: client.clientId,
-  });
-  const headers = new Headers({ 'Content-Type': 'application/x-www-form-urlencoded' });
-  if (proof) headers.set('DPoP', await credentialProofHeader(proof, endpoint, refreshToken, {}, signal));
-  const response = await client.fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body,
-    cache: 'no-store',
-    credentials: 'omit',
-    redirect: 'error',
-    signal,
-  });
+  }, signal, proof);
   if (!response.ok) {
     throw new NativeAuthError(
       'Session revocation failed.',

@@ -43,6 +43,8 @@ export interface NativeAuthErrorInfo {
   code: string;
   message: string;
   status?: number;
+  outcome?: import('./errors').NativeRefreshOutcome;
+  retryAfterMs?: number;
 }
 
 /** Identity claims and explicit own-account writer ceilings; never application RBAC grants. */
@@ -58,6 +60,8 @@ export interface NativeAuthClientOptions {
   fetch?: NativeFetch;
   crypto?: NativeCryptoAdapter;
   refreshProofSigner?: NativeRefreshProofSigner;
+  /** Require a signed v2 exchange and transactional session storage. */
+  durableRefresh?: boolean;
   scopes?: NativeIdentityScope[];
   storageNamespace?: string;
   authorizationTimeoutMs?: number;

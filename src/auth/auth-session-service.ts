@@ -287,11 +287,12 @@ export class AuthSessionService {
     });
   }
 
-  revokeAllForUser(userId: string, reason: string, now = Date.now()): number {
+  /** Record security generation changes even for native-only accounts. */
+  revokeAllForUser(userId: string, reason: string, now = Date.now(), generation?: number): number {
     const normalizedReason = normalizeReason(reason);
     return this.transaction(() => {
       const revoked = this.store.revokeAllForUser(userId, normalizedReason, now);
-      if (revoked > 0) {
+      if (revoked > 0 || generation !== undefined) {
         this.audit?.append({
           action: 'session.user-scope-revoked',
           outcome: 'succeeded',
@@ -299,7 +300,7 @@ export class AuthSessionService {
           scope: { kind: 'application' },
           actor: { provenance: 'system' },
           target: { type: 'user', id: userId },
-          metadata: { count: revoked },
+          metadata: { count: revoked, ...(generation !== undefined && { generation }) },
         });
       }
       return revoked;

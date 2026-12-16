@@ -34,11 +34,6 @@ import type {
 
 const SESSION_RECOVERY_UNAVAILABLE = 'Unable to verify the browser session. Please retry.';
 
-/** Only a definitive auth denial retires proof; outages/protocol errors do not. */
-function isRejectedSessionResponse(response: Pick<Response, 'status'>): boolean {
-  return response.status === 401 || response.status === 403;
-}
-
 export interface AuthSessionScopeLifecycle {
   beginTransition(): void;
   completeTransition(): Promise<void> | void;
@@ -655,13 +650,13 @@ export class AuthSessionController {
               throw new Error('[client] Discarded a response from a previous authorization scope.');
             }
           };
-          const { response, body } = await recoveryRequest.request(`${this.baseUrl}/auth/me`, {
+          const { response, body, denied } = await recoveryRequest.request(`${this.baseUrl}/auth/me`, {
             headers: { Authorization: `Bearer ${hydrationToken}` },
             cache: 'no-store',
           });
           assertHydrationCurrent();
           if (!response.ok) {
-            if (isRejectedSessionResponse(response)) {
+            if (denied) {
               this.commitLogout();
               retiredScope = this.scopeId;
               retiredRevision = this.credentialRevision;
@@ -945,12 +940,12 @@ export class AuthSessionController {
             throw new Error('[client] Discarded a response from a previous authorization scope.');
           }
         };
-        const { response, body } = await request.request(`${this.baseUrl}/auth/me`, {
+        const { response, body, denied } = await request.request(`${this.baseUrl}/auth/me`, {
           headers: { Authorization: `Bearer ${this.accessToken}` },
         });
         assertHydrationCurrent();
         if (!response.ok) {
-          if (isRejectedSessionResponse(response)) {
+          if (denied) {
             // The startup operation already owns the non-reentrant tab lock.
             // Clear its newly minted page cookie here before publishing logout;
             // acquiring another credential operation would deadlock admission.
@@ -1257,12 +1252,12 @@ export class AuthSessionController {
         }
       };
       try {
-        const { response, body } = await request.request(`${this.baseUrl}/auth/me`, {
+        const { response, body, denied } = await request.request(`${this.baseUrl}/auth/me`, {
           headers: { Authorization: `Bearer ${token}` },
         });
         assertHydrationCurrent();
         if (!response.ok) {
-          if (isRejectedSessionResponse(response)) this.commitLogout();
+          if (denied) this.commitLogout();
           else throw new Error('Unable to restore the replacement browser session');
         } else {
           const user = parseAuthUser(body);

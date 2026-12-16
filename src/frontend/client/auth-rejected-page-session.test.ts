@@ -28,7 +28,7 @@ describe('automatic authorization rejection retires the page session', () => {
       mock((url, init) => {
         if (url.endsWith('/auth/login')) return Response.json(sessionResult());
         if (url.endsWith('/auth/refresh')) return Response.json({ accessToken: 'synthetic-access', refreshToken: 'rotated-proof' });
-        if (url.endsWith('/auth/authorization')) return Response.json({ error: 'PRIVATE_DENIAL_DETAIL' }, { status });
+        if (url.endsWith('/auth/authorization')) return Response.json({ code: status === 401 ? 'UNAUTHORIZED' : 'ACCOUNT_SUSPENDED' }, { status });
         if (url.endsWith('/auth/logout')) { logout = true; logouts++; submitted = JSON.parse(String(init?.body)); return gate.promise; }
         throw new Error('Rejected authority must not reach another transport.');
       });
@@ -60,7 +60,7 @@ describe('automatic authorization rejection retires the page session', () => {
       if (url.endsWith('/auth/login')) return Response.json(sessionResult());
       if (url.endsWith('/auth/refresh')) return Response.json({ accessToken: 'synthetic-access', refreshToken: 'rotated-proof' });
       if (url.endsWith('/auth/me')) return Response.json(completionUser());
-      if (url.endsWith('/auth/authorization')) return Response.json({}, { status: 403 });
+      if (url.endsWith('/auth/authorization')) return Response.json({ code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
       logouts++; return Response.json({ ok: true });
     });
     const client = new AuthClient(baseUrl, { browserAuthCoordination: environment, authorizationRevalidationIntervalMs: 0 });
@@ -84,7 +84,7 @@ describe('automatic authorization rejection retires the page session', () => {
       if (url.endsWith('/auth/refresh')) return Response.json({ accessToken: 'synthetic-access', refreshToken: 'rotated-proof' });
       if (url.endsWith('/auth/me')) return Response.json(completionUser());
       if (url.endsWith('/auth/authorization')) {
-        if (deny) return Response.json({}, { status: 403 });
+        if (deny) return Response.json({ code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
         return Response.json({ version: 1,
           identity: { userId: completionUser().userId, platformRole: completionUser().role },
           profile: { tenancy: 'single', authorization: 'advanced' },
@@ -112,7 +112,7 @@ describe('automatic authorization rejection retires the page session', () => {
     let loginRequests = 0, logout = false;
     mock((url) => {
       if (url.endsWith('/auth/login')) { loginRequests++; return Response.json(sessionResult()); }
-      if (url.endsWith('/auth/authorization')) return Response.json({}, { status: 403 });
+      if (url.endsWith('/auth/authorization')) return Response.json({ code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
       logout = true; return gate.promise;
     });
     const client = new AuthClient(baseUrl, { browserAuthCoordination: coordination(), authorizationRevalidationIntervalMs: 0 });

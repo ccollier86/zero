@@ -5,6 +5,7 @@
  * route, token, email, or request-context responsibilities.
  */
 
+import { defineNativePendingRefresh } from '../migrations/definitions/054_native_pending_refresh_schema';
 import { defineNativeRefreshRecoveryTables } from '../migrations/definitions/052_native_refresh_recovery_schema';
 import type { ReactiveDB } from '../sync/reactive-db';
 import {
@@ -250,6 +251,7 @@ export function defineAuthTables(db: ReactiveDB, options: { profileSchemaInstall
   });
   for (const statement of createNativeAuthIndexStatements()) db.exec(statement);
   defineNativeRefreshRecoveryTables(sql => db.exec(sql));
+  defineNativePendingRefresh(sql => db.exec(sql));
   reconcileUserContactSchema(db, (options.profileContactSchemaInstallAllowed ?? options.profileSchemaInstallAllowed) !== false);
   reconcileProfileCompletionSchema(db, (options.profileCompletionSchemaInstallAllowed ?? options.profileSchemaInstallAllowed) !== false);
 }

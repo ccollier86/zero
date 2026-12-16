@@ -8,9 +8,16 @@ export class NativeAuthStateStore {
   private snapshot: NativeAuthState = freezeState('uninitialized', null, null, null);
   private accessToken: string | null = null;
   private accessExpiresAt = 0;
+  private monotonicExpiry = Infinity;
+  private renewalLeadMs = 30_000;
+  private slowestRecentMs = 0;
   private readonly listeners = new Set<NativeAuthStateListener>();
 
-  constructor(private readonly now: () => number) {}
+  constructor(
+    private readonly now: () => number,
+    private readonly durable = false,
+    private readonly elapsed = () => performance.now(),
+  ) {}
 
   get state(): NativeAuthState {
     return this.snapshot;
@@ -28,7 +35,21 @@ export class NativeAuthStateStore {
 
   setAuthenticated(tokens: NativeTokenSet, identity: NativeIdTokenClaims): void {
     this.accessToken = tokens.accessToken;
-    this.accessExpiresAt = tokens.accessExpiresAt ?? this.now() + tokens.expiresIn * 1000;
+    const lifetime = tokens.expiresIn * 1000;
+    const now = this.now();
+    this.accessExpiresAt = tokens.accessExpiresAt ?? now + lifetime;
+    if (this.durable) {
+      const elapsed = this.elapsed();
+      const started = tokens.accessLifetimeStartedAt ?? elapsed;
+      this.monotonicExpiry = started + lifetime;
+      // A slow validation or commit moves the next renewal earlier. Decay the
+      // high-water mark, and keep even short recovered bearers usable.
+      this.slowestRecentMs = Math.max(this.slowestRecentMs * 0.8, elapsed - started);
+      this.renewalLeadMs = Math.min(
+        Math.max(0, Math.min(this.monotonicExpiry - elapsed, this.accessExpiresAt - now) / 2),
+        165_000 + Math.random() * 30_000 + Math.min(60_000, 2 * this.slowestRecentMs),
+      );
+    }
     this.publish(freezeState(
       'authenticated', cloneIdentity(identity), tokens.activeTenant ?? null, null,
     ));
@@ -62,11 +83,16 @@ export class NativeAuthStateStore {
       code: error.code,
       message: error.message,
       status: error.status,
+      ...(error.outcome && { outcome: error.outcome }),
+      ...(error.retryAfterMs !== undefined && { retryAfterMs: error.retryAfterMs }),
     }));
   }
 
-  usableAccessToken(minimumValiditySeconds = 30): string | null {
-    return this.accessExpiresAt > this.now() + minimumValiditySeconds * 1000
+  /** A wall-clock rollback cannot lengthen access. Zero margin is for active heartbeats. */
+  usableAccessToken(minimumValiditySeconds?: number): string | null {
+    const lead = minimumValiditySeconds === undefined ? this.renewalLeadMs : minimumValiditySeconds * 1000;
+    return this.accessExpiresAt > this.now() + lead
+      && (!this.durable || this.monotonicExpiry > this.elapsed() + lead)
       ? this.accessToken
       : null;
   }
@@ -78,6 +104,7 @@ export class NativeAuthStateStore {
   private clearAccessToken(): void {
     this.accessToken = null;
     this.accessExpiresAt = 0;
+    this.monotonicExpiry = 0;
   }
 
   private publish(next: NativeAuthState): void {

@@ -127,3 +127,23 @@ for (const mode of ['account', 'unlinked'] as const) {
     expect(Boolean(await f.tokens.resolveAuthContext(fresh.accessToken))).toBe(true);
   });
 }
+
+test('account invalidation audits each generation even without web parents and rolls back on audit failure', async () => {
+  const f = await setup();
+  const before = f.users.getAuthGeneration(f.userId);
+  const events = () => (f.db.prepare(`SELECT reason, metadata_json FROM _auth_audit_events
+    WHERE action='session.user-scope-revoked' AND target_id=? ORDER BY rowid`).all(f.userId) as {
+    reason: string; metadata_json: string;
+  }[]).map(row => ({ reason: row.reason, ...JSON.parse(row.metadata_json) }));
+  f.users.revokeAllUserTokens(f.userId);
+  f.users.revokeAllUserTokens(f.userId);
+  expect(events()).toEqual([
+    { reason: 'security-state-changed', generation: before + 1, count: 1 },
+    { reason: 'security-state-changed', generation: before + 2, count: 0 },
+  ]);
+  f.db.exec(`CREATE TRIGGER block_security_audit BEFORE INSERT ON _auth_audit_events
+    BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END`);
+  expect(() => f.users.revokeAllUserTokens(f.userId)).toThrow();
+  expect(f.users.getAuthGeneration(f.userId)).toBe(before + 2);
+  expect(events()).toHaveLength(2);
+});

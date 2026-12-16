@@ -8,7 +8,7 @@ visibility: internal
 system: guardian
 feature: page-access-and-refresh-sessions
 maturity: supported
-applies_to: ["2.6.0"]
+applies_to: ["2.6.0", "2.14.0"]
 modes: [single-simple, single-advanced, multi-simple, multi-advanced]
 reviewed_against:
   package: "@zero/framework"
@@ -149,6 +149,11 @@ family. Unlinked legacy evidence or an unprovable historical replacement
 also triggers the account-wide response. Password changes, administrative
 resets, account disablement and global sign-out retain their security reach
 under both policies. A genuinely revoked session needs fresh sign-in.
+
+From 2.14.0, Guardian records `session.user-scope-revoked` for each managed
+user security generation change. Metadata includes the new `generation` and
+the number of browser parents closed in `count`, including zero. The audit
+write and generation change commit together.
 
 The updated SDK uses a separate, cookie-neutral `POST /auth/refresh/v2`
 when Web Crypto and IndexedDB are available. The first exchange binds an

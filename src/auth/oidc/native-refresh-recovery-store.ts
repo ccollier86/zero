@@ -2,6 +2,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { Statement } from 'bun:sqlite';
 import type { ReactiveDB } from '../../sync/reactive-db';
+import { accessSecondsRemaining } from './native-credential-lifetime';
 import { hashToken } from '../../tokens/token-utils';
 import type { NativeSessionRecord } from './native-auth-records';
 import type { NativeTokenResult } from './native-auth-service-types';
@@ -53,14 +54,18 @@ export class NativeRefreshRecoveryStore {
          OR EXISTS (SELECT 1 FROM _auth_native_refresh_proofs WHERE expires_at <= ?)`);
   }
 
+  /** Spend the issuer nonce (if present) and proof ID until their server-side deadline. */
   claimProof(proof: NativeRefreshProof, now: number): boolean {
-    return proof.expiresAt > now && Boolean(this.insertProof.get(proof.replayHash, proof.expiresAt));
+    if (proof.expiresAt <= now) return false;
+    if (proof.nonceReplayHash && !this.insertProof.get(proof.nonceReplayHash, proof.expiresAt)) return false;
+    return Boolean(this.insertProof.get(proof.replayHash, proof.expiresAt));
   }
 
   insertBinding(tokenId: string, thumbprint: string): void {
     this.insertKey.run(tokenId, thumbprint);
   }
 
+  /** Save a short encrypted result and return the earliest safe late-recovery time. */
   commitRotation(input: {
     current: NativeSessionRecord;
     successorId: string;
@@ -70,7 +75,7 @@ export class NativeRefreshRecoveryStore {
     identityExpiresAt: number;
     encryptionKey: string;
     now: number;
-  }): void {
+  }): number {
     const { current, successorId, proof, accessExpiresAt, encryptionKey, now } = input;
     if (!current.refreshKeyThumbprint) {
       // Hide every legacy predecessor in this family from a rolled-back issuer.
@@ -78,8 +83,9 @@ export class NativeRefreshRecoveryStore {
       this.insertBinding(current.tokenId, proof.thumbprint);
     }
     this.markSpent.run(proof.attemptHash, current.tokenId);
+    // Stop returning a receipt once the access lifetime rounds down to zero.
     const expiresAt = Math.min(
-      now + REFRESH_RECOVERY_WINDOW_MS, current.expiresAt, accessExpiresAt, input.identityExpiresAt,
+      now + REFRESH_RECOVERY_WINDOW_MS, current.expiresAt, accessExpiresAt - 999, input.identityExpiresAt,
     );
     if (expiresAt <= now) throw new Error('Native refresh result expired before commit.');
     const iv = randomBytes(12);
@@ -92,6 +98,7 @@ export class NativeRefreshRecoveryStore {
       cipher.getAuthTag(),
     ]).toString('base64url');
     this.insertReceipt.run(current.tokenId, successorId, ciphertext, expiresAt);
+    return expiresAt;
   }
 
   recover(
@@ -107,7 +114,8 @@ export class NativeRefreshRecoveryStore {
     const result = JSON.parse(Buffer.concat([
       cipher.update(ciphertext.subarray(12, -16)), cipher.final(),
     ]).toString('utf8')) as { reply: NativeTokenResult; accessExpiresAt: number };
-    return { ...result.reply, expires_in: accessSecondsRemaining(result.accessExpiresAt, now) };
+    const remaining = accessSecondsRemaining(Math.min(current.expiresAt, result.accessExpiresAt), now);
+    return remaining > 0 ? { ...result.reply, expires_in: remaining } : null;
   }
 
   needsCleanup(now: number): boolean {
@@ -118,10 +126,6 @@ export class NativeRefreshRecoveryStore {
     this.expireReceipts.run(now, batchSize);
     this.expireProofs.run(now, batchSize);
   }
-}
-
-export function accessSecondsRemaining(expiresAt: number, now: number): number {
-  return Math.ceil((expiresAt - now) / 1_000);
 }
 
 function receiptIdentity(

@@ -84,7 +84,9 @@ describe('AuthAuthorizationTransport', () => {
   for (const status of [401, 403]) {
     test(`definitive ${status} denial does not wait for or read a stalled error body`, async () => {
       let bodyReads = 0, accepted = 0;
-      const response = Response.json({ error: 'synthetic private denial' }, { status });
+      const response = Response.json({ error: 'synthetic private denial' }, {
+        status, headers: { 'X-Zero-Auth-Error': status === 401 ? 'UNAUTHORIZED' : 'ACCOUNT_SUSPENDED' },
+      });
       response.json = () => { bodyReads++; return new Promise(() => {}); };
       const transport = new AuthAuthorizationTransport({
         baseUrl: 'https://zero.test',

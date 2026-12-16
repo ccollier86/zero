@@ -1,10 +1,10 @@
 /** Qualifies public grouped controls/menu exports in a freshly installed isolated package consumer. */
+import { packageScratch, packageCache } from '../../test-support/package-storage';
 import { afterAll, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const SCRATCH = '/Volumes/code-bank/tmp/scratch/zero-platform';
-const DIAGNOSTICS = '/Volumes/code-bank/artifacts/zero-platform/diagnostics';
+const SCRATCH = packageScratch;
 const consumers = new Map<string, (name: string) => void>();
 // Retirement is separately bounded and awaited, including after functional
 // failure. A failed hook still fails this file and retains its resource slot.
@@ -19,14 +19,12 @@ afterAll(async () => {
 
 test('packed groups and menus retain public identity, native SSR semantics, docs and browser bundling', async () => {
   await mkdir(SCRATCH, { recursive: true });
-  await mkdir(DIAGNOSTICS, { recursive: true });
   const directory = await mkdtemp(join(SCRATCH, 'group-menu-package-'));
   const started = performance.now();
   const stage = (name: string) => console.info('[zero-group-menu-stage]', { phase: name, elapsedMs: Math.round(performance.now() - started) });
   consumers.set(directory, stage);
-  const artifact = await mkdtemp(join(DIAGNOSTICS, 'group-menu-package-'));
   const consumer = join(directory, 'consumer');
-  const archive = join(artifact, 'framework.tgz');
+  const archive = join(directory, 'framework.tgz');
   try {
     stage('prepare');
     await mkdir(consumer);
@@ -64,16 +62,14 @@ test('packed groups and menus retain public identity, native SSR semantics, docs
     const commit = (await checked(['-e', 'console.log(Bun.spawnSync(["git","rev-parse","HEAD"]).stdout.toString().trim())'], process.cwd())).trim();
     const dirty = (await checked(['-e', 'console.log(Bun.spawnSync(["git","status","--porcelain"]).stdout.toString().trim())'], process.cwd())).trim() !== '';
     const sha256 = new Bun.CryptoHasher('sha256').update(await Bun.file(archive).arrayBuffer()).digest('hex');
-    await Bun.write(join(artifact, 'provenance.json'), JSON.stringify({
+    console.info('[zero-group-menu-package]', JSON.stringify({
       version: result.version, sourceCommit: commit, uncommittedCandidate: dirty,
-      archive, sha256, exports: result.exported, docs: result.docs, browserBytes: result.bytes,
+      sha256, exports: result.exported, docs: result.docs, browserBytes: result.bytes,
       verifiedAt: new Date().toISOString(),
-    }, null, 2));
-    console.info('[zero-group-menu-package]', JSON.stringify({ artifact, version: result.version, sha256 }));
+    }));
     stage('assertions-completed');
   } finally {
-    // The hook awaits only this newly captured disposable consumer;
-    // archive/provenance diagnostics remain external.
+    // The hook removes the archive and consumer together, even on failure.
     stage('functional-phase-ended');
   }
 }, 120_000);
@@ -81,7 +77,7 @@ test('packed groups and menus retain public identity, native SSR semantics, docs
 async function checked(args: string[], cwd: string): Promise<string> {
   const child = Bun.spawn([process.execPath, '--no-env-file', ...args], {
     cwd, stdout: 'pipe', stderr: 'pipe',
-    env: { PATH: process.env.PATH, TMPDIR: SCRATCH, BUN_INSTALL_CACHE_DIR: '/Volumes/code-bank/caches/bun/install-cache' },
+    env: { PATH: process.env.PATH, TMPDIR: SCRATCH, BUN_INSTALL_CACHE_DIR: packageCache },
   });
   let expired = false;
   const timeout = setTimeout(() => { expired = true; child.kill(); }, 90_000);

@@ -26,8 +26,8 @@ class NativeAuthClientImpl implements NativeAuthClient {
 
   constructor(options: NativeAuthClientOptions) {
     this.config = resolveNativeAuthConfig(options);
-    this.stateStore = new NativeAuthStateStore(this.config.now);
-    this.vault = new NativeVaultStore(this.config.vault, this.config.storageNamespace);
+    this.stateStore = new NativeAuthStateStore(this.config.now, this.config.durableRefresh);
+    this.vault = new NativeVaultStore(this.config.vault, this.config.storageNamespace, this.config.durableRefresh);
     this.lifecycle = new NativeLifecycle();
     this.loader = new NativeRuntimeLoader(
       this.config, this.vault, this.stateStore, this.lifecycle,

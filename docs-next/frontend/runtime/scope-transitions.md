@@ -8,7 +8,7 @@ visibility: internal
 system: frontend-runtime
 feature: scope-transitions
 maturity: supported
-applies_to: ["2.6.0"]
+applies_to: ["2.6.0", "2.14.0"]
 modes: [browser, SSR, Guardian single, Guardian multi, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -129,6 +129,13 @@ This page-session repair is separate from `reconcileAuthSession()`, which
 retries the local data barrier after credentials already committed. Do not
 replay login, invitation or other one-time proof issuance to repair a cookie
 or a local barrier.
+
+In 2.14.0 a 401 or 403 alone cannot establish session loss. During refresh,
+identity hydration and authorization checks the SDK recognizes the expected
+Guardian code in `X-Zero-Auth-Error` or the JSON response. Preserve these
+responses through proxies. An HTML error or unrecognized code keeps recovery
+available and does not admit a new authorization snapshot. A definitive
+Guardian rejection still retires the affected session.
 
 ### Interrupted browser refresh (source checkout)
 

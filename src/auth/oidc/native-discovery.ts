@@ -1,6 +1,7 @@
 /** OpenID Connect discovery metadata for Zero native clients. */
 
-export function buildNativeDiscovery(issuer: string, refreshRecoveryClientIds: readonly string[] = []) {
+/** Announce the verifier separately from enrollment so a pause preserves bound renewals. */
+export function buildNativeDiscovery(issuer: string, refreshRecoveryClientIds?: readonly string[]) {
   return {
     issuer,
     authorization_endpoint: `${issuer}/oauth/authorize`,
@@ -23,7 +24,8 @@ export function buildNativeDiscovery(issuer: string, refreshRecoveryClientIds: r
     prompt_values_supported: ['none', 'create'],
     code_challenge_methods_supported: ['S256'],
     authorization_response_iss_parameter_supported: true,
-    ...(refreshRecoveryClientIds.length > 0 ? {
+    ...(refreshRecoveryClientIds ? { native_refresh_proof_version: 2 } : {}),
+    ...(refreshRecoveryClientIds?.length ? {
       native_refresh_recovery_supported: true,
       native_refresh_recovery_version: 1,
       native_refresh_recovery_client_ids: refreshRecoveryClientIds,

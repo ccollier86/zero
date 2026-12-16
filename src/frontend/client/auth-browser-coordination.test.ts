@@ -902,7 +902,7 @@ function body(init?: RequestInit): Record<string, unknown> {
 }
 
 function unauthorized(): Response {
-  return Response.json({ error: 'Unauthorized' }, { status: 401 });
+  return Response.json({ error: 'Unauthorized', code: 'INVALID_REFRESH_TOKEN' }, { status: 401 });
 }
 
 function authUser() {

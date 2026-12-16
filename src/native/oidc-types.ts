@@ -14,6 +14,7 @@ export interface NativeOidcMetadata {
   id_token_signing_alg_values_supported?: string[];
   token_endpoint_auth_methods_supported?: string[];
   authorization_response_iss_parameter_supported?: boolean;
+  native_refresh_proof_version?: number;
   native_refresh_recovery_supported?: boolean;
   native_refresh_recovery_version?: number;
   native_refresh_recovery_client_ids?: string[];
@@ -48,6 +49,7 @@ export interface NativeTokenSet {
   idToken?: string;
   expiresIn: number;
   accessExpiresAt?: number;
+  accessLifetimeStartedAt?: number;
   refreshTokenBinding?: 'dpop-v1';
   scope?: string;
   activeTenant?: import('./client-types').NativeTenantSummary | null;
@@ -67,6 +69,8 @@ export interface NativeStoredSession {
 export interface NativeStoredRefreshRecovery {
   keyThumbprint: string;
   attemptId?: string;
+  /** Locally generated lineage guard across renewals, never sent to the issuer. */
+  grantId?: string;
 }
 
 export interface NativePendingAuthorization {
@@ -77,4 +81,5 @@ export interface NativePendingAuthorization {
   nonce: string;
   codeVerifier: string;
   createdAt: number;
+  enrollment?: { binding: NativeStoredRefreshRecovery; revision: string };
 }

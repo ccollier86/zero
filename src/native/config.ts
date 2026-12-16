@@ -26,6 +26,16 @@ export function resolveNativeAuthConfig(
   options: NativeAuthClientOptions,
 ): ResolvedNativeAuthConfig {
   const issuer = normalizeIssuer(options.issuer);
+  if (options.durableRefresh && (typeof globalThis.performance?.now !== 'function'
+    || !options.refreshProofSigner
+    || typeof options.vault?.readSession !== 'function'
+    || typeof options.vault.compareAndSetSession !== 'function'
+    || typeof options.vault.withSessionLock !== 'function')) {
+    throw new NativeAuthError(
+      'Durable refresh requires a monotonic clock, a signer, an exclusive session lock and transactional storage.',
+      'NATIVE_REFRESH_UNSUPPORTED',
+    );
+  }
   const fetcher = options.fetch ?? globalThis.fetch?.bind(globalThis);
   if (!fetcher) {
     throw new NativeAuthError('A native fetch adapter is required.', 'NATIVE_FETCH_UNAVAILABLE');

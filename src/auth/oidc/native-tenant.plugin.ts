@@ -12,7 +12,7 @@ import {
   nativeRuntimeUnavailableError,
 } from './native-request-failure';
 import { NativeTokenError, nativeTokenErrorResponse } from './native-token-error';
-import { readRefreshProof } from './native-refresh-proof';
+import { readNativeFormProof } from './native-form-proof';
 import { authAuditRequestFromRequest } from '../auth-audit-service';
 
 export function createNativeTenantPlugin(config: NativeAuthHttpConfig) {
@@ -26,10 +26,11 @@ async function listRequest(config: NativeAuthHttpConfig, request: Request): Prom
   try {
     const { service, form } = await resolveRequest(config, request);
     const refreshToken = requiredFormField(form, 'refresh_token');
-    const refreshProof = await readRefreshProof(request, config.issuer, '/oauth/tenants', refreshToken);
-    return oauthJson(service.listTenants({
-      refreshToken, clientId: requiredFormField(form, 'client_id'), refreshProof,
-    }));
+    const clientId = requiredFormField(form, 'client_id');
+    const refreshProof = await readNativeFormProof(service, request, form, {
+      path: '/oauth/tenants', clientId, credential: refreshToken,
+    });
+    return oauthJson(service.listTenants({ refreshToken, clientId, refreshProof }));
   } catch (error) {
     emitUnexpectedNativeRequestFailure(config, 'tenant.list', error);
     return nativeTokenErrorResponse(asTokenError(error));
@@ -41,11 +42,12 @@ async function switchRequest(config: NativeAuthHttpConfig, request: Request): Pr
     const { service, form } = await resolveRequest(config, request);
     const refreshToken = requiredFormField(form, 'refresh_token');
     const tenantId = requiredFormField(form, 'tenant_id');
-    const refreshProof = await readRefreshProof(
-      request, config.issuer, '/oauth/tenants/switch', refreshToken, undefined, tenantId,
-    );
+    const clientId = requiredFormField(form, 'client_id');
+    const refreshProof = await readNativeFormProof(service, request, form, {
+      path: '/oauth/tenants/switch', clientId, credential: refreshToken, tenantId,
+    });
     return oauthJson(await service.switchTenant({
-      refreshToken, clientId: requiredFormField(form, 'client_id'), tenantId, refreshProof,
+      refreshToken, clientId, tenantId, refreshProof,
       auditRequest: authAuditRequestFromRequest(request),
     }));
   } catch (error) {

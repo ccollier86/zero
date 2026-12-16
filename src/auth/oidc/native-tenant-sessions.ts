@@ -9,6 +9,7 @@ import type {
 } from './native-auth-service-types';
 import type { NativeSessionRecord } from './native-auth-records';
 import { invalidRefreshProof } from './native-refresh-proof';
+import { nativeCredentialLifetime, requireNativeLifetime } from './native-credential-lifetime';
 import { tokenResult } from './native-code-exchange';
 import type { NativeServiceContext } from './native-service-context';
 import { prepareNativeSession } from './native-session-factory';
@@ -63,10 +64,13 @@ export async function switchNativeTenant(
       proof.session.scope,
     ),
   ]);
+  const lifetime = proof.session.refreshProofRequired
+    && nativeCredentialLifetime(accessToken, idToken, replacement.session.expiresAt);
   const switched = context.sessions.switchFamily(
     proof.session,
     replacement.session,
     () => {
+      if (lifetime) requireNativeLifetime(lifetime);
       if (context.users.getAuthGeneration(proof.user.userId)
         !== proof.session.authGeneration) return false;
       if (context.requiresMfaAssurance(proof.user.userId)
@@ -98,6 +102,7 @@ export async function switchNativeTenant(
         metadata: { 'previous-scope': proof.session.scopeId ?? 'application' },
       });
     },
+    installationAdmission(context),
   );
   if (!switched) invalidGrant();
   context.emitCode(OBS_CODES.AUTH_NATIVE_TENANT_SWITCHED, {
@@ -117,8 +122,19 @@ export async function switchNativeTenant(
     idToken,
     target.activeTenant,
   );
-  if (proof.session.refreshProofRequired) result.refresh_token_binding = 'dpop-v1';
+  if (lifetime) {
+    result.refresh_token_binding = 'dpop-v1';
+    result.expires_in = requireNativeLifetime(lifetime);
+  }
   return result;
+}
+
+/** Recheck the bound source installation at proof admission and after asynchronous signing. */
+function installationAdmission(context: NativeServiceContext) {
+  const authorize = context.config.native.refreshRecovery?.authorizeFamily;
+  return authorize && ((record: NativeSessionRecord) => authorize({
+    ownerUserId: record.userId, familyId: record.familyId, clientId: record.clientId,
+  }));
 }
 
 function resolveNativeRefreshProof(
@@ -132,7 +148,10 @@ function resolveNativeRefreshProof(
   tokenClient(context, input.clientId);
   const session = context.sessions.get(input.refreshToken);
   if (!session || session.clientId !== input.clientId) invalidGrant();
-  if (!context.sessions.authorizeRefreshProof(session, input.refreshProof)) invalidRefreshProof();
+  if (input.refreshProof?.version === 2 && !session.refreshProofRequired) invalidRefreshProof();
+  const admission = context.sessions.authorizeRefreshProof(session, input.refreshProof, installationAdmission(context));
+  if (admission === 'denied') invalidGrant();
+  if (admission !== 'authorized') invalidRefreshProof();
   if (session.consumedAt !== null || session.revokedAt !== null) {
     if (!session.refreshProofRequired) context.sessions.revokeFamily(session.familyId);
     invalidGrant();

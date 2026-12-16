@@ -58,6 +58,7 @@ export class NativeIdTokenValidator {
       }));
     } catch (cause) {
       const code = (cause as { code?: string } | null)?.code;
+      if (code === 'ERR_JWT_EXPIRED') throw clockUnverified();
       if (code === 'OIDC_JWKS_UNAVAILABLE' || code === 'ERR_JWKS_TIMEOUT'
         || code === 'ERR_JWKS_NO_MATCHING_KEY' || code === 'ERR_JWKS_INVALID'
         || cause instanceof SyntaxError) {
@@ -81,9 +82,8 @@ export class NativeIdTokenValidator {
 
   private validateClaims(claims: VerifiedIdTokenClaims, input: IdTokenValidationInput): void {
     if (typeof claims.sub !== 'string' || !claims.sub) invalid('subject');
-    if (typeof claims.iat !== 'number' || claims.iat > this.now() / 1000 + this.clockSkewSeconds) {
-      invalid('issued-at time');
-    }
+    if (typeof claims.iat !== 'number') invalid('issued-at time');
+    if (claims.iat > this.now() / 1000 + this.clockSkewSeconds) throw clockUnverified();
     const audiences = typeof claims.aud === 'string' ? [claims.aud] : claims.aud;
     if (!Array.isArray(audiences) || audiences.some((value) => typeof value !== 'string')) {
       invalid('audience');
@@ -135,4 +135,9 @@ function invalid(field: string): never {
 
 function unavailableKeys(cause?: unknown): NativeAuthError {
   return new NativeAuthError('The sign-in verification keys are unavailable.', 'OIDC_JWKS_UNAVAILABLE', undefined, { cause });
+}
+
+/** A signed time-window failure cannot establish that the installation was revoked. */
+function clockUnverified(): NativeAuthError {
+  return new NativeAuthError('Check the device clock and retry sign-in.', 'OIDC_ID_TOKEN_CLOCK_UNVERIFIED');
 }

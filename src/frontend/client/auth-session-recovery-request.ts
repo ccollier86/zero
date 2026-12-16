@@ -1,5 +1,7 @@
 /** Bounded admission/network/body reads for session restoration and logout. */
 
+import { guardianSessionDenied } from './auth-session-denial';
+
 export const AUTH_SESSION_RECOVERY_REQUEST_TIMEOUT_MS = 15_000;
 
 export class AuthSessionRecoveryRequest {
@@ -69,14 +71,15 @@ export class AuthSessionRecoveryRequest {
     }
   }
 
-  request(url: string, init?: RequestInit, beforeDispatch?: () => void): Promise<{ response: Response; body: unknown }> {
+  request(url: string, init?: RequestInit, beforeDispatch?: () => void): Promise<{ response: Response; body: unknown; denied: boolean }> {
     return this.run(async (signal) => {
       beforeDispatch?.();
       const response = await fetch(url, { ...init, signal, cache: 'no-store' });
       if (signal.aborted) throw signal.reason;
+      const denied = await guardianSessionDenied(response, init?.method === 'POST');
       const body: unknown = response.ok ? await response.json() : undefined;
       if (signal.aborted) throw signal.reason;
-      return { response, body };
+      return { response, body, denied };
     });
   }
 }

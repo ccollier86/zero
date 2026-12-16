@@ -1610,7 +1610,7 @@ describe('AuthClient token lifecycle', () => {
       }
 
       if (url.endsWith('/auth/refresh')) {
-        return new Response(JSON.stringify({ error: 'Invalid refresh token' }), {
+        return new Response(JSON.stringify({ error: 'Invalid refresh token', code: 'INVALID_REFRESH_TOKEN' }), {
           status: 401,
           headers: { 'Content-Type': 'application/json' },
         });

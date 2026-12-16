@@ -16,6 +16,8 @@ export interface NativeAccessSessionClaims {
 }
 
 export interface NativeAccessSessionValidator {
+  /** A null read result requires an admitted first-use transaction. */
+  acceptIssuedAccess?(tokenId: string, familyId: string, commit: boolean): boolean | null;
   isActive(claims: NativeAccessSessionClaims): boolean;
   resolveAuthority(claims: NativeAccessSessionClaims): (
     ResolvedNativeAuthority & { session: NativeSessionRecord }
@@ -30,6 +32,9 @@ export function createNativeAccessSessionValidator(
 ): NativeAccessSessionValidator {
   const enabledClients = new Set(config.clients.map((client) => client.clientId));
   return {
+    acceptIssuedAccess(tokenId, familyId, commit) {
+      return sessions.acceptIssuedAccess(tokenId, familyId, commit);
+    },
     isActive(claims) {
       return this.resolveAuthority(claims) !== null;
     },

@@ -1,5 +1,6 @@
 /** Real Bun regressions for saved archives, matching root overrides and unchanged workspace peers. */
 
+import { packageScratch } from '../test-support/package-storage';
 import { copyFile, mkdir, mkdtemp, readdir, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
@@ -186,7 +187,7 @@ for (const tampering of ['extra-file', 'changed-file', 'missing-file', 'marker-d
 }
 
 async function createFixture(override: boolean): Promise<WorkspaceFixture> {
-  const scratchRoot = '/Volumes/code-bank/tmp/scratch/zero-platform';
+  const scratchRoot = packageScratch;
   await mkdir(scratchRoot, { recursive: true });
   const rootDir = await mkdtemp(join(scratchRoot, 'zero-update-workspace-'));
   try {

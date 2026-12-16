@@ -8,6 +8,12 @@ export interface NativeSecureVault {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<void>;
   delete(key: string): Promise<void>;
+  /** Exclusive across processes sharing this session. Cancel queued acquisition on abort. */
+  withSessionLock?<T>(key: string, signal: AbortSignal, operation: () => Promise<T>): Promise<T>;
+  /** Return only durably committed data. Revisions must never repeat, including after deletion. */
+  readSession?(key: string): Promise<{ revision: string; value: string | null }>;
+  /** Compare the revision and commit the new value and revision in one durable transaction. */
+  compareAndSetSession?(key: string, expectedRevision: string, value: string | null): Promise<boolean>;
 }
 
 /** Opens authorization URLs in the system browser, never an embedded webview. */
