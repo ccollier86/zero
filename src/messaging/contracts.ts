@@ -70,6 +70,8 @@ export interface MessagingCapabilities { readonly enabled: boolean; readonly dir
   readonly readSharing?: boolean;
   /** Discovery only. Each past membership is authorized independently on the server. */
   readonly historyPeriods?: boolean;
+  /** The server understands exact group reuse and permits ordinary groups in this scope. */
+  readonly reuseMatchingGroup?: boolean;
   /** Configuration/capability, not a provider-delivery or current network-health claim. */
   readonly assistant?: boolean; readonly notifications?: boolean; readonly support?: boolean; readonly supportAssistant?: boolean;
   /** Server-derived member restriction, not a client-selected role. Old servers may omit it. */

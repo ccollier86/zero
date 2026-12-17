@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: configurable-messaging
 maturity: experimental
-applies_to: ["2.15.0"]
+applies_to: ["2.15.0", "2.15.1"]
 ---
 
 # Configurable Messaging
@@ -200,6 +200,12 @@ Zero 2.15.0 adds an optional boolean `reuseMatchingGroup` on group
 creation. Use the same authorized messaging client that opens a new
 conversation. Supply the other members only.
 
+From 2.15.1, `await messaging.capabilities()` advertises
+`reuseMatchingGroup: true` for users who can start ordinary groups with
+at least three participants. A custom client should hide the direct-chat
+shortcut if that field is absent. The server still checks the caller,
+contacts, blocks, membership and capacity on the request.
+
 ```ts
 const group = await messaging.conversations.create(
   { kind: 'group', userIds: [peerId, additionalUserId], reuseMatchingGroup: true },
@@ -273,10 +279,11 @@ one-time `readTime` query.
 ### Messaging realm upgrade after 2.14.1
 
 **For an existing 2.14.1 chat app, upgrade the server before serving the
-2.15.0 browser bundle.** The package updater changes the dependency. The
+2.15.x browser bundle.** The package updater changes the dependency. The
 managed runtime upgrades the private messaging databases from realm 11
 to 14. These three migrations preserve the earlier migration identities.
 They require no new application table or manual SYSTEM schema change.
+Version 2.15.1 uses the same private migrations as 2.15.0.
 
 - 012 sorts and indexes retained ordinary group rosters. Membership grants,
   titles and messages keep their identities.

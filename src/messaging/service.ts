@@ -214,6 +214,8 @@ export class MessagingService {
         return { enabled: true, directory: this.deps.config.directory, canSupport: captured.staff, maxMessageLength: this.deps.config.maxMessageLength, maxParticipants: this.deps.config.maxParticipants, maxUploadBytes: this.deps.config.maxUploadBytes,
           ...(!captured.portal && captured.kind === 'user' ? { readSharing: true } : {}),
           ...(!captured.portal && captured.directEpochs === undefined ? { historyPeriods: true } : {}),
+          ...(!captured.portal && captured.kind === 'user' && captured.directEpochs === undefined
+            && this.deps.config.maxParticipants >= 3 ? { reuseMatchingGroup: true } : {}),
           assistant: !captured.portal && Object.keys(captured.assistantPolicies ?? {}).length > 0, notifications: this.deps.config.notifications, support: !!this.deps.config.support,
           supportAssistant: !!this.deps.config.support && !!this.deps.config.assistant && !!captured.assistantPolicies?.[this.deps.config.assistant.id],
           portal: captured.portal === true, supportInboxes: Object.keys(this.deps.config.supportInboxes ?? {}).length > 0,

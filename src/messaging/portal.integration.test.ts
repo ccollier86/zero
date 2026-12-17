@@ -14,6 +14,7 @@ test('portal members cannot discover/add peers and reach the owner through their
     await owner.register('portal-owner'); await member.register('portal-member'); await other.register('portal-other');
     expect(await owner.messaging.capabilities()).toMatchObject({ portal: false, canSupport: true, support: true });
     expect(await member.messaging.capabilities()).toMatchObject({ portal: true, canSupport: false, support: true });
+    expect((await member.messaging.capabilities()).reuseMatchingGroup).toBeUndefined();
     await expect(member.messaging.directory()).rejects.toMatchObject({ status: 403 });
     await expect(member.messaging.contacts.list()).rejects.toMatchObject({ status: 403 });
     await expect(member.messaging.contacts.request(owner.id, { requestId: 'portal-contact' })).rejects.toMatchObject({ status: 403 });

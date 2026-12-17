@@ -30,8 +30,11 @@ export function WorkspaceManage({ controller, state, peerLabel, onPanel }: { onP
   const own = conversation.participants.find(row => row.id === controller.userId), configured = !!conversation.managedGroupId;
   const owner = own?.role === 'owner', staff = own?.role === 'staff', busy = !!state.command && state.command.phase !== 'rejected';
   const peer = conversation.kind === 'direct' && !conversation.archived && own && !state.loading
-    && state.capabilities && !state.capabilities.directOnly && !state.capabilities.portal && state.capabilities.maxParticipants >= 3
+    && state.capabilities?.reuseMatchingGroup === true && !state.capabilities.directOnly && !state.capabilities.portal && state.capabilities.maxParticipants >= 3
     ? conversation.participants.find(row => row.kind === 'user' && row.id !== controller.userId) : undefined;
+  const canAdd = owner && !configured && conversation.kind === 'group' && !conversation.archived
+    && !!state.capabilities && !state.capabilities.directOnly && !state.capabilities.portal
+    && conversation.participants.length < state.capabilities.maxParticipants;
   useEffect(() => {
     if (!open) return;
     onPanel(conversation.id);
@@ -39,7 +42,7 @@ export function WorkspaceManage({ controller, state, peerLabel, onPanel }: { onP
   }, [open, conversation.id, onPanel]);
   const title = edit?.id === conversation.id ? edit.value : conversation.title;
   useEffect(() => {
-    if (!open || searching || !owner || configured || conversation.kind !== 'group') return;
+    if (!open || searching || !canAdd) return;
     const abort = new AbortController(); let stop: (() => void) | undefined; setPeople([]);
     const receive = (page: { items: readonly MessagingDirectoryEntry[] }) => { if (!abort.signal.aborted && controller.current()) setPeople(page.items); };
     const failed = () => { if (!abort.signal.aborted && controller.current()) setPeople([]); };
@@ -51,7 +54,7 @@ export function WorkspaceManage({ controller, state, peerLabel, onPanel }: { onP
       } catch { failed(); }
     }, 180);
     return () => { clearTimeout(timer); abort.abort(); stop?.(); };
-  }, [controller, open, searching, owner, configured, conversation.id, conversation.kind, query]);
+  }, [controller, open, searching, canAdd, conversation.id, query]);
   const destructive = async (action: 'archive' | 'remove' | 'transfer', value: string | undefined, label: string, trigger: HTMLElement) => {
     const id = conversation.id;
     if (!await modals.confirm({ title: label, description: action === 'archive' ? 'The conversation and its retained messages are preserved. You can restore it from Archived.'
@@ -102,7 +105,7 @@ export function WorkspaceManage({ controller, state, peerLabel, onPanel }: { onP
             {conversation.kind === 'group' && <Button size="xs" variant="ghost" disabled={busy} onClick={event => { void destructive('remove', member.id, 'Remove participant', event.currentTarget); }}>Remove</Button>}</div>}
         </div>;
       })}</div></ScrollArea>
-      {!configured && owner && conversation.kind === 'group' && <><Input aria-label="Find participant to add" value={query} placeholder="Find a person to add…" onChange={event => setQuery(event.target.value)} disabled={busy} />
+      {canAdd && <><Input aria-label="Find participant to add" value={query} placeholder="Find a person to add…" onChange={event => setQuery(event.target.value)} disabled={busy} />
         <div className="zero-messaging-add-list">{people.filter(person => !conversation.participants.some(row => row.id === person.id)).map(person => <Button size="sm" variant="ghost" key={person.id} disabled={busy}
           onClick={() => { void controller.manage('add', person.id); }}><MessagingAvatar participant={{ id: person.id, kind: 'user', label: person.name,
             avatar: <MessagingPrivateAvatar userId={person.id} label={person.name} privateAvatar={person.privateAvatar} avatarUrl={person.avatarUrl} /> }} />Add {person.name}</Button>)}</div></>}

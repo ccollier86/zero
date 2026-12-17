@@ -8,7 +8,7 @@ visibility: internal
 system: cross-system
 feature: upgrade
 maturity: supported
-applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0"]
+applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1"]
 modes: [single, multi, simple-RBAC, advanced-RBAC, single-topology, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -34,6 +34,9 @@ verify the package commit and digest. Upgrade the messaging server and its
 [private realm through 014](../backend/messaging/configuration.md#messaging-realm-upgrade-after-2141)
 before the browser client. Check a populated test copy for exact group reuse,
 voluntary leave and re-entry, and default-off direct read sharing.
+Version 2.15.1 adds capability checks for the group shortcut and assistant
+discovery. It keeps the same migrations. Review [access changes](../frontend/messaging/workspace.md#enabling-more-features)
+before turning on portal or relationship policies.
 
 The managed SDK provides these methods. Applications that implement or
 mock `MessagingClient` themselves must add `historyPeriods.list`,

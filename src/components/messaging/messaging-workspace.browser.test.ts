@@ -37,7 +37,7 @@ afterAll(async () => {
   browserAssets.clear();
   if (scratch) await rm(scratch, { recursive: true });
 }, 30000);
-async function fixture(support: boolean | 'website' | 'review' | 'notice-review' | 'notices' | 'portal' = false) {
+async function fixture(support: boolean | 'website' | 'review' | 'notice-review' | 'notices' | 'portal' = false, maxParticipants = 100) {
   const root = await mkdtemp(join(scratch, 'messaging-workspace-native-')); await mkdir(join(root, 'app'));
   const reservation = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('Synthetic port reservation') });
   const port = reservation.port!; await reservation.stop(true); const base = 'http://127.0.0.1:' + port;
@@ -51,7 +51,7 @@ async function fixture(support: boolean | 'website' | 'review' | 'notice-review'
   const app = await createApp({ projectRoot: root, appDir: join(root, 'app'), outDir: join(root, 'out'), generatedDir: join(root, 'generated'), storageDir: join(root, 'storage'),
     app: { publicUrl: base },
     db: { mode: 'file', path: join(root, 'app.db') }, systemDb: { mode: 'file', path: join(root, 'system.db') }, tables: {},
-    auth: { bootstrap: 'public', presence: { enabled: true } }, messaging: { ...(support === 'portal' ? { portal: true } : {}),
+    auth: { bootstrap: 'public', presence: { enabled: true } }, messaging: { maxParticipants, ...(support === 'portal' ? { portal: true } : {}),
       support: support === 'website' ? { entries: { website: { origin: base, assistant: false } } } : support === 'portal' ? { inboxes: { frontdesk: { title: 'Front desk' }, billing: { title: 'Billing' } }, defaultInbox: 'frontdesk' } : hasSupport ? {} : false,
       ...(provider ? { assistant: { model: 'synthetic/chat' } } : {}), ...(noticeReview || notices ? { notifications: true } : {}) }, logging: false,
     ai: provider ? { autoDetect: false, providers: { synthetic: { type: 'openai-compatible', apiKey: 'synthetic-test-key', baseURL: 'http://127.0.0.1:' + provider.port + '/v1' } } } : false,
@@ -896,8 +896,44 @@ browserTest('voice recording survives disabled typing, discards locally, and pla
 }, 90000);
 
 
-browserTest('starting a separate group preserves direct drafts and history, scopes calls and revokes history after leaving', async () => {
+browserTest('missing optional capabilities leave ordinary chat, search and the directory usable', async () => {
   const f = await fixture();
+  const page = await lease!.browser.newPage({ viewport: { width: 1100, height: 760 } });
+  page.setDefaultTimeout(10000);
+  let assistantRequests = 0;
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/messaging/assistants') assistantRequests++; });
+  try {
+    // Keep the real directory and message transports, but simulate a server predating the new controls.
+    await page.route('**/api/messaging/config', async route => {
+      const response = await route.fetch(), config = await response.json();
+      delete config.reuseMatchingGroup;
+      delete config.readSharing;
+      delete config.historyPeriods;
+      await route.fulfill({ response, json: config });
+    });
+    await page.goto(f.base + '/workspace?manual');
+    await page.getByRole('button', { name: /workspace-peer/ }).click();
+    const transcript = page.locator('.zero-messaging-transcript');
+    await transcript.getByText('Synthetic native history 55', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Conversation options' }).click();
+    await page.getByRole('button', { name: 'Search messages' }).waitFor();
+    expect(await page.getByRole('button', { name: 'Start a group' }).count()).toBe(0);
+    expect(await page.getByRole('switch', { name: 'Share read times' }).count()).toBe(0);
+    await page.keyboard.press('Escape');
+    expect(await page.getByRole('button', { name: /Past groups|Start (audio|video) call/ }).count()).toBe(0);
+    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await page.locator('[data-start-person]').filter({ hasText: 'workspace-other' }).waitFor();
+    expect(assistantRequests).toBe(0);
+    await page.keyboard.press('Escape');
+    const input = page.getByRole('textbox', { name: 'Message', exact: true });
+    await input.fill('Existing conversation still works');
+    await input.press('Enter');
+    await transcript.getByText('Existing conversation still works', { exact: true }).waitFor();
+  } finally { await page.close(); await f.close(); }
+}, 90000);
+
+browserTest('starting a separate group preserves direct drafts and history, scopes calls and revokes history after leaving', async () => {
+  const f = await fixture(false, 3);
   const options = { viewport: { width: 1100, height: 760 }, hasTouch: true, reducedMotion: 'reduce' as const };
   const admin = await lease!.browser.newPage(options), other = await lease!.browser.newPage(options);
   const errors: string[] = [];
@@ -968,6 +1004,10 @@ browserTest('starting a separate group preserves direct drafts and history, scop
     await transcript.getByText(message, { exact: true }).waitFor();
     expect(await admin.locator('[data-conversation-open]').count()).toBe(2);
     expect(await admin.locator('[data-conversation-open]').filter({ hasText: name }).getAttribute('data-conversation-id')).toBe(groupId);
+    await header.getByRole('button', { name: 'Conversation options', exact: true }).tap();
+    await admin.getByRole('button', { name: 'Make owner', exact: true }).first().waitFor();
+    const add = admin.getByRole('textbox', { name: 'Find participant to add' });
+    expect(await add.count()).toBe(0);
     await other.reload();
     await row.tap();
     await history.getByText(message, { exact: true }).waitFor();
@@ -978,6 +1018,7 @@ browserTest('starting a separate group preserves direct drafts and history, scop
     await confirm.getByRole('button', { name: 'Leave conversation', exact: true }).tap();
     await other.getByText('Select a conversation', { exact: true }).waitFor();
     await row.waitFor({ state: 'detached' });
+    await add.waitFor();
     await expect(f.call('GET', groupPath + '/messages', undefined, f.other.accessToken)).rejects.toThrow(/404 MESSAGING_NOT_FOUND/);
     expect(errors).toEqual([]);
   } finally { await admin.close(); await other.close(); await f.close(); }

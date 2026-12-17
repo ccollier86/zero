@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: managed-workspace
 maturity: experimental
-applies_to: ["2.15.0"]
+applies_to: ["2.15.0", "2.15.1"]
 ---
 
 # Native Messaging Workspace
@@ -67,12 +67,18 @@ pass a tenant ID from a URL, selector, participant record or search field.
 
 ## Upgrading an existing chat app
 
-**Required for 2.14.1 → 2.15.0.** Follow the [server rollout and recovery
+**Required for 2.14.1 → 2.15.x.** Follow the [server rollout and recovery
 steps](../../backend/messaging/configuration.md#messaging-realm-upgrade-after-2141)
 before enabling the updated browser client. A standard `MessagingWorkspace`
 keeps its AppProvider, Guardian configuration, private storage and existing
 read policy. Rebuild with the matching SDK and Zero styles. No new chat
 provider, database name or keyboard library is required.
+
+**Already on 2.15.0?** Version 2.15.1 needs no further database change.
+Update the server and browser together. The managed workspace uses the
+current user's capabilities. A 2.15.1 client keeps ordinary chat, search
+and **New conversation** available when an older server omits the group
+shortcut flag. It skips assistant discovery when assistants are unavailable.
 
 | App feature | What to check |
 | --- | --- |
@@ -82,11 +88,23 @@ provider, database name or keyboard library is required.
 | Media restrictions | Verify private uploads and downloads. Check that the app's content policy allows the local `blob:` previews it uses. Voice recording needs a secure context, browser recording support and microphone permission. Test the denied path too. |
 | Audio or video calls | [Call controls](#audio-and-video-call-integrations) are optional. The app supplies authorized actions and call state. No provider is connected by updating Zero. |
 
+### Enabling more features
+
+Keep the existing directory, relationship rules and group history policy
+when adding an optional integration. **Portal mode changes access.** It
+restricts ordinary members to authorized support destinations. Existing
+peer messages remain stored but those members lose peer access. To keep
+ordinary chats alongside support, configure [support](../../backend/messaging/configuration.md#support-compatibility-and-review)
+without switching members into portal mode. Test as an existing member
+and an operator. Check both allowed and denied actions after a fresh login.
+
 ### Checks before reopening chat
 
 - Open an existing direct conversation. Start a group and confirm the
   direct history and files stay private. Repeat with the same active group
   and confirm it reopens. Previously inactive members gain no past access.
+  Check that a full group hides the add-member picker while retaining
+  ownership controls, then confirm the picker returns when a member leaves.
 - For an ordinary group, test voluntary departure, readmission and owner
   removal. Check search and files as well as the timeline. A returning user
   can read the earlier visit in Past groups and new messages after rejoining.
@@ -295,6 +313,7 @@ Messages. The normal group ownership, transfer and leave controls apply.
 The shortcut is absent for direct-only policy, unavailable capacity,
 archived conversations and portal or support threads.
 
+Since 2.15.1 the shortcut requires `capabilities().reuseMatchingGroup === true`.
 The shortcut calls [the group creation API](../../backend/messaging/configuration.md#matching-an-existing-group)
 with `reuseMatchingGroup: true`. The ordinary **New conversation** path
 continues to allow distinct groups. Deploy compatible client and server

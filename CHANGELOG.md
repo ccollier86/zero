@@ -2,6 +2,15 @@
 
 All notable Zero Platform changes are tracked here.
 
+## 2.15.1 - 2026-12-17
+
+- Show **Start a group** only when the server advertises exact group reuse.
+  Keep ordinary messaging and search available without the shortcut.
+  Hide the add-member picker at capacity and restore it when a place opens.
+  Skip assistant discovery when the app has no assistants for this user.
+- This patch keeps messaging realm 14. Apps coming from 2.14.1 still need
+  the [2.15 chat rollout](docs-next/frontend/messaging/workspace.md#upgrading-an-existing-chat-app).
+
 ## 2.15.0 - 2026-12-17
 
 For the local Zero updater, follow the [chat rollout checklist](docs-next/frontend/messaging/workspace.md#upgrading-an-existing-chat-app).

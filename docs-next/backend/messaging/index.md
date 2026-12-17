@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: native-messaging
 maturity: experimental
-applies_to: ["2.15.0"]
+applies_to: ["2.15.0", "2.15.1"]
 ---
 
 # Messaging
@@ -31,7 +31,7 @@ Email-to-conversation bridging is not a messaging requirement or release gate.
 
 ## Start Here
 
-**Already deploying chat?** Start with the [2.15.0 server rollout](./configuration.md#messaging-realm-upgrade-after-2141)
+**Already deploying chat?** Start with the [2.15 server rollout](./configuration.md#messaging-realm-upgrade-after-2141)
 and [workspace checks](../../frontend/messaging/workspace.md#upgrading-an-existing-chat-app).
 
 1. Read [configuration and facade](./configuration.md), choose `everyone` or

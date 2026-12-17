@@ -189,6 +189,7 @@ test('exact group reuse through the native SDK preserves the original roster, ti
   const alice = f.client(), bob = f.peer(), carol = f.peer();
   try {
     await enroll(alice, 'match-alice'); await enroll(bob, 'match-bob'); await enroll(carol, 'match-carol');
+    expect((await alice.messaging.capabilities()).reuseMatchingGroup).toBe(true);
     const a = alice.user!.userId, b = bob.user!.userId, c = carol.user!.userId;
     const create = { kind: 'group' as const, userIds: [b, c], title: 'Retained title', reuseMatchingGroup: true };
     const first = await alice.messaging.conversations.create(create, { requestId: 'open-trio' });
@@ -270,6 +271,7 @@ test('application relationship policy enforces house moves, direct recipients, a
     residentId = resident.user!.userId;
     secondStaffId = secondStaff.user!.userId;
     f.zero.db.createStrict('fixture_house', { id: 'resident', placement: 'first-admission' });
+    expect((await resident.messaging.capabilities()).reuseMatchingGroup).toBeUndefined();
 
     const directory = (await resident.messaging.directory()).items;
     expect(directory.map(item => item.id)).toEqual([firstStaffId]);

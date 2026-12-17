@@ -53,6 +53,7 @@ export function WorkspacePeerStart({ controller, state, shape, direct, onStarted
   const [contactLoading, setContactLoading] = useState(false), [botError, setBotError] = useState(false);
   const [container, setContainer] = useState<HTMLDivElement | null>(null), [error, setError] = useState<string | null>(null), [loading, setLoading] = useState(false);
   const locked = !!state.command && state.command.phase !== 'rejected';
+  const showAssistants = !direct && state.capabilities?.assistant === true;
   useEffect(() => {
     const abort = new AbortController(); let stop: (() => void) | undefined;
     setLoading(true); setError(null); setPeople([]);
@@ -70,12 +71,12 @@ export function WorkspacePeerStart({ controller, state, shape, direct, onStarted
     return () => { clearTimeout(timer); abort.abort(); stop?.(); };
   }, [controller, query, after]);
   useEffect(() => {
+    if (!showAssistants) { setBots([]); setBotError(false); return; }
     const abort = new AbortController();
-    if (direct) return;
     setBotError(false);
     void controller.source.assistants.list({ signal: abort.signal }).then(page => { if (!abort.signal.aborted && controller.current()) setBots(page.items); }).catch(() => { if (!abort.signal.aborted && controller.current()) { setBots([]); setBotError(true); } });
     return () => abort.abort();
-  }, [controller, direct?.id]);
+  }, [controller, showAssistants]);
   useEffect(() => {
     if (direct && state.capabilities?.directory !== 'contacts') return;
     const abort = new AbortController(); setContactLoading(true);
@@ -91,7 +92,8 @@ export function WorkspacePeerStart({ controller, state, shape, direct, onStarted
     if (direct) {
       const { conversation, selectedId, capabilities } = controller.getSnapshot();
       if (selectedId !== direct.id || conversation?.id !== direct.id || conversation.kind !== 'direct' || conversation.archived
-        || !capabilities || capabilities.portal || capabilities.directOnly || !conversation.participants.some(row => row.id === direct.peerId)) return;
+        || capabilities?.reuseMatchingGroup !== true || capabilities.portal || capabilities.directOnly
+        || selected.length + 2 > capabilities.maxParticipants || !conversation.participants.some(row => row.id === direct.peerId)) return;
       await controller.create({ kind: 'group', title, userIds: [direct.peerId, ...selected], reuseMatchingGroup: true });
     } else {
       await controller.create({ kind: selected.length > 1 ? 'group' : 'direct', title, userIds: [...selected] });
@@ -126,7 +128,7 @@ export function WorkspacePeerStart({ controller, state, shape, direct, onStarted
       <Button size="sm" disabled={!selected.length || locked} onClick={() => { void start(); }}>
         {direct ? 'Open group' : selected.length > 1 ? `Start group (${selected.length})` : 'Start conversation'}</Button>
       {state.capabilities?.directory === 'contacts' && <p className="zero-messaging-workspace-hint">Contact requests must be accepted. The server checks current contact and block policy when starting a conversation.</p>}
-      {bots.length > 0 && <div className="zero-messaging-start-section"><h4>Assistants</h4>{bots.map(bot => <Button key={bot.id} size="sm" variant="ghost" disabled={locked} onClick={() => {
+      {showAssistants && bots.length > 0 && <div className="zero-messaging-start-section"><h4>Assistants</h4>{bots.map(bot => <Button key={bot.id} size="sm" variant="ghost" disabled={locked} onClick={() => {
         void controller.openAssistant(bot.id).then(() => { if (controller.current() && !controller.getSnapshot().command) onStarted(); });
       }}>{bot.name}</Button>)}</div>}
       {!direct && state.capabilities?.support && <div className="zero-messaging-start-section"><h4>Support</h4>
@@ -137,7 +139,7 @@ export function WorkspacePeerStart({ controller, state, shape, direct, onStarted
         <Button size="xs" variant="ghost" disabled={locked} onClick={() => { void controller.respondContact(row.userId, row.revision, false); }}>Decline {row.name ?? 'contact'}</Button></div></div>)}
       {(contactAfter || contactCursor) && <div className="zero-messaging-workspace-tools"><Button size="xs" variant="ghost" disabled={!contactAfter || contactLoading} onClick={() => setContactAfter(undefined)}>First contact page</Button>
         <Button size="xs" variant="ghost" disabled={!contactCursor || contactLoading} onClick={() => setContactAfter(contactCursor!)}>More contacts</Button></div>}
-      {botError && state.capabilities?.assistant && <p role="status" className="zero-messaging-workspace-hint">Assistants could not be loaded. Close and reopen to retry.</p>}
+      {showAssistants && botError && <p role="status" className="zero-messaging-workspace-hint">Assistants could not be loaded. Close and reopen to retry.</p>}
       {loading && <p role="status" className="zero-messaging-workspace-hint">Loading directory…</p>}
       {(error || state.command?.error) && <p role="alert" className="zero-messaging-workspace-notice">{error ?? state.command?.error}</p>}
       {state.command?.phase === 'unknown' && <div className="zero-messaging-workspace-tools"><Button size="xs" onClick={() => { void controller.checkCommand(); }}>Check change</Button><Button size="xs" variant="outline" onClick={() => { void controller.retryCommand(); }}>Retry same change</Button></div>}
