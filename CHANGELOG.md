@@ -2,7 +2,12 @@
 
 All notable Zero Platform changes are tracked here.
 
-## Unreleased
+## 2.15.0 - 2026-12-17
+
+For the local Zero updater, follow the [upgrade guide](docs-next/guides/upgrade.md).
+Messaging apps need the matching server and private migrations 012–014
+before enabling the new client. Custom messaging adapters need the new
+history and read-sharing methods. Updating a package leaves app data in place.
 
 - Improve the [chat timeline](docs-next/frontend/messaging/workspace.md#conversation-timeline)
   with local day separators, grouped messages, exact sent times, optional

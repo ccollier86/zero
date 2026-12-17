@@ -66,8 +66,9 @@ assistant jobs and duplicate-safe native notifications. Deployment qualification
 and release selection are recorded separately; source availability is not proof
 an older installed archive has this backend.
 
-The branch now also supplies the [native managed workspace](../../frontend/messaging/workspace.md)
-with real AppProvider/SDK browser checks, not just a styled mock. Its
+The [native managed workspace](../../frontend/messaging/workspace.md)
+uses the existing AppProvider and SDK. Before adopting the 2.15.0 client,
+review the [messaging migrations](./configuration.md#messaging-realm-upgrade-after-2141). Its
 [focused review](../../_work/messaging-workspace-review.md) distinguishes source
 browser, package-import and remaining installed deployment evidence.
 

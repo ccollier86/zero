@@ -81,7 +81,7 @@ extra page wrappers and let the chosen data-control component own its scroll
 regions. See [MasterDetailPage](../data-controls/master-detail.md) and
 [ListDetailLayout](../components/primitives/list-detail.md) for complete examples.
 
-In source after 2.14.1, narrow screens and devices with a coarse pointer
+Starting in 2.15.0, narrow screens and devices with a coarse pointer
 use the dynamic viewport height (`100dvh`) for the default workspace,
 with the small viewport height as fallback. The shell and portaled mobile
 sidebar each respect safe areas. Keep this padding in one place when

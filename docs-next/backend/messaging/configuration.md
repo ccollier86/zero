@@ -196,7 +196,7 @@ attention or advances the read cursor to the latest message.
 
 ### Matching an existing group
 
-Source after 2.14.1 adds an optional boolean `reuseMatchingGroup` on group
+Zero 2.15.0 adds an optional boolean `reuseMatchingGroup` on group
 creation. Use the same authorized messaging client that opens a new
 conversation. Supply the other members only.
 

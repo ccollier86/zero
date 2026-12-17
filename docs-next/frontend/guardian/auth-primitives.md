@@ -52,7 +52,7 @@ The layout supplies a card and decorative background; it does not install
 motion. Existing decorative background gradients include fixed blue accents;
 use the explicit customization props if those accents do not fit the app.
 
-### Mobile layout on the development branch
+### Mobile layout in 2.15.0
 
 The [layout stylesheet](../../../src/components/auth/auth-layout.css) ships in
 the platform stylesheet. The layout uses the dynamic viewport height as its
@@ -155,7 +155,7 @@ than provider stack traces or secrets.
 `SocialLoginGroupProps` accepts
 `providers: { name: string; label?: string; icon: ReactNode; onClick(): void }[]`,
 `dividerText` (OR) and `className`. An empty list renders nothing. Labels fall
-back to names. On the development branch provider buttons stack on narrow
+back to names. In 2.15.0 provider buttons stack on narrow
 screens and use two columns from the `sm` breakpoint.
 
 This component does not add social authentication to Guardian. A provider plugin

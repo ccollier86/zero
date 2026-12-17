@@ -8,7 +8,7 @@ visibility: internal
 system: cross-system
 feature: upgrade
 maturity: supported
-applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1"]
+applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0"]
 modes: [single, multi, simple-RBAC, advanced-RBAC, single-topology, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -27,14 +27,23 @@ An installed package update and an application migration are different
 operations. The normal updater does not rewrite app source, move data, change
 secrets or migrate tenants.
 
-**Unreleased source after 2.14.1.** Before adopting the new chat workspace,
+**Zero 2.15.0 chat and mobile update.** Before adopting the new chat workspace,
 verify the package commit and digest. Upgrade the messaging server and its
 [private realm through 014](../backend/messaging/configuration.md#messaging-realm-upgrade-after-2141)
 before the browser client. Check a populated test copy for exact group reuse,
-voluntary leave and re-entry, and default-off direct read sharing. With the
+voluntary leave and re-entry, and default-off direct read sharing.
+
+The managed SDK provides these methods. Applications that implement or
+mock `MessagingClient` themselves must add `historyPeriods.list`,
+`historyPeriods.messages` and the `conversations` methods `readSharing`,
+`setReadSharing` and `readTime`. Respect the requested membership period
+on attachment reads. Leave unsupported controls disabled.
+
+With the
 new [AppShell sizing](../frontend/app-shell/configuration.md#workspace-height-and-document-flow),
 review app-specific safe-area padding and sign-in font overrides on touch
-devices. Verify the keyboard transition and the sidebar after authentication
+devices. Verify the [composer and keyboard](../frontend/messaging/workspace.md#mobile-keyboard)
+and the sidebar after authentication
 before removing local overrides.
 
 Moving from 2.11.1 or the Stupify native-recovery build to 2.12?

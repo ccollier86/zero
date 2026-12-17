@@ -103,7 +103,7 @@ need `RouterProvider`. Do not key the provider/layout by pathname or mount a
 second collector per route. Internal links then preserve shared provider,
 collector and layout identity while the new route module resolves.
 
-In source after 2.14.1, the mobile sidebar closes when the supplied
+Starting in 2.15.0, the mobile sidebar closes when the supplied
 `currentPath` changes to a different pathname. Pass the committed route
 so a cancelled or pending transition keeps the menu in place. The sheet
 also closes when the screen becomes wide enough for the fixed sidebar.

@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: managed-workspace
 maturity: experimental
-applies_to: ["Managed workspace with unreleased timeline updates after 2.14.1. Verify the selected archive before adoption."]
+applies_to: ["2.15.0"]
 ---
 
 # Native Messaging Workspace
@@ -114,7 +114,7 @@ API reference does not prove the exact archive's Linux/updater qualification.
 
 ### Conversation timeline
 
-The timeline changes are in source after 2.14.1. The timeline itself keeps
+The Zero 2.15.0 timeline keeps
 the existing application provider. [Group reuse](#starting-a-separate-group)
 also requires the matching server and messaging realm migration 012.
 
@@ -482,7 +482,7 @@ late callbacks cannot restore the previous user's data.
 | `nativeTyping`, `externalTyping` | Advanced activity adapter. Public `SupportChat` supplies its restricted visitor publisher instead of using any surrounding signed-in Guardian identity. |
 | `maxMessages` | Default 500; integer 50–1000. Bounded retained transcript, not a server retention setting. |
 | `participantFor(id)` | Optional admitted identity presentation override; cannot create membership or permission. |
-| `participantActions(person, conversationId)` | Optional [avatar popover](#conversation-timeline) for current participants. Return controls or `null`. Available in source after 2.14.1. |
+| `participantActions(person, conversationId)` | Optional [avatar popover](#conversation-timeline) for current participants. Return controls or `null`. Available from 2.15.0. |
 | `calls(conversation)` | Supply [audio and video actions and call status](#audio-and-video-call-integrations) for this conversation. Omit to hide the integration. |
 | `sidebarAction` | Optional replacement for the default new-conversation control. |
 | `headerActions(conversation, controller)` | Additional app-owned header controls. Native options remain supplied. |

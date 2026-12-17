@@ -8,14 +8,15 @@ visibility: internal
 system: messaging
 feature: presentation-and-typing
 maturity: experimental
-applies_to: ["2.6.0 source with the messaging presentation and typing exports"]
+applies_to: ["2.15.0"]
 ---
 
 # Messaging Components, Workspace And Typing
 
 The [conversation timeline](./workspace.md#conversation-timeline) documents
 the local day labels, sent details, phone layout and optional participant
-actions in source after 2.14.1. See also [search and navigation](./workspace.md#finding-messages-and-returning-to-the-latest),
+actions in 2.15.0. See also [search and navigation](./workspace.md#finding-messages-and-returning-to-the-latest),
+[mobile keyboard behavior](./workspace.md#mobile-keyboard),
 [private media](./workspace.md#sharing-and-voice-notes),
 [group reuse](./workspace.md#starting-a-separate-group),
 [past groups](./workspace.md#past-groups),
@@ -25,12 +26,12 @@ actions in source after 2.14.1. See also [search and navigation](./workspace.md#
 [Frontend index](../index.md) · [Full integration plan](../../backend/messaging/index.md)
 
 The initial messaging family provides composable presentation parts and real
-room-authorized typing. The branch-only [backend configuration](../../backend/messaging/configuration.md)
+room-authorized typing. The [backend configuration](../../backend/messaging/configuration.md)
 adds durable messaging, groups and internal assistants independently of support.
-The branch now adds the [native managed workspace](./workspace.md), connecting
-those parts to the canonical facade, private files, history, read policy and
-typing. Public website support and installed release qualification remain explicit
-gates. Third-party provider connectors are app-owned. Existing email/inbox
+The [native managed workspace](./workspace.md) connects those parts to
+the canonical facade, private files, history, read policy and typing.
+[Public website support](../../backend/messaging/website-support.md) requires
+an explicit entry. Third-party provider connectors are app-owned. Existing email/inbox
 remains separate.
 
 Import from `@zero/framework/messaging` or the identical
