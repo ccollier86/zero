@@ -87,8 +87,10 @@ with the small viewport height as fallback. The shell and portaled mobile
 sidebar each respect safe areas. Keep this padding in one place when
 removing local mobile workarounds. On wide landscape phones the fixed
 sidebar clears the side cutout as well. The header can wrap its actions,
-and the sidebar toggle and expanded menu rows have 44 CSS pixel touch
-targets. A short document in a minimal or simple-sidebar layout counts
+and the sidebar toggle and expanded menu rows have at least 44 CSS pixel
+touch targets. Since 2.15.2 these controls respect larger theme targets
+and header buttons keep their control line height.
+A short document in a minimal or simple-sidebar layout counts
 safe-area padding inside its first screen so it can fit without scrolling.
 Keep browser zoom available. The [shared sign-in controls](../guardian/auth-primitives.md)
 also account for short screens and larger text.

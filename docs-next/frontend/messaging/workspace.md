@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: managed-workspace
 maturity: experimental
-applies_to: ["2.15.0", "2.15.1"]
+applies_to: ["2.15.0", "2.15.1", "2.15.2"]
 ---
 
 # Native Messaging Workspace
@@ -74,11 +74,11 @@ keeps its AppProvider, Guardian configuration, private storage and existing
 read policy. Rebuild with the matching SDK and Zero styles. No new chat
 provider, database name or keyboard library is required.
 
-**Already on 2.15.0?** Version 2.15.1 needs no further database change.
+**Already on 2.15.0 or 2.15.1?** Version 2.15.2 needs no further database change.
 Update the server and browser together. The managed workspace uses the
-current user's capabilities. A 2.15.1 client keeps ordinary chat, search
+current user's capabilities. Clients since 2.15.1 keep ordinary chat, search
 and **New conversation** available when an older server omits the group
-shortcut flag. It skips assistant discovery when assistants are unavailable.
+shortcut flag. They skip assistant discovery when assistants are unavailable.
 
 | App feature | What to check |
 | --- | --- |
@@ -87,6 +87,27 @@ shortcut flag. It skips assistant discovery when assistants are unavailable.
 | Phone layout overrides | Keep a bounded workspace with `min-height: 0`. Review duplicate keyboard spacers, forced scrolling, fixed heights and safe-area padding. Test [sign-in](../guardian/auth-primitives.md), the sidebar and [keyboard](#mobile-keyboard) on real phones before retiring overrides. Preserve pinch zoom. |
 | Media restrictions | Verify private uploads and downloads. Check that the app's content policy allows the local `blob:` previews it uses. Voice recording needs a secure context, browser recording support and microphone permission. Test the denied path too. |
 | Audio or video calls | [Call controls](#audio-and-video-call-integrations) are optional. The app supplies authorized actions and call state. No provider is connected by updating Zero. |
+
+### Theming the workspace
+
+In 2.15.2 the workspace takes its colors and sizing from the surrounding
+[Zero theme](../design-system/foundation-next.md). AppShell supplies a
+theme boundary by default. For a standalone workspace use the same
+boundary and matching Zero styles. Set overrides on that boundary so
+the resolved aliases reach open menus as well as the transcript.
+
+| To change | Use |
+| --- | --- |
+| Outgoing text, voice notes and Send | Pair `--zero-theme-primary-fill` with `--zero-theme-primary-foreground`. Incoming voice labels and waveforms use the card foreground. |
+| Composer and timestamps | Use `--zero-type-input-size`, `--zero-type-input-leading` and `--zero-type-caption-size`. Mobile text entry keeps a 16 CSS pixel minimum. |
+| Bubble corners, menu spacing and touch targets | Set `--zero-theme-radius-surface`, the menu row padding roles and `--zero-theme-hit-target-min`. The main phone controls retain at least 44 CSS pixels. |
+| Participant photos and initials | Set `avatarShape` on `MessagingWorkspace`. The same choice applies in member lists and group pickers. The default is a circle. |
+| Motion | A zero fast duration makes Jump to latest instant. The recording meter uses the instant duration. The operating system's reduced-motion setting takes priority. |
+
+Check a pale primary fill with dark text, light and dark mode, and enlarged
+type while a menu is open. Test actual contrast for the selected palette.
+Safe areas, viewport limits, the waveform and other functional geometry
+still follow the available space and the device.
 
 ### Enabling more features
 

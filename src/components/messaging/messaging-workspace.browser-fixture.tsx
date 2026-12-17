@@ -20,6 +20,7 @@ function SoundControls() {
 function FixtureWorkspace({ query }: { query: URLSearchParams }) {
   const [current, setCurrent] = useState<MessagingCall>();
   return <MessagingWorkspace publishTyping={!query.has('quiet')}
+    avatarShape={query.has('rounded') ? 'rounded' : undefined}
     calls={query.has('calls') ? () => ({
       current,
       audio: conversationId => setCurrent({ conversationId, kind: 'audio', status: 'missed' }),

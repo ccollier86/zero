@@ -16,11 +16,18 @@ import { modals } from '../../modals';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import type { MessagingWorkspaceState } from './workspace-state';
 import type { MessagingDirectoryEntry } from '../../messaging/contracts';
+import type { AvatarGroupShape } from '../avatar-group/avatar-group-types';
 import { MessagingAvatar } from './messaging-avatar';
 import { MessagingPrivateAvatar } from './messaging-private-avatar';
 import { useChatPopover } from './use-chat-popover';
 /** Share the chat boundary and scope the directory to the conversation that opened it. */
-export function WorkspaceManage({ controller, state, peerLabel, onPanel }: { onPanel: (id: string | null) => void; peerLabel?: string; controller: MessagingWorkspaceController; state: MessagingWorkspaceState }) {
+export function WorkspaceManage({ controller, state, shape, peerLabel, onPanel }: {
+  controller: MessagingWorkspaceController;
+  state: MessagingWorkspaceState;
+  shape?: AvatarGroupShape;
+  peerLabel?: string;
+  onPanel: (id: string | null) => void;
+}) {
   const contentProps = useChatPopover();
   const [panel, setPanel] = useState<'settings' | 'group' | 'search'>('settings');
   const starting = panel === 'group', searching = panel === 'search';
@@ -76,7 +83,7 @@ export function WorkspaceManage({ controller, state, peerLabel, onPanel }: { onP
         <h3>Start a group</h3>
       </div> : <h3>Conversation settings</h3>}
       {searching ? <WorkspaceSearch controller={controller} state={state} onBack={() => setPanel('settings')} /> : <PopoverViewport className="zero-messaging-start-body" style={{ maxHeight: 'min(36rem, calc(var(--radix-popover-content-available-height, 100dvh) - 4rem))' }}>
-      {starting && peer ? <WorkspacePeerStart controller={controller} state={state} onStarted={() => setOpen(false)}
+      {starting && peer ? <WorkspacePeerStart controller={controller} state={state} shape={shape} onStarted={() => setOpen(false)}
         direct={{ id: conversation.id, peerId: peer.id, name: peerLabel ?? state.people[peer.id]?.name ?? peer.name ?? 'your contact' }} /> : <>
       <Button type="button" className="zero-messaging-new-group" variant="ghost" onClick={() => setPanel('search')}>
         <Search aria-hidden="true" />Search messages
@@ -98,7 +105,7 @@ export function WorkspaceManage({ controller, state, peerLabel, onPanel }: { onP
         const profile = state.people[member.id] ?? member;
         const name = profile.name ?? (member.kind === 'assistant' ? 'Assistant' : 'Member');
         return <div key={member.id} className="zero-messaging-member-row" data-participant-id={member.id}>
-          <MessagingAvatar participant={{ id: member.id, kind: member.kind, label: name,
+          <MessagingAvatar participant={{ id: member.id, kind: member.kind, label: name, avatarShape: shape,
             avatar: <MessagingPrivateAvatar userId={member.id} label={name} privateAvatar={profile.privateAvatar} avatarUrl={profile.avatarUrl} /> }} />
           <span>{name}<small>{member.role}</small></span>
           {owner && !configured && conversation.kind === 'group' && member.role === 'member' && member.kind === 'user' && <div><Button size="xs" variant="ghost" disabled={busy} onClick={event => { void destructive('transfer', member.id, 'Transfer ownership', event.currentTarget); }}>Make owner</Button>
@@ -107,7 +114,7 @@ export function WorkspaceManage({ controller, state, peerLabel, onPanel }: { onP
       })}</div></ScrollArea>
       {canAdd && <><Input aria-label="Find participant to add" value={query} placeholder="Find a person to add…" onChange={event => setQuery(event.target.value)} disabled={busy} />
         <div className="zero-messaging-add-list">{people.filter(person => !conversation.participants.some(row => row.id === person.id)).map(person => <Button size="sm" variant="ghost" key={person.id} disabled={busy}
-          onClick={() => { void controller.manage('add', person.id); }}><MessagingAvatar participant={{ id: person.id, kind: 'user', label: person.name,
+          onClick={() => { void controller.manage('add', person.id); }}><MessagingAvatar participant={{ id: person.id, kind: 'user', label: person.name, avatarShape: shape,
             avatar: <MessagingPrivateAvatar userId={person.id} label={person.name} privateAvatar={person.privateAvatar} avatarUrl={person.avatarUrl} /> }} />Add {person.name}</Button>)}</div></>}
       {!configured && conversation.kind === 'group' && own && own.role !== 'owner' && own.role !== 'staff' && <Button size="sm" variant="ghost" disabled={busy} onClick={event => { void destructive('remove', controller.userId, 'Leave conversation', event.currentTarget); }}>Leave conversation</Button>}
       {owner && !configured && conversation.kind === 'group' && <p className="zero-messaging-workspace-hint">Transfer ownership to another member before leaving.</p>}

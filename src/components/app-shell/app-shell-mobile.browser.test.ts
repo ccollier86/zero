@@ -130,7 +130,27 @@ browserTest('mobile sign-in keeps zoom available, the sidebar reachable and work
           expect(link!.y + link!.height).toBeLessThanOrEqual(height - bottom + 1);
         }
       }
+      // A touch tablet may request larger controls. The action still owns its type recipe.
+      await page.addStyleTag({ content: `
+        [data-zero-app-frame] {
+          --zero-theme-hit-target-min: 52px;
+          --zero-theme-menu-row-min-height: 58px;
+          --zero-type-control-leading: 31px;
+          --zero-theme-control-padding-inline: 15px;
+        }
+        [data-zero-app-frame] :is(button, a) { transition: none }
+      ` });
+      const largeToggle = (await toggle.boundingBox())!;
+      expect(Math.min(largeToggle.width, largeToggle.height)).toBeGreaterThanOrEqual(52);
+      const action = page.getByRole('button', { name: 'Filter appointments' });
+      expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(52);
+      expect(await action.evaluate(el => getComputedStyle(el).lineHeight)).toBe('31px');
+      expect(await action.evaluate(el => getComputedStyle(el).paddingInlineStart)).toBe('15px');
+      const menuRow = page.getByRole('link', { name: 'Folder 28', exact: true });
+      expect((await menuRow.boundingBox())!.height).toBeGreaterThanOrEqual(58);
       await page.setViewportSize({ width: 390, height: 844 });
+      expect((await toggle.boundingBox())!.width).toBeGreaterThanOrEqual(52);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await device?.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34 } });
       for (const preset of ['minimal', 'simple']) {
         await page.goto(origin + '/login?document&short&' + preset);

@@ -27,7 +27,7 @@ function Slot({ char, isActive, hasFakeCaret }: SlotProps) {
     <div
       data-zero-auth-digit
       className={cn(
-        'relative flex h-9 w-full items-center justify-center rounded-md border bg-transparent text-center text-base font-medium transition-all motion-reduce:transition-none sm:h-10',
+        'relative flex h-9 w-full items-center justify-center rounded-md border bg-transparent text-center transition-all motion-reduce:transition-none sm:h-10',
         isActive && 'ring-2 ring-primary border-primary',
       )}
     >
@@ -92,11 +92,10 @@ function OTPInput({
                 {i === halfLength && <Separator />}
                 <div
                   className={cn(
-                    'w-9 min-w-[1ch] sm:w-10',
+                    'w-9 min-w-[1ch] sm:w-10 rounded-md',
                     error && 'ring-destructive border-destructive',
                     error && 'ring-1',
                   )}
-                  style={{ borderRadius: '0.375rem' }}
                 >
                   <Slot {...slot} />
                 </div>

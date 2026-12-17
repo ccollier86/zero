@@ -38,8 +38,6 @@
     padding-inline: .75rem;
   }
   [data-slot=app-shell-header] [data-sidebar=trigger] {
-    min-width: 44px;
-    min-height: 44px;
     flex: none;
     touch-action: manipulation;
   }
@@ -52,13 +50,19 @@
     overscroll-behavior-inline: contain;
     scroll-padding-inline: .75rem;
   }
-  [data-slot=app-shell-actions] > button { min-height: 44px }
+  [data-slot=app-shell-header] [data-sidebar=trigger],
+  [data-slot=app-shell-actions] > button[data-size^=icon] {
+    min-width: max(44px, var(--zero-theme-hit-target-min, 0px), var(--zero-theme-control-height, 0px));
+  }
+  [data-slot=app-shell-header] [data-sidebar=trigger],
+  [data-slot=app-shell-actions] > button {
+    min-height: max(44px, var(--zero-theme-hit-target-min, 0px), var(--zero-theme-control-height, 0px));
+  }
   [data-slot=app-shell-actions] > button:not([data-size^=icon]) {
     height: auto;
     flex-shrink: 1;
     white-space: normal;
-    padding-inline: .625rem;
-    line-height: 1.25;
+    padding-inline: var(--zero-theme-control-padding-inline, .625rem);
   }
 
   /* The mobile sheet is portaled outside the workspace, so it owns its own safe edges. */
@@ -78,7 +82,7 @@
   }
   [data-mobile=true][data-sidebar=sidebar] :is([data-sidebar=menu-button], [data-sidebar=menu-sub-button]),
   [data-zero-app-frame] > [data-slot=sidebar][data-state=expanded] :is([data-sidebar=menu-button], [data-sidebar=menu-sub-button]) {
-    min-height: 44px;
+    min-height: max(44px, var(--zero-theme-hit-target-min, 0px), var(--zero-theme-menu-row-min-height, 0px));
   }
   /* Wide landscape phones use a fixed left rail. Align it with its in-flow gap immediately on rotation. */
   [data-zero-app-frame] > [data-slot=sidebar][data-side=left] > [data-slot=sidebar-container] {

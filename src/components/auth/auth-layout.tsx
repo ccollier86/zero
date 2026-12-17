@@ -54,7 +54,7 @@ function AuthLayout({
             {image ?? <AuthBrand appName={displayName} gradient={gradient} logo={logo} />}
           </div>
 
-          <Card className="w-full min-w-0 border-border/80 bg-card/90 shadow-2xl shadow-black/10 backdrop-blur-xl dark:shadow-black/35">
+          <Card className="w-full min-w-0 border-border/80 bg-card/90 backdrop-blur-xl">
             <CardContent className="min-w-0">
               {children}
             </CardContent>
@@ -66,12 +66,8 @@ function AuthLayout({
 }
 
 function AuthBackground({ variant }: { variant: NonNullable<AuthLayoutProps['background']> }) {
-  if (variant === 'plain') {
-    return (
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,rgba(77,132,255,0.12),transparent_36%)]" />
-    );
-  }
-
+  const glow = <div data-zero-auth-glow={variant} className="pointer-events-none absolute inset-0" />;
+  if (variant === 'plain') return glow;
   const pattern =
     variant === 'grid'
       ? 'bg-[linear-gradient(to_right,var(--border)_1px,transparent_1px),linear-gradient(to_bottom,var(--border)_1px,transparent_1px)] bg-[size:42px_42px]'
@@ -82,7 +78,7 @@ function AuthBackground({ variant }: { variant: NonNullable<AuthLayoutProps['bac
   return (
     <>
       <div className={cn('pointer-events-none absolute inset-0 opacity-[0.28] dark:opacity-[0.18]', pattern)} />
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,rgba(77,132,255,0.18),transparent_34%),linear-gradient(to_bottom,var(--background),transparent_28%,var(--background)_92%)]" />
+      {glow}
     </>
   );
 }
@@ -110,7 +106,7 @@ function AuthBrand({
       <GradientText
         text={appName}
         className={cn('font-bold', size === 'lg' ? 'text-2xl' : 'text-xl')}
-        {...(gradient ? { gradient } : {})}
+        gradient={gradient || 'linear-gradient(90deg, var(--foreground), color-mix(in oklab, var(--primary) 22%, var(--foreground)), var(--foreground))'}
       />
     </div>
   );

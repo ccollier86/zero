@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: native-messaging
 maturity: experimental
-applies_to: ["2.15.0", "2.15.1"]
+applies_to: ["2.15.0", "2.15.1", "2.15.2"]
 ---
 
 # Messaging

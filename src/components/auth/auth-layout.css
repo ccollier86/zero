@@ -1,3 +1,12 @@
+[data-zero-auth-glow] {
+  background-image:
+    radial-gradient(circle at 50% 0%, color-mix(in oklab, var(--primary) 18%, transparent), transparent 34%),
+    linear-gradient(to bottom, var(--background), transparent 28%, var(--background) 92%);
+}
+[data-zero-auth-glow="plain"] {
+  background-image: radial-gradient(circle at 50% 0%, color-mix(in oklab, var(--primary) 12%, transparent), transparent 36%);
+}
+
 /* The document owns vertical scrolling. Let tall ceremonies grow past the visible viewport. */
 [data-zero-auth-shell] {
   --zero-auth-side: min(5vw, 1.5rem);
@@ -10,8 +19,12 @@
   padding-bottom: max(var(--zero-auth-block), env(safe-area-inset-bottom, 0px), env(keyboard-inset-height, 0px));
   padding-left: max(var(--zero-auth-side), env(safe-area-inset-left, 0px));
 }
+[data-zero-auth-shell] > [data-slot="card"] {
+  box-shadow: var(--zero-theme-shadow-floating, var(--public-shadow-floating, none));
+}
 [data-zero-auth-shell] > [data-slot="card"] > [data-slot="card-content"] {
-  padding: min(6vw, 1.75rem);
+  --zero-auth-card-padding: min(6vw, var(--zero-card-padding, var(--zero-theme-card-padding, 1.75rem)));
+  padding: var(--zero-auth-card-padding);
 }
 [data-zero-auth-brand] > *, [data-zero-auth-brand] :is(img, svg, [data-slot="gradient-text"]) {
   min-width: 0;
@@ -24,38 +37,50 @@
 :is([data-zero-auth-shell], [data-zero-auth-form]) [data-slot="input-wrapper"] {
   min-width: 0;
 }
+[data-zero-auth-digit] {
+  font-size: var(--zero-type-input-size, 1rem);
+  font-weight: var(--zero-type-input-weight, 500);
+  font-family: var(--zero-theme-font-body, inherit);
+  line-height: var(--zero-type-input-leading, 1.5);
+  letter-spacing: var(--zero-type-input-tracking, normal);
+  font-variant-numeric: var(--zero-type-input-numeric, normal);
+}
 
 /* Keep larger type preferences. Tablet controls must retain a readable size beyond the desktop breakpoint. */
 @media (max-width: 48rem), (any-pointer: coarse) {
   [data-zero-auth-shell] {
     --zero-auth-block: min(5vh, 2.5rem);
   }
-  :is([data-zero-auth-shell], [data-zero-auth-form], [data-zero-auth-password]) :is(input[data-slot="input"], textarea, select) {
+  :is([data-zero-auth-shell], [data-zero-auth-form], [data-zero-auth-password]) :is(input[data-slot="input"], textarea, select),
+  [data-zero-auth-digit] {
     font-size: max(16px, 1rem, var(--zero-type-input-size, 1rem), var(--zero-type-input-small-size, .875rem));
-    min-height: max(40px, 2.5rem);
+    min-height: max(40px, 2.5rem, var(--zero-theme-hit-target-min, 0px), var(--zero-theme-control-height, 0px));
     scroll-margin-block: 1rem;
   }
   [data-zero-auth-password] input[data-slot="input"] {
-    padding-inline-end: max(44px, 2.75rem);
+    padding-inline-end: max(44px, 2.75rem, var(--zero-theme-hit-target-min, 0px), var(--zero-theme-control-height, 0px));
   }
   [data-zero-auth-password] > div > button {
-    min-width: 44px;
+    min-width: max(44px, var(--zero-theme-hit-target-min, 0px), var(--zero-theme-control-height, 0px));
     justify-content: center;
   }
   :is([data-zero-auth-form] button[type="submit"], [data-zero-auth-social] button) {
+    /* Apply larger targets immediately when density changes, even during a theme transition. */
+    transition-property: color, background-color, border-color, box-shadow, opacity, transform;
     max-width: 100%;
-    min-height: 44px;
+    min-height: max(44px, var(--zero-theme-hit-target-min, 0px), var(--zero-theme-control-height, 0px));
     height: auto;
     white-space: normal;
     scroll-margin-block: 1rem;
   }
   [data-zero-auth-otp] input { scroll-margin-block: 1rem }
-  [data-zero-auth-digit] { min-height: 40px; font-size: max(16px, 1rem) }
 }
 @media (max-height: 36rem) {
   [data-zero-auth-shell] { --zero-auth-block: .875rem }
   [data-zero-auth-brand] { margin-bottom: .875rem }
   [data-zero-auth-identity] { flex-direction: row }
   [data-zero-auth-identity] > :first-child { max-width: 35% }
-  [data-zero-auth-shell] > [data-slot="card"] > [data-slot="card-content"] { padding-block: 1rem }
+  [data-zero-auth-shell] > [data-slot="card"] > [data-slot="card-content"] {
+    padding-block: min(1rem, var(--zero-auth-card-padding));
+  }
 }

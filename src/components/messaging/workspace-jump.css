@@ -3,7 +3,7 @@
 .zero-messaging-workspace .zero-messaging-transcript { overflow-anchor: none }
 .zero-workspace-jump {
   position: absolute;
-  inset-inline: .75rem;
+  inset-inline: var(--zero-theme-space-3, .75rem);
   bottom: .75rem;
   display: flex;
   justify-content: flex-end;
@@ -18,9 +18,9 @@
 .zero-workspace-jump > button {
   pointer-events: auto;
   border-radius: 999px;
-  min-width: 2.75rem;
-  min-height: 2.75rem;
-  box-shadow: var(--shadow-md);
+  min-width: max(2.75rem, 44px, var(--zero-theme-hit-target-min, 0px));
+  min-height: max(2.75rem, 44px, var(--zero-theme-hit-target-min, 0px));
+  box-shadow: var(--zero-theme-shadow-raised, var(--shadow-md));
   font-variant-numeric: tabular-nums;
 }
 @media (prefers-reduced-motion:no-preference) {

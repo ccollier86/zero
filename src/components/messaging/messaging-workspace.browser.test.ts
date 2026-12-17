@@ -78,6 +78,51 @@ async function fixture(support: boolean | 'website' | 'review' | 'notice-review'
   for (let i = 1; i <= (noticeReview || notices || support === 'portal' ? 0 : 55); i++) await send('Synthetic native history ' + i, 'history-' + i);
   return { base, app, call, admin, peer, other, conversation, send, close: async () => { await app.stop(true); await provider?.stop(true); } };
 }
+browserTest('a scoped chat theme updates the phone composer, timeline and open attachment menu', async () => {
+  const f = await fixture();
+  const page = await lease!.browser.newPage({ viewport: { width: 360, height: 600 }, isMobile: true, hasTouch: true });
+  page.setDefaultTimeout(12000);
+  try {
+    await page.goto(f.base + '/workspace?manual');
+    const root = page.locator('#root');
+    await root.evaluate(el => {
+      el.setAttribute('data-zero-theme', 'next');
+      el.setAttribute('data-zero-mode', 'light');
+    });
+    await page.getByRole('button', { name: /workspace-peer/ }).tap();
+    const field = page.getByRole('textbox', { name: 'Message', exact: true });
+    const add = page.getByRole('button', { name: 'Attach files', exact: true });
+    const bubble = page.locator('.zero-messaging-message-text').last();
+    await field.waitFor();
+    await bubble.waitFor();
+    const surface = () => bubble.evaluate(el => getComputedStyle(el).backgroundColor);
+    const initial = await surface();
+    await root.evaluate(el => el.setAttribute('data-zero-mode', 'dark'));
+    await page.waitForFunction(bg => getComputedStyle(Array.from(document.querySelectorAll('.zero-messaging-message-text')).at(-1)!).backgroundColor !== bg, initial);
+    await root.evaluate(el => {
+      el.setAttribute('data-zero-mode', 'light');
+      (el as HTMLElement).style.cssText += '; --zero-type-input-size:20px; --zero-type-input-leading:1.6;' +
+        '--zero-type-caption-size:15px; --zero-theme-hit-target-min:50px; --zero-theme-primary-fill:#fffae4;' +
+        '--zero-theme-primary-foreground:#362201; --zero-theme-raised:#ffe9ad; --zero-theme-text-primary:#271904;' +
+        '--zero-theme-radius-surface:7px; --zero-theme-duration-fast:0ms';
+    });
+    expect(await field.evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.fontSize, style.lineHeight, el.clientHeight >= parseFloat(style.lineHeight) + parseFloat(style.paddingBlockStart) + parseFloat(style.paddingBlockEnd)];
+    })).toEqual(['20px', '32px', true]);
+    expect((await add.boundingBox())!.width).toBeGreaterThanOrEqual(50);
+    expect(await page.locator('.zero-messaging-message-foot').last().evaluate(el => getComputedStyle(el).fontSize)).toBe('15px');
+    expect(await bubble.evaluate(el => getComputedStyle(el).borderTopRightRadius)).toBe('13.3px');
+    await add.tap();
+    const menu = page.getByRole('dialog', { name: 'Attachments', exact: true });
+    await menu.waitFor();
+    expect(await menu.evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgb(255, 233, 173)');
+    expect(await add.evaluate(el => getComputedStyle(el.querySelector('svg')!).transitionDuration)).toBe('0s');
+    await root.evaluate(el => (el as HTMLElement).style.setProperty('--zero-theme-raised', '#e6fffa'));
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.zero-messaging-attachments')!).backgroundColor === 'rgb(230, 255, 250)');
+  } finally { await page.close(); await f.close(); }
+}, 90000);
+
 browserTest('chat popovers fit the active pane and attachment choices dispatch persistent native pickers', async () => {
   const f = await fixture();
   const page = await lease!.browser.newPage({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
@@ -858,8 +903,15 @@ browserTest('voice recording survives disabled typing, discards locally, and pla
     await page.locator('[data-source=voice]').tap();
     await page.getByText('0:01', { exact: true }).waitFor();
     expect(await page.locator('.zero-messaging-meter i').count()).toBe(40);
+    // A pale brand fill needs its own contrasting text. Never use the fill as ink on a neutral surface.
+    await page.locator('#root').evaluate(el => {
+      (el as HTMLElement).style.cssText += '; --primary:#fffad0; --primary-foreground:#261e03; --card-foreground:#432d11; --zero-type-caption-size:15px; --zero-theme-duration-instant:0ms';
+    });
+    expect(await page.locator('.zero-messaging-meter i').first().evaluate(el => getComputedStyle(el).transitionDuration)).toBe('0s');
     await action('Stop recording').tap();
     await action('Attach voice message').waitFor();
+    expect(await page.locator('.zero-voice-time').evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).fontSize]))
+      .toEqual(['rgb(67, 45, 17)', '15px']);
     expect(await page.locator('html').getAttribute('data-mic')).toBe('ended');
     await action('Delete recording').tap();
     expect(await input.inputValue()).toBe('Draft kept');
@@ -881,6 +933,7 @@ browserTest('voice recording survives disabled typing, discards locally, and pla
     await action('Send message').tap();
     const note = page.locator('.zero-messaging-transcript .zero-voice');
     await note.waitFor();
+    expect(await note.locator('.zero-voice-time').evaluate(el => getComputedStyle(el).color)).toBe('rgb(38, 30, 3)');
     expect(await note.locator('audio').getAttribute('src')).toBeNull();
     await action('Play voice note').tap();
     await action('Pause voice note').tap();
@@ -952,7 +1005,7 @@ browserTest('starting a separate group preserves direct drafts and history, scop
     await header.getByText('Video call ended · 1:27', { exact: true }).waitFor();
   };
   try {
-    await admin.goto(f.base + '/workspace?manual&calls');
+    await admin.goto(f.base + '/workspace?manual&calls&rounded');
     await direct.tap();
     await transcript.getByText('Synthetic native history 55', { exact: true }).waitFor();
     await input.fill(draft);
@@ -960,7 +1013,9 @@ browserTest('starting a separate group preserves direct drafts and history, scop
     await header.getByRole('button', { name: 'Conversation options', exact: true }).tap();
     await admin.getByRole('button', { name: 'Start a group', exact: true }).tap();
     await admin.getByRole('textbox', { name: 'Find people', exact: true }).fill('workspace-other');
-    await admin.locator('[data-start-person]').filter({ hasText: 'workspace-other' }).tap();
+    const candidate = admin.locator('[data-start-person]').filter({ hasText: 'workspace-other' });
+    expect(await candidate.locator('.zero-messaging-avatar').getAttribute('data-shape')).toBe('rounded');
+    await candidate.tap();
     await admin.getByRole('textbox', { name: 'Group name', exact: true }).fill(name);
     await admin.getByRole('button', { name: 'Open group', exact: true }).tap();
     await header.getByRole('heading', { name, exact: true }).waitFor();
@@ -1006,6 +1061,7 @@ browserTest('starting a separate group preserves direct drafts and history, scop
     expect(await admin.locator('[data-conversation-open]').filter({ hasText: name }).getAttribute('data-conversation-id')).toBe(groupId);
     await header.getByRole('button', { name: 'Conversation options', exact: true }).tap();
     await admin.getByRole('button', { name: 'Make owner', exact: true }).first().waitFor();
+    expect(await admin.locator('.zero-messaging-member-row .zero-messaging-avatar[data-shape="rounded"]').count()).toBe(3);
     const add = admin.getByRole('textbox', { name: 'Find participant to add' });
     expect(await add.count()).toBe(0);
     await other.reload();
@@ -1019,6 +1075,8 @@ browserTest('starting a separate group preserves direct drafts and history, scop
     await other.getByText('Select a conversation', { exact: true }).waitFor();
     await row.waitFor({ state: 'detached' });
     await add.waitFor();
+    const rejoin = admin.getByRole('button', { name: 'Add workspace-other', exact: true });
+    expect(await rejoin.locator('.zero-messaging-avatar').getAttribute('data-shape')).toBe('rounded');
     await expect(f.call('GET', groupPath + '/messages', undefined, f.other.accessToken)).rejects.toThrow(/404 MESSAGING_NOT_FOUND/);
     expect(errors).toEqual([]);
   } finally { await admin.close(); await other.close(); await f.close(); }

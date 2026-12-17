@@ -3,13 +3,13 @@
   display:grid;
   gap:.375rem;
   padding:.625rem .375rem .375rem;
-  border-radius:1.625rem;
+  border-radius:calc(2.6 * var(--zero-theme-radius-surface, .625rem));
   background:color-mix(in oklab, var(--muted) 65%, var(--background));
 }
 .zero-messaging-voice-draft + .zero-messaging-workspace-hint { display:none }
 .zero-messaging-voice-caption {
   color:var(--muted-foreground);
-  font-size:.75rem;
+  font-size:var(--zero-type-caption-size, .75rem);
   text-align:center;
 }
 .zero-messaging-voice-row, .zero-messaging-capture, .zero-messaging-meter {
@@ -19,24 +19,24 @@
   min-width:0;
 }
 .zero-messaging-voice-row > button, .zero-messaging-composer .zero-messaging-mic {
-  width:44px;
-  height:44px;
+  width:max(44px, var(--zero-theme-hit-target-min, 0px));
+  height:max(44px, var(--zero-theme-hit-target-min, 0px));
   padding:0;
   border-radius:50%;
   flex:none;
 }
 .zero-messaging-voice-row > .zero-voice, .zero-messaging-capture, .zero-messaging-meter { flex:1 }
-.zero-messaging-voice-row > button:first-child { color:var(--destructive) }
+.zero-messaging-voice-row > button:first-child { color:var(--zero-theme-danger-ink, var(--destructive)) }
 .zero-messaging-voice-row > .zero-messaging-stop { background:var(--destructive) }
-.zero-messaging-stop > span { width:14px; height:14px; border-radius:4px; background:var(--destructive-foreground, white) }
+.zero-messaging-stop > span { width:14px; height:14px; border-radius:var(--radius-sm, 4px); background:var(--destructive-foreground) }
 .zero-messaging-meter { gap:2px; height:32px }
-.zero-messaging-meter i { flex:1; max-width:6px; border-radius:999px; background:var(--primary) }
+.zero-messaging-meter i { flex:1; max-width:6px; border-radius:var(--zero-theme-radius-pill, 999px); background:var(--foreground) }
 .zero-messaging-capture [role=timer] {
   display:inline-flex;
   align-items:center;
   gap:5px;
-  font-size:.8125rem;
-  font-weight:500;
+  font-size:var(--zero-type-support-size, .8125rem);
+  font-weight:var(--zero-theme-weight-medium, 500);
   font-variant-numeric:tabular-nums;
 }
 .zero-messaging-capture [role=timer]::before {
@@ -47,7 +47,7 @@
   background:var(--destructive);
 }
 @media (prefers-reduced-motion:no-preference) {
-  .zero-messaging-meter i { transition:height 95ms linear }
+  .zero-messaging-meter i { transition:height var(--zero-theme-duration-instant, 95ms) linear }
 }
 @media (prefers-reduced-motion:reduce) {
   .zero-messaging-meter i { height:6px !important }

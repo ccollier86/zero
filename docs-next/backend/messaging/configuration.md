@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: configurable-messaging
 maturity: experimental
-applies_to: ["2.15.0", "2.15.1"]
+applies_to: ["2.15.0", "2.15.1", "2.15.2"]
 ---
 
 # Configurable Messaging
@@ -283,7 +283,7 @@ one-time `readTime` query.
 managed runtime upgrades the private messaging databases from realm 11
 to 14. These three migrations preserve the earlier migration identities.
 They require no new application table or manual SYSTEM schema change.
-Version 2.15.1 uses the same private migrations as 2.15.0.
+Versions 2.15.1 and 2.15.2 use the same private migrations as 2.15.0.
 
 - 012 sorts and indexes retained ordinary group rosters. Membership grants,
   titles and messages keep their identities.

@@ -13,7 +13,7 @@
 }
 .zero-messaging-call-status[data-call-status="ongoing"] {
   color: var(--foreground);
-  font-weight: 500;
+  font-weight: var(--zero-theme-weight-medium, 500);
 }
 @container conversation (max-width: 34rem) {
   .zero-messaging-call-status { flex: 1 1 8rem; text-align: center }

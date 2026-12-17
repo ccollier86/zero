@@ -127,7 +127,7 @@ function ReadyWorkspace({ controller, state, avatarShape, participantFor, partic
         <WorkspaceSupportActions controller={controller} state={state} />
         {conversationOptions && !state.capabilities?.portal && <>
           <WorkspaceReview key={selected.id} controller={controller} state={state} />
-          <WorkspaceManage controller={controller} state={state} peerLabel={identity.label} onPanel={setSettingsId} />
+          <WorkspaceManage controller={controller} state={state} shape={avatarShape} peerLabel={identity.label} onPanel={setSettingsId} />
         </>}
         {headerActions?.(selected, controller)}
       </>} /> : <span>{state.loading ? 'Loading conversation…' : 'Messages'}</span>}

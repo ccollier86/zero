@@ -2,6 +2,16 @@
 
 All notable Zero Platform changes are tracked here.
 
+## 2.15.2 - 2026-12-17
+
+- Apply the [active Zero theme](docs-next/frontend/messaging/workspace.md#theming-the-workspace)
+  to chat typography, message corners, control sizing, voice playback and
+  motion. Carry the selected avatar shape into group and member pickers.
+- Follow the theme's sign-in palette, card padding, shadow, verification
+  fields and mobile navigation sizing. Preserve touch and zoom safeguards.
+- No new migrations. Rebuild the matching browser code and styles. Apps
+  on 2.14.1 still need the [server rollout](docs-next/backend/messaging/configuration.md#messaging-realm-upgrade-after-2141).
+
 ## 2.15.1 - 2026-12-17
 
 - Show **Start a group** only when the server advertises exact group reuse.

@@ -2,46 +2,46 @@
 .zero-messaging-history {
   display:flex;
   flex-direction:column;
-  gap:.5rem;
+  gap:var(--zero-theme-space-2, .5rem);
   width:min(24rem, calc(100vw - 1.5rem));
-  border-radius:1.375rem;
+  border-radius:calc(2.2 * var(--zero-theme-radius-surface, .625rem));
   overflow-wrap:anywhere;
-  font-size:.875rem;
+  font-size:var(--zero-type-body-size, .875rem);
 }
 .zero-messaging-history-header, .zero-messaging-history-nav, .zero-messaging-history article header {
   display:flex;
   align-items:center;
-  gap:.5rem;
+  gap:var(--zero-theme-space-2, .5rem);
   justify-content:space-between;
 }
 .zero-messaging-history h3 {
   flex:1;
   margin:0;
-  font-size:1rem;
+  font-size:var(--zero-type-section-size, 1rem);
   overflow:hidden;
   text-overflow:ellipsis;
   white-space:nowrap;
 }
-.zero-messaging-history :is(p,time) { margin:0; color:var(--muted-foreground); font-size:.8125rem }
-.zero-messaging-history :is(button,input) { min-height:44px; border-radius:1.25rem }
-.zero-messaging-history input { font-size:1rem }
-.zero-messaging-history [data-slot=input-wrapper] { border-radius:1.375rem }
+.zero-messaging-history :is(p,time) { margin:0; color:var(--muted-foreground); font-size:var(--zero-type-support-size, .8125rem) }
+.zero-messaging-history :is(button,input) { min-height:max(44px, var(--zero-theme-hit-target-min, 0px)); border-radius:calc(2 * var(--zero-theme-radius-surface, .625rem)) }
+.zero-messaging-history input { font-size:var(--zero-type-input-size, 1rem) }
+.zero-messaging-history [data-slot=input-wrapper] { border-radius:calc(2.2 * var(--zero-theme-radius-surface, .625rem)) }
 .zero-messaging-history .zero-messaging-history-scroll { min-height:5rem; height:min(24rem, 46dvh) }
 .zero-messaging-history [data-history-period], .zero-messaging-history article {
   display:grid;
   grid-template-columns:minmax(0,1fr);
   width:100%;
   height:auto;
-  gap:.25rem;
-  padding:.75rem;
+  gap:var(--zero-theme-space-1, .25rem);
+  padding:var(--zero-theme-space-3, .75rem);
   text-align:start;
   white-space:pre-wrap;
-  font-weight:400;
+  font-weight:var(--zero-theme-weight-regular, 400);
 }
 .zero-messaging-history article {
-  border-radius:1rem;
+  border-radius:calc(2 * var(--zero-theme-radius-panel, .5rem));
   background:color-mix(in oklab,var(--muted) 65%,var(--popover));
-  margin-block:.25rem;
+  margin-block:var(--zero-theme-space-1, .25rem);
 }
-.zero-messaging-history article header { flex-wrap:wrap; font-size:.75rem }
-.zero-messaging-history article time { font-size:.75rem }
+.zero-messaging-history article header { flex-wrap:wrap; font-size:var(--zero-type-caption-size, .75rem) }
+.zero-messaging-history article time { font-size:var(--zero-type-caption-size, .75rem) }

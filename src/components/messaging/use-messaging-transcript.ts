@@ -142,7 +142,8 @@ export function useMessagingTranscript(controller: MessagingWorkspaceController,
     const ticket = jump.current = Symbol();
     controller.setFollowing(true, scope.id);
     if (snapshot.hasNewer) controller.latest(scope.id);
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      || Number.parseFloat(getComputedStyle(viewport).getPropertyValue('--zero-theme-duration-fast')) === 0;
     void Promise.resolve(scrollToBottom(reduced ? 'instant' : 'smooth')).then(() => {
       if (jump.current !== ticket || controller.getSnapshot().selectedId !== scope.id) return;
       jump.current = null;

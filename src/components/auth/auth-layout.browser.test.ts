@@ -77,3 +77,57 @@ browserTest('standalone login, registration, recovery and password controls reta
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   } finally { await page.close(); }
 }, 30000);
+
+browserTest('auth follows the active palette, card density and enlarged input and touch roles', async () => {
+  const page = await open('', 1024, 768, 16);
+  try {
+    const layout = page.locator('[data-zero-auth-layout]');
+    const card = layout.locator('[data-slot=card]');
+    const content = card.locator('[data-slot=card-content]');
+    const glow = layout.locator('[data-zero-auth-glow]');
+    const shadow = () => card.evaluate(el => getComputedStyle(el).boxShadow);
+    const light = await shadow();
+    expect(light).not.toBe('none');
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    expect(await shadow()).not.toBe(light);
+    await layout.evaluate(el => {
+      el.setAttribute('data-zero-theme', 'next');
+      el.setAttribute('data-zero-mode', 'light');
+      el.setAttribute('data-zero-density', 'touch');
+    });
+    expect(await content.evaluate(el => getComputedStyle(el).paddingTop)).toBe('20px');
+    const nextLight = await shadow();
+    await layout.evaluate(el => el.setAttribute('data-zero-mode', 'dark'));
+    expect(await shadow()).not.toBe(nextLight);
+    const before = await glow.evaluate(el => getComputedStyle(el).backgroundImage);
+    await page.addStyleTag({ content: `
+      [data-zero-auth-layout][data-zero-theme] {
+        --zero-theme-primary-fill: seagreen;
+        --zero-theme-shadow-floating: none;
+        --zero-card-padding: 12px;
+        --zero-theme-hit-target-min: 52px;
+        --zero-theme-radius-control: 10px;
+        --zero-type-input-size: 21px;
+        --zero-type-input-weight: 600;
+      }
+    ` });
+    expect(await shadow()).toBe('none');
+    expect(await glow.evaluate(el => getComputedStyle(el).backgroundImage)).not.toBe(before);
+    expect(await content.evaluate(el => getComputedStyle(el).paddingTop)).toBe('12px');
+    await page.setViewportSize({ width: 320, height: 320 });
+    expect(await content.evaluate(el => getComputedStyle(el).paddingTop)).toBe('12px');
+    const password = page.getByLabel('Password', { exact: true });
+    expect(await password.evaluate(el => getComputedStyle(el).paddingInlineEnd)).toBe('52px');
+    const reveal = (await page.getByRole('button', { name: 'Show password' }).boundingBox())!;
+    expect(Math.min(reveal.width, reveal.height)).toBeGreaterThanOrEqual(52);
+    const submit = page.getByRole('button', { name: 'Sign in', exact: true });
+    expect((await submit.boundingBox())!.height).toBeGreaterThanOrEqual(52);
+    expect(await page.locator('[data-zero-auth-digit]').evaluateAll(digits => digits.length === 6 && digits.every(el => {
+      const style = getComputedStyle(el);
+      return style.fontSize === '21px' && style.fontWeight === '600' && style.borderRadius === '10px'
+        && getComputedStyle(el.parentElement!).borderRadius === '10px' && el.getBoundingClientRect().height >= 52;
+    }))).toBe(true);
+    expect(await page.locator('[data-zero-auth-otp]').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  } finally { await page.close(); }
+}, 30000);

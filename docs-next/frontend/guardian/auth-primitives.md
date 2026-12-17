@@ -49,8 +49,11 @@ callbacks. Those fixes are not claimed to be in the pinned clean artifact.
 
 The layout supplies a card and decorative background; it does not install
 `AppProvider`, route the user, or set server policy. Motion respects reduced
-motion. Existing decorative background gradients include fixed blue accents;
-use the explicit customization props if those accents do not fit the app.
+motion. Since 2.15.2 the background glow and default brand gradient follow
+the theme. An explicit `gradient` still controls the brand text. The card
+uses the floating shadow and card padding roles. Padding is capped on
+small screens. Check verification fields and password actions with enlarged
+input type and larger touch targets.
 
 ### Mobile layout in 2.15.0
 

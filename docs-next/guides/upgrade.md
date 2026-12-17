@@ -8,7 +8,7 @@ visibility: internal
 system: cross-system
 feature: upgrade
 maturity: supported
-applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1"]
+applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2"]
 modes: [single, multi, simple-RBAC, advanced-RBAC, single-topology, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -37,6 +37,9 @@ voluntary leave and re-entry, and default-off direct read sharing.
 Version 2.15.1 adds capability checks for the group shortcut and assistant
 discovery. It keeps the same migrations. Review [access changes](../frontend/messaging/workspace.md#enabling-more-features)
 before turning on portal or relationship policies.
+Version 2.15.2 updates [chat theming](../frontend/messaging/workspace.md#theming-the-workspace)
+and shared mobile styles. It uses the same schema. Rebuild with the matching
+styles and check any app overrides for input sizes, card padding and buttons.
 
 The managed SDK provides these methods. Applications that implement or
 mock `MessagingClient` themselves must add `historyPeriods.list`,

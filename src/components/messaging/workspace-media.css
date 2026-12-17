@@ -11,15 +11,15 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  padding: .25rem;
-  gap: .25rem;
+  padding: var(--zero-theme-space-1, .25rem);
+  gap: var(--zero-theme-space-1, .25rem);
 }
 .zero-messaging-media-actions > button:first-child {
   min-width: 0;
   justify-content: flex-start;
   text-align: start;
   height: auto;
-  padding: .375rem .5rem;
+  padding: .375rem var(--zero-theme-space-2, .5rem);
   gap: .625rem;
 }
 .zero-messaging-media-actions > button > span {
@@ -31,17 +31,17 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: .8125rem;
-  font-weight: 500;
+  font-size: var(--zero-type-support-size, .8125rem);
+  font-weight: var(--zero-theme-weight-medium, 500);
 }
 .zero-messaging-media-actions small,
 .zero-messaging-media [role=status] {
-  font-size: .75rem;
+  font-size: var(--zero-type-caption-size, .75rem);
   color: var(--muted-foreground);
 }
 .zero-messaging-media span[role=status] {
   display: block;
-  padding: .25rem .75rem .75rem;
+  padding: var(--zero-theme-space-1, .25rem) var(--zero-theme-space-3, .75rem) var(--zero-theme-space-3, .75rem);
 }
 .zero-messaging-media [data-slot=card-media] { grid-template-columns: minmax(0, 1fr); min-width: 0 }
 .zero-messaging-media [data-slot=card-media] > img,
@@ -70,11 +70,11 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: .25rem;
+  gap: var(--zero-theme-space-1, .25rem);
   padding: .375rem;
 }
 .zero-messaging-video output {
-  font-size: .6875rem;
+  font-size: var(--zero-type-caption-size, .6875rem);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -88,11 +88,11 @@
 @media (max-width: 48rem), (any-pointer: coarse) {
   .zero-messaging-media-actions > button,
   .zero-messaging-video .zero-blog-player-controls > button {
-    min-height:44px;
-    min-width:44px;
-    border-radius:1.375rem;
+    min-height:max(44px, var(--zero-theme-hit-target-min, 0px));
+    min-width:max(44px, var(--zero-theme-hit-target-min, 0px));
+    border-radius:calc(2.2 * var(--zero-theme-radius-surface, .625rem));
   }
-  .zero-messaging-video .zero-blog-player-controls { gap:.125rem; padding:.25rem }
+  .zero-messaging-video .zero-blog-player-controls { gap:.125rem; padding:var(--zero-theme-space-1, .25rem) }
   .zero-messaging-video .zero-blog-player-progress { margin:0; height:32px; touch-action:pan-y }
 }
 @media (prefers-reduced-motion:reduce) {
