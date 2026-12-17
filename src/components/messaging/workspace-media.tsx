@@ -1,0 +1,134 @@
+'use client';
+/** Show an inline preview only after a participant asks to open an admitted private attachment. */
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { NativeMessagingAttachmentDisplay } from '../../messaging/presentation';
+import { detectMimeType } from '../../storage/mime';
+import { Download } from '../animate-ui/icons/download';
+import { Eye } from '../animate-ui/icons/eye';
+import { Play } from '../animate-ui/icons/play';
+import { X } from '../animate-ui/icons/x';
+import { BlogMediaContext, useMediaController } from '../blog/blog-media-controller';
+import {
+  VideoPlayerContent, VideoPlayerControlBar, VideoPlayerFullscreenButton, VideoPlayerMuteButton,
+  VideoPlayerPlayButton, VideoPlayerTimeDisplay, VideoPlayerTimeRange,
+} from '../blog/blog-media-controls';
+import { Button } from '../ui/button';
+import { Card, CardMedia } from '../ui/card';
+import './workspace-media.css';
+
+type ReadAttachment = (signal: AbortSignal) => Promise<Blob>;
+type Kind = 'image' | 'video';
+interface WorkspaceMediaProps {
+  file: NativeMessagingAttachmentDisplay;
+  kind: Kind;
+  source: ReadAttachment;
+  onDownload: () => void;
+}
+
+/** Offer previews only for admitted raster and video containers. Other formats retain the download action. */
+export function workspaceMediaKind(file: NativeMessagingAttachmentDisplay): Kind | undefined {
+  if (/\.svgz?$/i.test(file.name.trim())) return;
+  switch (file.mimeType) {
+    case 'image/jpeg': case 'image/png': case 'image/webp': case 'image/gif': return 'image';
+    case 'video/mp4': case 'video/webm': case 'video/quicktime': return 'video';
+  }
+}
+
+/** Use Zero playback controls directly because the public blog URL wrapper excludes private blob URLs. */
+function PrivateVideo({ url, name, onError }: { url: string; name: string; onError: () => void }) {
+  const media = useMediaController('video', {});
+  const video = useRef<HTMLVideoElement>(null), attach = media.attach;
+  useLayoutEffect(() => {
+    const node = video.current!;
+    attach(node);
+    node.src = url;
+    return () => {
+      node.pause();
+      node.removeAttribute('src');
+      node.load();
+    };
+  }, [url, attach]);
+  return <BlogMediaContext.Provider value={media}>
+    <VideoPlayerContent className="zero-messaging-video" ref={media.attachFrame}>
+      <video ref={video} aria-label={name} playsInline preload="metadata" onError={onError} />
+      <VideoPlayerControlBar>
+        <VideoPlayerPlayButton animateIcon={false} aria-label={media.playing ? 'Pause video' : 'Play video'} />
+        <VideoPlayerTimeDisplay aria-live="off" format={media.duration ? 'both' : 'elapsed'} />
+        <VideoPlayerMuteButton animateIcon={false} />
+        <VideoPlayerFullscreenButton animateIcon={false} />
+        <VideoPlayerTimeRange aria-label="Seek video" />
+      </VideoPlayerControlBar>
+      {media.failed && <span role="status">Playback unavailable. Try downloading the video.</span>}
+    </VideoPlayerContent>
+  </BlogMediaContext.Provider>;
+}
+
+/** Own each authorized read and object URL for exactly one open preview, including hidden mobile panes. */
+export function WorkspaceMedia({ file, kind, source, onDownload }: WorkspaceMediaProps) {
+  const root = useRef<HTMLDivElement>(null), toggle = useRef<HTMLButtonElement>(null);
+  const [view, setView] = useState<{ file: NativeMessagingAttachmentDisplay; read: ReadAttachment; url?: string } | 'failed' | null>(null);
+  const open = view && view !== 'failed' && view.file === file ? view : null;
+  const read = open?.read;
+  useLayoutEffect(() => {
+    if (!read) return;
+    const node = root.current!, stop = new AbortController();
+    let url: string | undefined;
+    /** Retire both an in-flight read and a loaded preview when the document or conversation pane hides. */
+    function checkVisible() {
+      if (!document.hidden && node.getClientRects().length) return;
+      stop.abort();
+      setView(null);
+    }
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(checkVisible);
+    observer?.observe(node);
+    document.addEventListener('visibilitychange', checkVisible, { signal: stop.signal });
+    checkVisible();
+    if (!stop.signal.aborted) {
+      void read(stop.signal).then(async blob => {
+        stop.signal.throwIfAborted();
+        // Check the signature without extension fallback. Never give an SVG or document a preview URL.
+        const header = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+        stop.signal.throwIfAborted();
+        if (blob.size !== file.sizeBytes || blob.type !== file.mimeType || header.length < 12
+          || detectMimeType(header) !== file.mimeType) throw new Error('Unsupported attachment preview.');
+        checkVisible();
+        if (stop.signal.aborted) return;
+        url = URL.createObjectURL(blob);
+        setView({ file, read, url });
+      }).catch(() => { if (!stop.signal.aborted) setView('failed'); });
+    }
+    return () => {
+      stop.abort();
+      observer?.disconnect();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [file, read]);
+
+  /** Close on Escape without moving focus to an unrelated message after the controls unmount. */
+  function dismiss() {
+    setView(null);
+    toggle.current?.focus({ preventScroll: true });
+  }
+  const Icon = open ? X : kind === 'image' ? Eye : Play;
+  const action = open ? 'Close preview' : `View ${kind}`;
+  return <Card className="zero-messaging-media" density="compact" ref={root}
+    onKeyDown={event => { if (open && event.key === 'Escape' && !document.fullscreenElement) { event.preventDefault(); dismiss(); } }}>
+    <div className="zero-messaging-media-actions">
+      <Button ref={toggle} type="button" variant="ghost" animateIcon={false} aria-expanded={!!open}
+        aria-label={`${action}, ${file.name}`} onClick={() => open ? dismiss() : setView({ file, read: source })}>
+        <Icon aria-hidden="true" />
+        <span><b>{file.name}</b><small>{action}</small></span>
+      </Button>
+      <Button type="button" variant="ghost" size="icon" animateIcon={false} aria-label={`Download, ${file.name}`} onClick={onDownload}>
+        <Download aria-hidden="true" />
+      </Button>
+    </div>
+    {view === 'failed' && <span role="status">Preview unavailable. Try again or download the file.</span>}
+    {open && !open.url && <span role="status">Loading preview…</span>}
+    {open?.url && <CardMedia>
+      {kind === 'image'
+        ? <img src={open.url} alt={file.name} referrerPolicy="no-referrer" onError={() => setView('failed')} />
+        : <PrivateVideo url={open.url} name={file.name} onError={() => setView('failed')} />}
+    </CardMedia>}
+  </Card>;
+}

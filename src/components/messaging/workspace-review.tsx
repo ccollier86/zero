@@ -13,8 +13,10 @@ import type { MessagingWorkspaceController } from './messaging-workspace-control
 import type { MessagingWorkspaceState } from './workspace-state';
 import { useClientMaybe } from '../../frontend/client/client-context';
 import { useAuthorizationScopeBoundary } from '../../frontend/client/authorization-scope-hooks';
+import { useChatPopover } from './use-chat-popover';
 
 export function WorkspaceReview({ controller, state }: { controller: MessagingWorkspaceController; state: MessagingWorkspaceState }) {
+  const contentProps = useChatPopover();
   const id = state.conversation!.id, count = state.conversation!.reviewCount;
   const [open, setOpen] = useState(false), [cursor, setCursor] = useState<string | undefined>(), [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{ key: string; page: MessagingPage<MessagingReviewItem> | null; error: string | null } | null>(null);
@@ -36,7 +38,7 @@ export function WorkspaceReview({ controller, state }: { controller: MessagingWo
   const inspect = (job: MessagingReviewItem, trigger: HTMLElement) => modals.show({ title: 'Review messaging work', description: 'Retained attempts are preserved. A later retry never rewrites an earlier failure.', size: 'lg', trigger,
     body: <ReviewDetail controller={controller} conversationId={id} jobId={job.id} /> });
   return <Popover open={open} onOpenChange={value => { setOpen(value); if (!value) setCursor(undefined); }}><PopoverTrigger asChild><Button size="sm" variant="ghost" aria-label={`Review messaging work (${count})`}><Eye aria-hidden="true" />Review{count ? ` (${count})` : ''}</Button></PopoverTrigger>
-    <PopoverContent align="end" className="zero-messaging-start" aria-label="Messaging work requiring review"><h3>Work requiring review</h3><PopoverViewport className="zero-messaging-start-body">
+    <PopoverContent {...contentProps} align="end" className="zero-messaging-start" aria-label="Messaging work requiring review"><h3>Work requiring review</h3><PopoverViewport className="zero-messaging-start-body">
       <p className="zero-messaging-workspace-hint">Uncertain provider outcomes are not automatically resent. Peer chats show only your own native notification work; assistant/support resolution requires the current owner.</p>
       {value?.error && <p role="alert">{value.error}<Button size="xs" variant="ghost" onClick={() => setRetry(n => n + 1)}>Retry review updates</Button></p>}
       {!value && <p role="status">Loading retained work…</p>}

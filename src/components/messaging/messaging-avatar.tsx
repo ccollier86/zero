@@ -11,6 +11,7 @@ import { cn } from '../../lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '../popover';
 import { Tooltip, TooltipTrigger, TooltipContent } from '../tooltip';
 import { useMessageHold } from './use-message-hold';
+import { useChatPopover } from './use-chat-popover';
 import './messaging.css';
 
 /** One corner contract for the image, fallback and status perimeter, including custom avatars. */
@@ -36,12 +37,13 @@ export function MessagingAvatar({ participant, presence, presenceEnabled = false
 function AvatarActions({ label, actions, children }: { label: string; actions: ReactNode; children: ReactElement }) {
   const [open, setOpen] = useState(false);
   const hold = useMessageHold(() => setOpen(true));
+  const placement = useChatPopover();
   const name = `Actions for ${label}`;
   return <Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger asChild><button type="button" className="zero-messaging-avatar-trigger" aria-label={name} {...hold}>
       {children}
     </button></PopoverTrigger>
-    <PopoverContent className="zero-messaging-avatar-actions" aria-label={name}>
+    <PopoverContent {...placement} align="start" className="zero-messaging-avatar-actions" aria-label={name}>
       <strong>{label}</strong>{actions}
     </PopoverContent>
   </Popover>;

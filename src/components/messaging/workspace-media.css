@@ -1,0 +1,90 @@
+/* Keep private media compact in a message and preserve the full image or video frame on narrow screens. */
+.zero-messaging-media {
+  box-sizing: border-box;
+  width: 20rem;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  box-shadow: none;
+}
+.zero-messaging-media-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: .25rem;
+  gap: .25rem;
+}
+.zero-messaging-media-actions > button:first-child {
+  min-width: 0;
+  justify-content: flex-start;
+  text-align: start;
+  height: auto;
+  padding: .375rem .5rem;
+  gap: .625rem;
+}
+.zero-messaging-media-actions > button > span {
+  min-width: 0;
+  display: grid;
+  gap: .125rem;
+}
+.zero-messaging-media-actions b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: .8125rem;
+  font-weight: 500;
+}
+.zero-messaging-media-actions small,
+.zero-messaging-media [role=status] {
+  font-size: .75rem;
+  color: var(--muted-foreground);
+}
+.zero-messaging-media span[role=status] {
+  display: block;
+  padding: .25rem .75rem .75rem;
+}
+.zero-messaging-media [data-slot=card-media] { grid-template-columns: minmax(0, 1fr); min-width: 0 }
+.zero-messaging-media [data-slot=card-media] > img,
+.zero-messaging-media .zero-messaging-video video {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: min(48dvh, 22rem);
+  object-fit: contain;
+}
+.zero-messaging-media .zero-messaging-video {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  width: 100%;
+  min-width: 0;
+  color: var(--card-foreground);
+  background: var(--card);
+}
+.zero-messaging-media .zero-messaging-video:fullscreen video {
+  min-height: 0;
+  max-height: none;
+  flex: 1;
+}
+.zero-messaging-video .zero-blog-player-controls {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: .25rem;
+  padding: .375rem;
+}
+.zero-messaging-video output {
+  font-size: .6875rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.zero-messaging-video .zero-blog-player-progress {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--primary);
+}
+@media (prefers-reduced-motion:reduce) {
+  .zero-messaging-media button { transition: none }
+}

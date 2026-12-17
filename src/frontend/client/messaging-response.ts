@@ -1,5 +1,6 @@
 /** Bounded JSON response assertions shared by normal requests and SSE. This is display validation, never authorization. */
 import type { ConversationRecord, DurableMessage, MessagingPage } from '../../messaging/contracts';
+import type { MessagingHistoryMessage, MessagingHistoryPeriod } from '../../messaging/contracts';
 import type { MessagingCapabilities, MessagingContact, MessagingDirectoryEntry, MessagingReceipt, MessagingAssistant, MessagingSupportInbox } from '../../messaging/contracts';
 import { isUserAvatarPresentation } from './auth-user-avatar-parser';
 const bad = () => { throw new Error('Invalid messaging response.'); };
@@ -37,10 +38,40 @@ export function assertMessagingPage<T>(value: unknown, item: (value: unknown) =>
   }
   r.items.forEach(item);
 }
+/** Closed views must not accidentally accept an active conversation or its live history grant. */
+function historyPage<T>(value: unknown, item: (value: unknown) => void): MessagingPage<T> {
+  assertMessagingPage<T>(value, item, 50);
+  if (Object.keys(value).some(key => !['items', 'hasMore', 'nextCursor'].includes(key))) bad();
+  if (value.nextCursor !== null) text(value.nextCursor, 512);
+  return value;
+}
+export function assertMessagingHistoryPeriods(value: unknown): void {
+  historyPage<MessagingHistoryPeriod>(value, item => {
+    const row = record(item);
+    if (Object.keys(row).some(key => !['id', 'title', 'leftAt', 'from', 'through'].includes(key))) bad();
+    text(row.id); text(row.title); integer(row.leftAt); integer(row.from); integer(row.through);
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(row.id) || row.leftAt > 8640000000000000
+      || row.from < 1 || row.through < row.from - 1) bad();
+  });
+}
+export function assertMessagingHistoryMessages(value: unknown): void {
+  const page = historyPage<MessagingHistoryMessage>(value, item => {
+    const row = record(item);
+    if (Object.keys(row).some(key => !['id', 'conversationId', 'sequence', 'revision', 'authorId', 'authorKind',
+      'visibility', 'text', 'createdAt', 'editedAt', 'deleted', 'attachmentIds'].includes(key))) bad();
+    assertMessagingMessage({ ...row, reactions: [] });
+    if (row.visibility !== 'conversation' || row.authorKind !== 'user' || row.sequence < 1 || row.revision < 1
+      || row.createdAt > 8640000000000000 || row.deleted && (row.text || row.attachmentIds.length || row.editedAt !== null || row.revision !== 1)) bad();
+  });
+  if (page.items.some((row, i, rows) => i > 0 && (row.conversationId !== rows[0]!.conversationId || row.sequence >= rows[i - 1]!.sequence))
+    || page.hasMore && (!page.items.length || page.nextCursor !== String(page.items.at(-1)!.sequence))) bad();
+}
 export function assertMessagingCapabilities(value: unknown): asserts value is MessagingCapabilities {
   const r = record(value);
   if (typeof r.enabled !== 'boolean' || !['everyone', 'contacts'].includes(r.directory) || typeof r.canSupport !== 'boolean') bad();
-  for (const key of ['assistant', 'notifications', 'support', 'supportAssistant', 'portal', 'supportInboxes']) if (r[key] !== undefined && typeof r[key] !== 'boolean') bad();
+  for (const key of ['assistant', 'notifications', 'support', 'supportAssistant', 'portal', 'supportInboxes', 'historyPeriods', 'readSharing']) if (r[key] !== undefined && typeof r[key] !== 'boolean') bad();
+  if (r.historyPeriods === true && (r.portal === true || r.directOnly === true)) bad();
+  if (r.readSharing === true && r.portal === true) bad();
   if (r.portal === true && (r.support !== true || r.canSupport !== false) || r.supportInboxes === true && r.support !== true) bad();
   for (const [key, maximum] of [['maxMessageLength', 20000], ['maxParticipants', 100], ['maxUploadBytes', 256 * 1024 * 1024]] as const) { integer(r[key]); if (r[key] < 1 || r[key] > maximum) bad(); }
 }
@@ -72,6 +103,21 @@ export function assertMessagingReceipt(value: unknown): asserts value is Messagi
   text(r.requestId); text(r.operation, 100); integer(r.acceptedAt); if (r.resourceId !== null) text(r.resourceId);
 }
 export function assertMessagingReadPosition(value: unknown): void { const r = record(value); integer(r.throughSequence); integer(r.unreadCount); }
+/** Reject malformed consent states and unexpected peer preferences. */
+export function assertMessagingReadSharing(value: unknown): void {
+  const r = record(value);
+  if (Object.keys(r).length !== 3 || typeof r.enabled !== 'boolean' || typeof r.mutual !== 'boolean' || r.mutual && !r.enabled) bad();
+  integer(r.revision);
+}
+/** Accept only a nullable server instant that is representable by the browser's Date. */
+export function assertMessagingReadTime(value: unknown): void {
+  const r = record(value);
+  if (Object.keys(r).length !== 1) bad();
+  if (r.readAt !== null) {
+    integer(r.readAt);
+    if (!Number.isFinite(new Date(r.readAt).getTime())) bad();
+  }
+}
 export function assertMessagingRemoved(value: unknown): void { if (record(value).removed !== true) bad(); }
 export function assertMessagingUnblocked(value: unknown): void { if (record(value).unblocked !== true) bad(); }
 export function assertMessagingSupportQueueItem(value: unknown): void {

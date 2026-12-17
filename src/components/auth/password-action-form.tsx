@@ -69,7 +69,7 @@ export function PasswordActionForm({ token = '', mode = 'auto', loginHref = '#lo
   </div>;
 
   const submitting = state.phase === 'submitting';
-  return <form method="post" onSubmit={state.submit} className={cn('space-y-4', className)} aria-busy={submitting} data-slot="password-action-form">
+  return <form data-zero-auth-form method="post" onSubmit={state.submit} className={cn('space-y-4', className)} aria-busy={submitting} data-slot="password-action-form">
     <AuthHeader title={title} description={state.info ? `For ${state.info.user.email}` : 'Enter a new password to continue'} />
     <div className="sr-only">
       <Label htmlFor={usernameId}>Account</Label>

@@ -6,6 +6,11 @@ import { currentMessagingRequest } from './http-authority';
 import { projectMessagingHttpError } from './http-errors';
 import { readMessagingBody, readMessagingQuery } from './http-input';
 import { messagingFail, messagingId } from './validation';
+/** Only authenticated metadata and content reads can request a specific earlier membership. */
+function attachmentRead(request: Request) {
+  const { historyPeriodId } = readMessagingQuery(request, ['historyPeriodId']);
+  return { signal: request.signal, ...(historyPeriodId === undefined ? {} : { historyPeriodId: messagingId(historyPeriodId) }) };
+}
 /** The parent router supplies /api/messaging. All dynamic conversation parameter names match the other native routes. */
 export function createMessagingAttachmentRoutes(config: MessagingPluginConfig) {
   const noQuery = (request: Request) => readMessagingQuery(request, []);
@@ -18,7 +23,7 @@ export function createMessagingAttachmentRoutes(config: MessagingPluginConfig) {
       return currentMessagingRequest(config, user, request).facade.attachments.allocate(params.conversationId, await readMessagingBody(request) as never, opts);
     }, { parse: 'none' })
     .get('/conversations/:conversationId/attachments/:attachmentId', ({ access, params, request }) => {
-      const user = access.requireUser(); noQuery(request); return currentMessagingRequest(config, user, request).facade.attachments.get(params.conversationId, params.attachmentId, { signal: request.signal });
+      const user = access.requireUser(); return currentMessagingRequest(config, user, request).facade.attachments.get(params.conversationId, params.attachmentId, attachmentRead(request));
     })
     .put('/conversations/:conversationId/attachments/:attachmentId/content', async ({ access, params, request }) => {
       const user = access.requireUser(); noQuery(request); const opts = { requestId: messagingId(request.headers.get('Idempotency-Key')), signal: request.signal };
@@ -29,8 +34,8 @@ export function createMessagingAttachmentRoutes(config: MessagingPluginConfig) {
       const user = access.requireUser(); noQuery(request); return currentMessagingRequest(config, user, request).facade.attachments.remove(params.conversationId, params.attachmentId, { requestId: messagingId(request.headers.get('Idempotency-Key')), signal: request.signal });
     }, { parse: 'none' })
     .get('/conversations/:conversationId/attachments/:attachmentId/content', async ({ access, params, request }) => {
-      const user = access.requireUser(); noQuery(request);
-      const { attachment, stream } = await currentMessagingRequest(config, user, request).facade.attachments.open(params.conversationId, params.attachmentId, { signal: request.signal });
+      const user = access.requireUser();
+      const { attachment, stream } = await currentMessagingRequest(config, user, request).facade.attachments.open(params.conversationId, params.attachmentId, attachmentRead(request));
       const encoded = encodeURIComponent(attachment.fileName).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
       return new Response(stream, { headers: { 'Content-Type': attachment.mimeType, 'Content-Length': String(attachment.sizeBytes),
         'Content-Disposition': `attachment; filename="attachment"; filename*=UTF-8''${encoded}`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',

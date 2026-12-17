@@ -1,0 +1,61 @@
+/* The document owns vertical scrolling. Let tall ceremonies grow past the visible viewport. */
+[data-zero-auth-shell] {
+  --zero-auth-side: min(5vw, 1.5rem);
+  --zero-auth-block: 2.5rem;
+  box-sizing: border-box;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding-top: max(var(--zero-auth-block), env(safe-area-inset-top, 0px));
+  padding-right: max(var(--zero-auth-side), env(safe-area-inset-right, 0px));
+  padding-bottom: max(var(--zero-auth-block), env(safe-area-inset-bottom, 0px), env(keyboard-inset-height, 0px));
+  padding-left: max(var(--zero-auth-side), env(safe-area-inset-left, 0px));
+}
+[data-zero-auth-shell] > [data-slot="card"] > [data-slot="card-content"] {
+  padding: min(6vw, 1.75rem);
+}
+[data-zero-auth-brand] > *, [data-zero-auth-brand] :is(img, svg, [data-slot="gradient-text"]) {
+  min-width: 0;
+  max-width: 100%;
+}
+:is([data-zero-auth-shell], [data-zero-auth-form], [data-zero-auth-social]) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:is([data-zero-auth-shell], [data-zero-auth-form]) [data-slot="input-wrapper"] {
+  min-width: 0;
+}
+
+/* Keep larger type preferences. Tablet controls must retain a readable size beyond the desktop breakpoint. */
+@media (max-width: 48rem), (any-pointer: coarse) {
+  [data-zero-auth-shell] {
+    --zero-auth-block: min(5vh, 2.5rem);
+  }
+  :is([data-zero-auth-shell], [data-zero-auth-form], [data-zero-auth-password]) :is(input[data-slot="input"], textarea, select) {
+    font-size: max(16px, 1rem, var(--zero-type-input-size, 1rem), var(--zero-type-input-small-size, .875rem));
+    min-height: max(40px, 2.5rem);
+    scroll-margin-block: 1rem;
+  }
+  [data-zero-auth-password] input[data-slot="input"] {
+    padding-inline-end: max(44px, 2.75rem);
+  }
+  [data-zero-auth-password] > div > button {
+    min-width: 44px;
+    justify-content: center;
+  }
+  :is([data-zero-auth-form] button[type="submit"], [data-zero-auth-social] button) {
+    max-width: 100%;
+    min-height: 44px;
+    height: auto;
+    white-space: normal;
+    scroll-margin-block: 1rem;
+  }
+  [data-zero-auth-otp] input { scroll-margin-block: 1rem }
+  [data-zero-auth-digit] { min-height: 40px; font-size: max(16px, 1rem) }
+}
+@media (max-height: 36rem) {
+  [data-zero-auth-shell] { --zero-auth-block: .875rem }
+  [data-zero-auth-brand] { margin-bottom: .875rem }
+  [data-zero-auth-identity] { flex-direction: row }
+  [data-zero-auth-identity] > :first-child { max-width: 35% }
+  [data-zero-auth-shell] > [data-slot="card"] > [data-slot="card-content"] { padding-block: 1rem }
+}

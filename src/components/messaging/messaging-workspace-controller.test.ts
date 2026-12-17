@@ -178,3 +178,23 @@ test('synchronous optional people-watch withdrawal cannot start a retired transc
   try { await owner.start(); await owner.select('one'); expect(owner.getSnapshot().conversation).toBeNull(); expect(f.watchers.size).toBe(0); }
   finally { owner.dispose(); }
 });
+
+test.each([true, false])('a changed audience cannot redirect a group shortcut on receipt or immediate reply (reconcile %p)', async reconcile => {
+  const f = workspaceFixture(1), owner = new MessagingWorkspaceController(f.source, 'me', { isCurrent: f.current });
+  const changed = { ...workspaceConversation('group'), kind: 'group' as const };
+  f.source.conversations.create = async () => {
+    if (reconcile) throw new Error('Synthetic lost acknowledgement');
+    return changed;
+  };
+  f.mutable.receipt = async requestId => ({ requestId, operation: 'conversation.create', resourceId: changed.id });
+  f.mutable.conversations.get = async id => id === changed.id ? changed : workspaceConversation(id);
+  try {
+    await owner.start(); await owner.select('one'); owner.edit('Direct draft');
+    await owner.create({ kind: 'group', userIds: ['peer', 'other'], reuseMatchingGroup: true });
+    if (reconcile) await owner.checkCommand();
+    expect(owner.getSnapshot().command).toBeNull();
+    expect(owner.getSnapshot().selectedId).toBe('one');
+    expect(owner.getSnapshot().draft.text).toBe('Direct draft');
+    expect(owner.getSnapshot().error).toContain('group changed');
+  } finally { owner.dispose(); }
+});

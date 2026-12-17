@@ -114,7 +114,7 @@ function ProfileCompletionEditor({ snapshot, completion, onRefresh, loading, onC
   const save = useFormSave({ form, scopeKey: completion.continuation });
   const pending = save.isSaving || loading;
   const managedRequired = completion.missingFields.some(field => !snapshot.capabilities.fields[field].editable);
-  return <div className={cn('profile-settings space-y-4', className)} data-slot="profile-completion-form">
+  return <div data-zero-auth-form className={cn('profile-settings space-y-4', className)} data-slot="profile-completion-form">
     <AuthHeader title="Complete your profile" description="Add the required information before continuing. Your application session starts only after this step is accepted." />
     <form onSubmit={event => { event.preventDefault(); void save.save(); }} aria-busy={pending}>
       <UserProfileFields form={form} capabilities={requiredPolicy} readOnly={!auth} pending={pending} />

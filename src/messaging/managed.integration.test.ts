@@ -62,6 +62,136 @@ async function enroll(client: TestClient, name: string) {
   const policy = await client.logging.collectionPolicy(); if (policy.delivery) await client.logging.observe([], { policyVersion: policy.delivery.policyVersion });
 }
 
+test('direct read sharing requires two current opt-ins and one actual, retained server acknowledgment', async () => {
+  const f = await fixture();
+  const alice = f.client(), bob = f.peer(), carol = f.peer();
+  try {
+    await enroll(alice, 'reads-alice'); await enroll(bob, 'reads-bob'); await enroll(carol, 'reads-carol');
+    const a = alice.messaging.conversations, b = bob.messaging.conversations;
+    expect((await alice.messaging.capabilities()).readSharing).toBe(true);
+    const direct = await a.create({ kind: 'direct', userIds: [bob.user!.userId] }, { requestId: 'direct' });
+    const id = direct.id;
+    const group = await a.create({ kind: 'group', userIds: [bob.user!.userId] }, { requestId: 'group' });
+    const off = { enabled: false, mutual: false, revision: 0 };
+    const unavailable = { readAt: null };
+    /** Send one real message on the native route with an independent intent identity. */
+    const send = (text: string) => alice.messaging.messages.send(id, { text }, { requestId: text });
+    expect(await a.readSharing(id)).toEqual(off);
+    await expect(a.readSharing(group.id)).rejects.toMatchObject({ status: 404 });
+    await expect(a.setReadSharing(group.id, true, 0, { requestId: 'group-choice' })).rejects.toMatchObject({ status: 404 });
+    await expect(carol.messaging.conversations.readSharing(id)).rejects.toMatchObject({ status: 404 });
+    await expect(a.setReadSharing(id, 'true' as never, 0, { requestId: 'bad-choice' })).rejects.toMatchObject({ status: 422 });
+    await expect(bob.fetch('/api/messaging/conversations/' + id + '/read', { method: 'POST',
+      headers: { 'Idempotency-Key': 'spoofed' }, body: { throughSequence: 0, readAt: Date.now() } })).rejects.toMatchObject({ status: 422 });
+    const first = await send('before');
+    await b.markRead(id, first.sequence, { requestId: 'old-mark' });
+    expect(await a.readTime(id, first.id)).toEqual(unavailable);
+    expect(await a.setReadSharing(id, true, 0, { requestId: 'alice-on' })).toEqual({ enabled: true, mutual: false, revision: 1 });
+    expect(await alice.messaging.receipt('alice-on')).toMatchObject({ operation: 'read-sharing', resourceId: id });
+    expect(await b.readSharing(id)).toEqual(off);
+    expect((await b.get(id)).revision).toBe(direct.revision);
+    const waiting = await send('while-waiting');
+    expect(await b.setReadSharing(id, true, 0, { requestId: 'bob-on' })).toEqual({ enabled: true, mutual: true, revision: 1 });
+    const one = await send('after'), two = await send('after-two'), three = await send('after-three');
+    expect(await a.readTime(id, one.id)).toEqual(unavailable);
+    const earliest = Date.now();
+    await b.markRead(id, three.sequence, { requestId: 'mark' });
+    const latest = Date.now();
+    const proof = await a.readTime(id, one.id);
+    expect(proof.readAt).toBeGreaterThanOrEqual(earliest);
+    expect(proof.readAt).toBeLessThanOrEqual(latest);
+    expect(await a.readTime(id, two.id)).toEqual(proof);
+    expect(await a.readTime(id, first.id)).toEqual(unavailable);
+    expect(await a.readTime(id, waiting.id)).toEqual(unavailable);
+    expect(await b.readTime(id, one.id)).toEqual(unavailable);
+    await expect(carol.messaging.conversations.readTime(id, one.id)).rejects.toMatchObject({ status: 404 });
+    await b.markRead(id, three.sequence, { requestId: 'mark' });
+    await b.markRead(id, two.sequence, { requestId: 'lower' });
+    expect(await a.readTime(id, one.id)).toEqual(proof);
+    await alice.messaging.messages.edit(id, two.id, two.revision, 'Edited synthetic text', { requestId: 'edit' });
+    await alice.messaging.messages.remove(id, three.id, three.revision, { requestId: 'remove' });
+    expect(await a.readTime(id, two.id)).toEqual(unavailable);
+    expect(await a.readTime(id, three.id)).toEqual(unavailable);
+    const revision = (await a.get(id)).revision;
+    const revoked = await b.setReadSharing(id, false, 1, { requestId: 'bob-off' });
+    expect(revoked).toEqual({ enabled: false, mutual: false, revision: 2 });
+    expect((await a.get(id)).revision).toBeGreaterThan(revision);
+    expect(await a.readTime(id, one.id)).toEqual(unavailable);
+    expect(await b.setReadSharing(id, true, 0, { requestId: 'bob-on' })).toEqual(revoked);
+    await expect(b.setReadSharing(id, true, 1, { requestId: 'stale' })).rejects.toMatchObject({ status: 409 });
+    await expect(b.setReadSharing(id, true, 2, { requestId: 'bob-off' })).rejects.toMatchObject({ status: 409 });
+    const during = await send('after-withdrawal');
+    await b.setReadSharing(id, true, 2, { requestId: 'bob-resume' });
+    const next = await send('new-consent');
+    await b.markRead(id, next.sequence, { requestId: 'new-mark' });
+    expect(await a.readTime(id, during.id)).toEqual(unavailable);
+    expect(await a.readTime(id, one.id)).toEqual(unavailable);
+    expect((await a.readTime(id, next.id)).readAt).toBeNumber();
+    f.zero.auth.store!.updateUser(bob.user!.userId, { status: 'suspended' });
+    expect(await a.readTime(id, next.id)).toEqual(unavailable);
+    expect(await a.readSharing(id)).toEqual({ enabled: true, mutual: false, revision: 1 });
+    await a.setReadSharing(id, false, 1, { requestId: 'alice-off' });
+    expect(await a.readTime(id, next.id)).toEqual(unavailable);
+    await expect(a.setReadSharing(id, true, 2, { requestId: 'suspended-peer' })).rejects.toMatchObject({ status: 404 });
+    await f.zero.logging!.flush();
+    const audit = await alice.logging.page('audit', { family: 'communications', action: 'messaging.read.time.prepared' });
+    expect(audit.events.some(row => row.event.target?.id === id && row.event.outcome === 'succeeded')).toBe(true);
+    expect(JSON.stringify(audit)).not.toContain('new-consent');
+  } finally {
+    alice.disconnect(); bob.disconnect(); carol.disconnect();
+    await f.close(); await rm(f.root, { recursive: true, force: true });
+  }
+}, 90_000);
+
+test('exact group reuse through the native SDK preserves the original roster, title, receipts and departure boundary', async () => {
+  const f = await fixture(false, 'since-join', undefined, false, { messaging: { history: 'since-join', support: false } });
+  const alice = f.client(), bob = f.peer(), carol = f.peer();
+  try {
+    await enroll(alice, 'match-alice'); await enroll(bob, 'match-bob'); await enroll(carol, 'match-carol');
+    const a = alice.user!.userId, b = bob.user!.userId, c = carol.user!.userId;
+    const create = { kind: 'group' as const, userIds: [b, c], title: 'Retained title', reuseMatchingGroup: true };
+    const first = await alice.messaging.conversations.create(create, { requestId: 'open-trio' });
+    const reordered = { ...create, userIds: [c, b] };
+    expect((await alice.messaging.conversations.create(reordered, { requestId: 'open-trio' })).id).toBe(first.id);
+    const existing = await bob.messaging.conversations.create({ ...create, title: 'Different title', userIds: [c, a] }, { requestId: 'reuse-trio' });
+    expect(existing).toMatchObject({ id: first.id, title: first.title, revision: first.revision, updatedAt: first.updatedAt });
+    expect((await bob.messaging.receipt('reuse-trio'))?.resourceId).toBe(first.id);
+    await expect(alice.messaging.conversations.create({ ...create, reuseMatchingGroup: false }, { requestId: 'open-trio' })).rejects.toMatchObject({ status: 409 });
+    await expect(alice.messaging.conversations.create({ ...create, kind: 'direct', userIds: [b] }, { requestId: 'direct-flag' })).rejects.toMatchObject({ status: 422 });
+    await expect(alice.messaging.conversations.create({ ...create, reuseMatchingGroup: 'true' as never }, { requestId: 'malformed-flag' })).rejects.toMatchObject({ status: 422 });
+    await alice.messaging.messages.send(first.id, { text: 'Retained synthetic message' }, { requestId: 'send-original' });
+    const transfer = await alice.messaging.conversations.transferOwnership(first.id, first.revision, b, { requestId: 'transfer' });
+    expect((await carol.messaging.conversations.create({ ...create, userIds: [b, a] }, { requestId: 'after-transfer' })).id).toBe(first.id);
+    await alice.messaging.conversations.removeParticipant(first.id, transfer.revision, a, { requestId: 'leave' });
+    await expect(alice.messaging.conversations.get(first.id)).rejects.toMatchObject({ status: 404 });
+    await expect(bob.messaging.conversations.create({ ...create, title: 'Different title', userIds: [c, a] }, { requestId: 'reuse-trio' })).rejects.toThrow();
+    expect((await bob.messaging.receipt('reuse-trio'))?.resourceId).toBe(first.id);
+    expect((await bob.messaging.messages.list(first.id)).items).toHaveLength(1);
+    const pair = await carol.messaging.conversations.create({ ...create, userIds: [b] }, { requestId: 'remaining-pair' });
+    expect(pair.id).toBe(first.id);
+    expect((await carol.messaging.messages.list(pair.id)).items).toHaveLength(1);
+    const fresh = await alice.messaging.conversations.create(reordered, { requestId: 'new-trio' });
+    expect(fresh.id).not.toBe(first.id);
+    expect((await alice.messaging.messages.list(fresh.id)).items).toHaveLength(0);
+    await expect(bob.messaging.conversations.archive(fresh.id, fresh.revision, true, { requestId: 'cannot-archive' })).rejects.toMatchObject({ status: 403 });
+    await alice.messaging.conversations.archive(fresh.id, fresh.revision, true, { requestId: 'archive' });
+    const [fromBob, fromCarol] = await Promise.all([
+      bob.messaging.conversations.create({ ...create, userIds: [a, c] }, { requestId: 'concurrent-bob' }),
+      carol.messaging.conversations.create({ ...create, userIds: [a, b] }, { requestId: 'concurrent-carol' }),
+    ]);
+    expect(fromBob.id).toBe(fromCarol.id);
+    expect([first.id, fresh.id]).not.toContain(fromBob.id);
+    const added = await bob.messaging.conversations.addParticipant(first.id, pair.revision, a, { requestId: 'rejoin' });
+    expect((await alice.messaging.conversations.create(create, { requestId: 'after-add' })).id).toBe(added.id);
+    expect((await alice.messaging.messages.list(first.id)).items).toHaveLength(0);
+    const separate = await alice.messaging.conversations.create({ kind: 'group', userIds: [b, c] }, { requestId: 'separate' });
+    expect(separate.id).not.toBe(added.id);
+  } finally {
+    alice.disconnect(); bob.disconnect(); carol.disconnect();
+    await f.close(); await rm(f.root, { recursive: true, force: true });
+  }
+}, 90000);
+
 test('application relationship policy enforces house moves, direct recipients, and fresh admission history across the native messaging workspace', async () => {
   const root = await mkdtemp(join(tmpdir(), 'zero-messaging-house-'));
   const owner = { project: 'zero-platform', synthetic: true, runId: crypto.randomUUID(), pid: process.pid };
@@ -510,9 +640,13 @@ test('configured groups reconcile trusted properties without contact requests, r
     await expect(user.messaging.attachments.download(clinical.id, attachment.id)).rejects.toMatchObject({ status: 404 });
     await admin.messaging.messages.send(clinical.id, { text: 'Synthetic new message after rejoin.' }, { requestId: 'clinical-after' });
     expect((await user.messaging.messages.list(clinical.id)).items.map(row => row.text)).toEqual(['Synthetic new message after rejoin.']);
+    const shortcut = { kind: 'group' as const, userIds: [userId], title: 'Manual', reuseMatchingGroup: true };
+    await expect(admin.messaging.conversations.create(shortcut, { requestId: 'before-contact' })).rejects.toMatchObject({ status: 409 });
     const request = await admin.messaging.contacts.request(userId, { requestId: 'manual-contact' });
     await user.messaging.contacts.respond(adminId, request.revision, true, { requestId: 'manual-contact-accept' });
-    const manual = await admin.messaging.conversations.create({ kind: 'group', userIds: [userId], title: 'Manual' }, { requestId: 'manual-group' });
+    const manual = await admin.messaging.conversations.create(shortcut, { requestId: 'manual-group' });
+    expect([clinical.id, team.id]).not.toContain(manual.id);
+    expect((await admin.messaging.conversations.create(shortcut, { requestId: 'manual-reuse' })).id).toBe(manual.id);
     const transferred = await admin.messaging.conversations.transferOwnership(manual.id, manual.revision, userId, { requestId: 'manual-transfer' });
     expect(transferred.participants.find(row => row.id === userId)?.role).toBe('owner');
     await admin.messaging.conversations.removeParticipant(manual.id, transferred.revision, adminId, { requestId: 'old-owner-leave' });

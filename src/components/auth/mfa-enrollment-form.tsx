@@ -269,7 +269,7 @@ function MFAEnrollmentFormScope({
   }
 
   return (
-    <div className={cn('space-y-4', className)}>
+    <div data-zero-auth-form className={cn('space-y-4', className)}>
       <AuthHeader
         title="Connect authenticator"
         description="Scan the QR code, then enter the six-digit code from your app."
@@ -280,7 +280,7 @@ function MFAEnrollmentFormScope({
           value={setup.totp?.otpauthUrl ?? ''}
           robustness="M"
           title="Authenticator app setup QR code"
-          className="h-48 w-48"
+          className="h-48 w-48 max-w-full"
         />
       </div>
 

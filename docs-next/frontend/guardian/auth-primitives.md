@@ -42,7 +42,7 @@ callbacks. Those fixes are not claimed to be in the pinned clean artifact.
 | `children` | Authentication content. |
 | `appName` | `'Zero'`; shown beside the default/explicit logo. |
 | `logo` | Optional React node; otherwise the brand's initial. |
-| `image` | Optional image path replacing the brand display. |
+| `image` | Optional React node replacing the brand display. |
 | `gradient` | Optional decorative gradient string. |
 | `background` | `'dot-grid'`; also `plain`, `grid`, `radial-grid`. |
 | `className` | Additional layout classes. |
@@ -51,6 +51,27 @@ The layout supplies a card and decorative background; it does not install
 `AppProvider`, route the user, or set server policy. Motion respects reduced
 motion. Existing decorative background gradients include fixed blue accents;
 use the explicit customization props if those accents do not fit the app.
+
+### Mobile layout on the development branch
+
+The [layout stylesheet](../../../src/components/auth/auth-layout.css) ships in
+the platform stylesheet. The layout uses the dynamic viewport height as its
+minimum height, leaves room for safe areas and lets the document scroll when
+the keyboard leaves little space. Keep the surrounding page vertically
+scrollable. A fixed-height, clipped parent can make the submit button
+unreachable.
+
+At widths through `48rem` and on devices with a coarse pointer, Zero's sign-in,
+registration, recovery and password controls use at least 16 CSS pixels for
+field text. Larger root and input type sizes still apply. This also covers
+standalone forms outside `AuthLayout`. Keep browser zoom enabled. The default
+six code slots shrink horizontally together when space is tight.
+
+The [browser fixture](../../../src/components/auth/auth-layout.browser.test.ts)
+checks narrow and short layouts, enlarged text and touch tablets using compiled
+styles. It simulates a reduced viewport. Check the software keyboard on physical
+devices before claiming device-specific behavior. These changes require a
+framework build containing the updated components and styles.
 
 `AuthHeaderProps` requires `title: string`; optional `description` and
 `className` add secondary text and styling.
@@ -133,8 +154,9 @@ than provider stack traces or secrets.
 
 `SocialLoginGroupProps` accepts
 `providers: { name: string; label?: string; icon: ReactNode; onClick(): void }[]`,
-`dividerText` (OR) and `className`. An empty list renders nothing; labels
-fall back to names; multiple providers use a two-column layout.
+`dividerText` (OR) and `className`. An empty list renders nothing. Labels fall
+back to names. On the development branch provider buttons stack on narrow
+screens and use two columns from the `sm` breakpoint.
 
 This component does not add social authentication to Guardian. A provider plugin
 or application flow must implement the callback, callback URL handling and

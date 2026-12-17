@@ -27,11 +27,12 @@ async function acknowledgment(response: Response, signal: AbortSignal): Promise<
 }
 export function createMessagingAttachmentClient(call: Call, raw: MessagingBinaryTransport | undefined, boundary: () => AbortSignal): BrowserMessagingAttachmentsApi {
   const path = (conversationId: string, id?: string) => '/conversations/' + encodeURIComponent(conversationId) + '/attachments' + (id ? '/' + encodeURIComponent(id) : '');
+  const period = (id?: string) => id === undefined ? '' : '?historyPeriodId=' + encodeURIComponent(id);
   const key = (opts: MessagingMutationOptions) => { if (!opts || typeof opts.requestId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(opts.requestId)) throw new Error('A stable messaging requestId is required.'); return opts.requestId; };
   const active = (signal?: AbortSignal) => AbortSignal.any([boundary(), AbortSignal.timeout(10 * 60000), ...(signal ? [signal] : [])]);
   return Object.freeze<BrowserMessagingAttachmentsApi>({
     allocate: (conversationId, input, opts) => call(path(conversationId), 'POST', input, opts.signal, key(opts), assertMessagingAttachment),
-    get: (conversationId, id, opts) => call(path(conversationId, id), 'GET', undefined, opts?.signal, undefined, assertMessagingAttachment),
+    get: (conversationId, id, opts) => call(path(conversationId, id) + period(opts?.historyPeriodId), 'GET', undefined, opts?.signal, undefined, assertMessagingAttachment),
     remove: (conversationId, id, opts) => call(path(conversationId, id), 'DELETE', undefined, opts.signal, key(opts)),
     async upload(conversationId, id, body, opts) {
       if (!raw) throw new Error('Binary messaging upload requires the native Zero SDK transport.');
@@ -48,9 +49,10 @@ export function createMessagingAttachmentClient(call: Call, raw: MessagingBinary
     },
     async download(conversationId, id, opts) {
       if (!raw) throw new Error('Binary messaging download requires the native Zero SDK transport.');
-      const signal = active(opts?.signal), asset = await call<MessagingAttachment>(path(conversationId, id), 'GET', undefined, signal, undefined, assertMessagingAttachment);
-      if (asset.state !== 'ready') throw new Error('Messaging attachment is not ready.');
-      const response = await raw(MESSAGING_API + path(conversationId, id) + '/content', { signal, cache: 'no-store' });
+      const grant = period(opts?.historyPeriodId);
+      const signal = active(opts?.signal), asset = await call<MessagingAttachment>(path(conversationId, id) + grant, 'GET', undefined, signal, undefined, assertMessagingAttachment);
+      if (asset.id !== id || asset.conversationId !== conversationId || asset.state !== 'ready') throw new Error('Messaging attachment is not ready.');
+      const response = await raw(MESSAGING_API + path(conversationId, id) + '/content' + grant, { signal, cache: 'no-store' });
       if (!response.ok || !response.body || response.headers.get('Content-Type') !== asset.mimeType) { await response.body?.cancel().catch(() => {}); throw Object.assign(new Error('Private messaging attachment is unavailable.'), { status: response.status }); }
       const reader = response.body.getReader(), chunks: Uint8Array<ArrayBuffer>[] = []; let size = 0;
       const cancel = () => { void reader.cancel().catch(() => {}); }; signal.addEventListener('abort', cancel, { once: true });

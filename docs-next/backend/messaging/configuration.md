@@ -194,6 +194,88 @@ on first join and each rejoin. A revoked user cannot read while removed, and a
 past read cursor/receipt is not renewed permission. Joining never records human
 attention or advances the read cursor to the latest message.
 
+### Matching an existing group
+
+Source after 2.14.1 adds an optional boolean `reuseMatchingGroup` on group
+creation. Use the same authorized messaging client that opens a new
+conversation. Supply the other members only.
+
+```ts
+const group = await messaging.conversations.create(
+  { kind: 'group', userIds: [peerId, additionalUserId], reuseMatchingGroup: true },
+  { requestId: crypto.randomUUID() },
+);
+```
+
+Keep that request ID and identical intent for an explicit retry after a lost
+response. The service checks normal contact, block, scope and participant
+rules before reuse. Inside the tracked write, an indexed roster lookup
+includes the actor and compares the exact active membership of an unarchived
+ordinary group. Configured groups are excluded. Among existing duplicates
+the oldest creation time wins with conversation ID as the tie breaker.
+Reopening preserves the existing name and history. A different membership
+starts a separate conversation. This command never adds a person to the
+source direct thread. Omitting the flag keeps the prior creation behavior.
+
+### Voluntary departures and readmission
+
+Leaving an ordinary group ends live membership immediately. The other
+members keep their thread. A voluntary exit records the member's existing
+lower history bound, the last visible public sequence, the title and the
+departure time. On explicit readmission the live thread starts with the
+next message, even with `history: 'all'`. A returning member can read each
+earlier period separately. Messages sent during an absence stay hidden.
+The original public sequence numbers can reveal how many messages intervened.
+An owner removing an active member also revokes that member's earlier
+periods for this group. First admission and admission without a recorded
+voluntary departure still use the configured history policy.
+
+Use `messaging.historyPeriods.list({ after, limit })` and
+`messaging.historyPeriods.messages(periodId, { before, limit, search })`.
+Page with the returned cursor even if a page has no surviving grants.
+For a retained file, pass `{ historyPeriodId: periodId }` as the third
+argument to `attachments.get`, `open` or `download`. The server checks the
+current caller, scope, period and message bounds, including during streaming.
+Deleted messages and messages edited after departure lose their content
+and files in that period. Search excludes them. Past groups grant no live
+roster, reactions, writes or read advancement. Managed groups, portal
+participants and app-controlled relationships do not use this mechanism.
+
+### Direct read times
+
+Read sharing starts off for both people. Read your own `enabled` flag,
+`revision` and the current `mutual` state with
+`messaging.conversations.readSharing(id)`. Use
+`setReadSharing(id, enabled, revision, { requestId })` on that same client
+to save a deliberate choice. After an uncertain response, reload the
+preference before changing it again.
+
+`conversations.readTime(id, messageId)` returns `{ readAt }` in epoch
+milliseconds for the sender's eligible direct message. The time comes
+from the first advancing read acknowledgment that covers the message.
+Both people must have opted in before the message was sent and still
+share at lookup. Withdrawing and opting in again starts a new interval.
+Missing evidence, edited or deleted content and messages outside the
+shared interval yield `null`. The service retains up to 1,024 acknowledgment
+ranges per reader per conversation. A missing time says nothing about
+whether the recipient saw the message.
+
+### Messaging realm upgrade after 2.14.1
+
+Install the compatible server and apply the normal private messaging realm
+migrations before enabling these client features. Realm 14 adds three
+migrations and preserves earlier migration identities.
+
+- 012 sorts and indexes retained ordinary group rosters. Membership grants,
+  titles and messages keep their identities.
+- 013 adds voluntary departures and edit boundaries. No historical access
+  is inferred for previously inactive members.
+- 014 creates empty read preferences and acknowledgment ranges. Existing
+  read cursors grant no consent and supply no timestamps.
+
+The 2.14.1 archive lacks these capabilities. Check the installed build and
+the server's capabilities before offering the new controls.
+
 ### Application relationship policy
 
 An installed server that exports `MESSAGING_RELATIONSHIPS_VERSION` supports a

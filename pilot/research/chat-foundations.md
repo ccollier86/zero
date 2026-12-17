@@ -42,6 +42,8 @@
 ## Used by
 
 - [conversation](../features/conversation.md)
+- [chat-continuity](../features/chat-continuity.md)
+- [timeline](../ui/views/timeline.md)
 
 ## Review
 

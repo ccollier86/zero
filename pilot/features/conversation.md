@@ -30,14 +30,14 @@ Catch up in an open conversation and inspect the time or participant without los
 
 ## Requirements
 
-- day · Use quiet centered local day dividers and compact consecutive messages. · built
+- day · Use quiet centered local day dividers and compact consecutive messages. · verified
 - day.1 — When Two messages cross local midnight or a daylight saving boundary, then Show Today, Yesterday or a localized date once per local day, with stable initial markup.
 - day.2 — When The author, visibility or day changes, or more than five minutes elapse, then Start a fresh group and retain each message anchor, author, note label and controls.
-- details · Show admitted images with fallback and accessible optional participant actions and sent details. · built
+- details · Show admitted images with fallback and accessible optional participant actions and sent details. · verified
 - details.1 — When An avatar is missing, fails or is cleared, then Show initials without requesting a stale fallback image.
 - details.2 — When A reader clicks, taps, uses a keyboard or holds an enabled avatar or message, then Open scoped actions or local sent details. Scrolling cancels a hold. Closing returns focus. Never infer a peer read time.
 - details.3 — When The conversation changes or access is lost, then Clear the prior details and actions.
-- phone · Keep text, typing and touch targets readable across narrow panels and wide screens. · built
+- phone · Keep text, typing and touch targets readable across narrow panels and wide screens. · verified
 - phone.1 — When Long text, multiple typists or staff notes appear on a narrow phone, then Text wraps without horizontal overflow, touch controls remain usable and private indicators stay scoped.
 - phone.2 — When Reduced motion is active, then Remove decorative motion and keep the typing label.
 
@@ -65,7 +65,7 @@ Catch up in an open conversation and inspect the time or participant without los
 
 [Implementation](../work/done/B-conversation.md) · [Plan](../plan.md)
 
-- timeline · to plan
+- [timeline](../ui/views/timeline.md)
 
 ## Review
 

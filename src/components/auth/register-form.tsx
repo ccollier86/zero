@@ -313,6 +313,7 @@ function RegisterForm({
 
   return (
     <form
+      data-zero-auth-form
       onSubmit={handleSubmit}
       className={cn('space-y-4', className)}
       aria-busy={isLoading}

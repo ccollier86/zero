@@ -3,7 +3,7 @@ import { beforeAll, afterAll, expect, test } from 'bun:test';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import type { Browser, BrowserContext } from 'playwright';
+import type { Browser, BrowserContext, Locator } from 'playwright';
 import { createApp } from '../../frontend/server/app-factory';
 import { defineZeroPlugin } from '../../frontend/server/server-extensions';
 import { AuthError } from '../../auth/types';
@@ -78,6 +78,90 @@ async function fixture(support: boolean | 'website' | 'review' | 'notice-review'
   for (let i = 1; i <= (noticeReview || notices || support === 'portal' ? 0 : 55); i++) await send('Synthetic native history ' + i, 'history-' + i);
   return { base, app, call, admin, peer, other, conversation, send, close: async () => { await app.stop(true); await provider?.stop(true); } };
 }
+browserTest('chat popovers fit the active pane and attachment choices dispatch persistent native pickers', async () => {
+  const f = await fixture();
+  const page = await lease!.browser.newPage({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(10000);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    // Simulate only the capture hint. Browser filechooser events still require real user gestures.
+    await page.addInitScript(() => {
+      if (!('capture' in HTMLInputElement.prototype)) Object.defineProperty(HTMLInputElement.prototype, 'capture', {
+        configurable: true, get() { return this.getAttribute('capture') ?? ''; },
+      });
+    });
+    await page.goto(f.base + '/workspace?manual&actions');
+    await page.getByRole('button', { name: /workspace-peer/ }).tap();
+    const pane = page.locator('.zero-messaging-main'), header = pane.locator('.zero-messaging-header');
+    const last = pane.locator('[data-message-id]').filter({ hasText: 'Synthetic native history 55' });
+    const add = pane.getByRole('button', { name: 'Attach files' });
+    const menu = page.getByRole('dialog', { name: 'Attachments', exact: true });
+    const mic = pane.getByRole('button', { name: 'Record voice message', exact: true });
+    await last.waitFor();
+    await mic.waitFor();
+    expect((await add.boundingBox())!.x + 44).toBeLessThanOrEqual((await mic.boundingBox())!.x);
+    const checkPanel = async (trigger: Locator, label: string) => {
+      await trigger.tap();
+      const panel = page.getByRole('dialog', { name: label, exact: true });
+      await panel.and(page.locator('[data-zero-anchored-ready]')).waitFor();
+      const box = (await panel.boundingBox())!, main = (await pane.boundingBox())!;
+      expect(box.width, label).toBeGreaterThan(160);
+      expect(box.height, label).toBeGreaterThan(44);
+      expect(box.x, label).toBeGreaterThanOrEqual(main.x);
+      expect(box.y, label).toBeGreaterThanOrEqual(main.y);
+      expect(box.x + box.width, label).toBeLessThanOrEqual(main.x + main.width);
+      expect(box.y + box.height, label).toBeLessThanOrEqual(main.y + main.height);
+      expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth), label).toBe(0);
+      if (label === 'Attachments') {
+        await menu.getByRole('button', { name: 'Record voice message' }).scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(evidence, 'attachments-' + page.viewportSize()!.height + '.png') });
+      }
+      await page.keyboard.press('Escape');
+      await panel.waitFor({ state: 'hidden' });
+      await page.waitForFunction(el => document.activeElement === el, await trigger.elementHandle());
+    };
+    for (const size of [{ width: 320, height: 568 }, { width: 320, height: 312 }, { width: 1024, height: 660 }]) {
+      await page.setViewportSize(size);
+      if (size.width === 1024) {
+        await page.addStyleTag({ content: '#root{width:620px;margin:auto}' });
+        expect((await pane.boundingBox())!.width).toBeLessThan(300);
+      }
+      await checkPanel(header.getByRole('button', { name: 'Actions for workspace-peer' }), 'Actions for workspace-peer');
+      await checkPanel(header.getByRole('button', { name: 'Conversation options' }), 'Conversation settings');
+      await checkPanel(last.getByRole('button', { name: /^Message info/ }), 'Message info');
+      await checkPanel(last.getByRole('button', { name: 'Message options' }), 'Message actions');
+      await checkPanel(add, 'Attachments');
+    }
+    const pick = async (label: string, accept: string | null, multiple: boolean) => {
+      await add.tap();
+      const [choice] = await Promise.all([page.waitForEvent('filechooser'), menu.getByRole('button', { name: label, exact: true }).tap()]);
+      await menu.waitFor({ state: 'hidden' });
+      expect(await choice.element().evaluate(el => el.isConnected)).toBe(true);
+      expect(choice.isMultiple()).toBe(multiple);
+      expect(await choice.element().getAttribute('accept')).toBe(accept);
+      expect(await choice.element().getAttribute('capture')).toBe(multiple ? null : 'environment');
+      return choice;
+    };
+    await (await pick('Choose files', null, true)).setFiles([]);
+    await (await pick('Record video', 'video/*', false)).setFiles([]);
+    await (await pick('Take photo', 'image/*', false)).setFiles({
+      name: 'unsupported.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg/>'),
+    });
+    await menu.getByRole('alert').waitFor();
+    expect(await pane.getByRole('list', { name: 'Attachments' }).count()).toBe(0);
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'hidden' });
+    const library = await pick('Photos and videos', 'image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime', true);
+    const png = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1]!);
+    await library.setFiles({ name: 'synthetic.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    await pane.getByText('Ready', { exact: true }).waitFor();
+    await pane.getByRole('button', { name: 'Remove synthetic.png' }).tap();
+    await pane.getByText('Ready', { exact: true }).waitFor({ state: 'hidden' });
+    expect(errors).toEqual([]);
+  } finally { await page.close(); await f.close(); }
+}, 90000);
+
 browserTest('touch timeline keeps grouped messages accessible, scopes participant actions and preserves reading position', async () => {
   const f = await fixture();
   const page = await lease!.browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
@@ -139,7 +223,8 @@ browserTest('touch timeline keeps grouped messages accessible, scopes participan
       return v.clientHeight < 400 && v.scrollHeight - v.scrollTop - v.clientHeight < 2;
     });
     await page.screenshot({ path: join(evidence, 'timeline-phone.png') });
-    for (const name of ['Back to conversations', 'Attach files', 'Send message']) {
+    for (const name of ['Back to conversations', 'Attach files', 'Send message', 'Record voice message']) {
+      if (name === 'Record voice message') await input.fill('');
       const rect = await page.getByRole('button', { name, exact: true }).boundingBox();
       expect(Math.min(rect!.width, rect!.height)).toBeGreaterThanOrEqual(44);
     }
@@ -422,7 +507,7 @@ browserTest('the anonymous website widget uses native cookies, private file stag
     await guest.getByText('workspace-admin is typing…', { exact: true }).waitFor();
     await staff.getByRole('button', { name: 'Send message', exact: true }).click();
     await guest.locator('.zero-messaging-transcript').getByText('SYNTHETIC_PUBLIC_HUMAN_REPLY', { exact: true }).waitFor();
-    await guest.locator('input[type=file]').setInputFiles({ name: 'website-note.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic website bytes') });
+    await guest.locator('input[type=file]:not([accept])').setInputFiles({ name: 'website-note.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic website bytes') });
     await guest.getByText('Ready', { exact: true }).waitFor(); await guest.getByRole('button', { name: 'Send message', exact: true }).click();
     await staff.getByRole('button', { name: 'website-note.txt', exact: false }).waitFor();
     await guest.reload(); await guest.getByRole('textbox', { name: 'Message', exact: true }).waitFor();
@@ -507,7 +592,7 @@ browserTest('default AppProvider workspace loads real identities, retains rows o
     await page.waitForFunction(() => document.querySelector('[data-slot="messaging-composer"] textarea')?.getAttribute('disabled') === null);
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
     await transcript.getByText('Browser-authored native message', { exact: true }).waitFor();
-    const input = page.locator('input[type=file]'); await input.setInputFiles({ name: 'synthetic-note.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic private bytes') });
+    const input = page.locator('input[type=file]:not([accept])'); await input.setInputFiles({ name: 'synthetic-note.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic private bytes') });
     await page.getByText('Ready', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
     await page.getByRole('button', { name: 'synthetic-note.txt', exact: false }).waitFor();
@@ -724,4 +809,440 @@ headedTest('headed Chromium actual window focus interrupts read dwell and resume
     console.error('Synthetic native read diagnostics', JSON.stringify(diagnostics));
     throw error;
   } finally { await native.close(); await f.close(); }
+}, 90000);
+
+browserTest('voice recording survives disabled typing, discards locally, and plays after authorized send', async () => {
+  const f = await fixture();
+  const page = await lease!.browser.newPage({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true });
+  page.setDefaultTimeout(12000);
+  const writes: string[] = [], errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.name));
+  page.on('request', request => { if (request.url().includes('/attachments') && request.method() !== 'GET') writes.push(request.method()); });
+  const action = (name: string) => page.getByRole('button', { name, exact: true });
+  try {
+    await page.addInitScript(() => {
+      // Feed Chromium's real MediaRecorder a varying tone without opening any hardware.
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
+        const context = new AudioContext(), output = context.createMediaStreamDestination();
+        const tone = context.createOscillator(), gain = context.createGain();
+        tone.connect(gain).connect(output);
+        for (let n = 0; n < 80; n++) gain.gain.setValueAtTime(.003 * Math.pow(200, .5 + .5 * Math.sin(n * 1.12)), context.currentTime + n / 10);
+        tone.start();
+        await context.resume();
+        const track = output.stream.getAudioTracks()[0]!;
+        const stop = track.stop.bind(track);
+        document.documentElement.dataset.mic = 'live';
+        track.stop = () => { stop(); document.documentElement.dataset.mic = track.readyState; void context.close(); };
+        return output.stream;
+      } });
+    });
+    await page.goto(f.base + '/workspace?manual&quiet');
+    await page.getByRole('button', { name: /workspace-peer/ }).tap();
+    const input = page.getByRole('textbox', { name: 'Message', exact: true });
+    await input.fill('Draft kept');
+    await action('Attach files').tap();
+    await page.locator('[data-source=voice]').tap();
+    await page.getByText('0:01', { exact: true }).waitFor();
+    expect(await page.locator('.zero-messaging-meter i').count()).toBe(40);
+    await action('Stop recording').tap();
+    await action('Attach voice message').waitFor();
+    expect(await page.locator('html').getAttribute('data-mic')).toBe('ended');
+    await action('Delete recording').tap();
+    expect(await input.inputValue()).toBe('Draft kept');
+    await input.fill('');
+    await action('Record voice message').tap();
+    await page.getByText('0:01', { exact: true }).waitFor();
+    await action('Back to conversations').tap();
+    await page.waitForFunction(() => document.documentElement.dataset.mic === 'ended');
+    await page.getByRole('button', { name: /workspace-peer/ }).tap();
+    expect(await page.getByRole('timer').count()).toBe(0);
+    await action('Record voice message').tap();
+    await page.getByText('0:01', { exact: true }).waitFor();
+    await action('Stop recording').tap();
+    await action('Attach voice message').waitFor();
+    expect(writes).toHaveLength(0);
+    await action('Attach voice message').tap();
+    await page.getByText('Ready', { exact: true }).waitFor();
+    expect(writes.length).toBeGreaterThan(0);
+    await action('Send message').tap();
+    const note = page.locator('.zero-messaging-transcript .zero-voice');
+    await note.waitFor();
+    expect(await note.locator('audio').getAttribute('src')).toBeNull();
+    await action('Play voice note').tap();
+    await action('Pause voice note').tap();
+    expect(await note.locator('audio').evaluate(a => (a as HTMLAudioElement).paused)).toBe(true);
+    expect(await note.evaluate(node => node.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
+    await action('Back to conversations').tap();
+    await page.waitForFunction(() => !document.querySelector('.zero-voice audio[src]'));
+    expect(errors).toEqual([]);
+  } finally { await page.close(); await f.close(); }
+}, 90000);
+
+
+browserTest('starting a separate group preserves direct drafts and history, scopes calls and revokes history after leaving', async () => {
+  const f = await fixture();
+  const options = { viewport: { width: 1100, height: 760 }, hasTouch: true, reducedMotion: 'reduce' as const };
+  const admin = await lease!.browser.newPage(options), other = await lease!.browser.newPage(options);
+  const errors: string[] = [];
+  for (const page of [admin, other]) { page.setDefaultTimeout(12000); page.on('pageerror', error => errors.push(error.message)); }
+  const name = 'Weekend plans', draft = 'Unsent direct draft', message = 'Only the new group sees this';
+  const direct = admin.locator(`[data-conversation-id="${f.conversation.id}"]`);
+  const header = admin.locator('.zero-messaging-header'), transcript = admin.locator('.zero-messaging-transcript');
+  const input = admin.getByRole('textbox', { name: 'Message', exact: true });
+  const calls = async () => {
+    await header.getByRole('button', { name: 'Start audio call', exact: true }).tap();
+    await header.getByText('Missed audio call', { exact: true }).waitFor();
+    await header.getByRole('button', { name: 'Start video call', exact: true }).tap();
+    await header.getByText('Ongoing video call · 1:05', { exact: true }).waitFor();
+    expect(await header.getByRole('button', { name: 'Start audio call', exact: true }).isDisabled()).toBe(true);
+    await header.getByRole('button', { name: 'End test call', exact: true }).tap();
+    await header.getByText('Video call ended · 1:27', { exact: true }).waitFor();
+  };
+  try {
+    await admin.goto(f.base + '/workspace?manual&calls');
+    await direct.tap();
+    await transcript.getByText('Synthetic native history 55', { exact: true }).waitFor();
+    await input.fill(draft);
+    await calls();
+    await header.getByRole('button', { name: 'Conversation options', exact: true }).tap();
+    await admin.getByRole('button', { name: 'Start a group', exact: true }).tap();
+    await admin.getByRole('textbox', { name: 'Find people', exact: true }).fill('workspace-other');
+    await admin.locator('[data-start-person]').filter({ hasText: 'workspace-other' }).tap();
+    await admin.getByRole('textbox', { name: 'Group name', exact: true }).fill(name);
+    await admin.getByRole('button', { name: 'Open group', exact: true }).tap();
+    await header.getByRole('heading', { name, exact: true }).waitFor();
+    await header.getByRole('button', { name: 'Start audio call' }).waitFor();
+    expect(await header.locator('[data-call-status]').count()).toBe(0);
+    expect(await input.inputValue()).toBe('');
+    expect(await transcript.locator('[data-message-id]').count()).toBe(0);
+    await calls();
+
+    await other.goto(f.base + '/workspace?user=other&calls&manual');
+    const row = other.locator('[data-conversation-open]').filter({ hasText: name });
+    await row.tap();
+    const groupId = await row.getAttribute('data-conversation-id');
+    expect(groupId).toBeTruthy();
+    expect(groupId).not.toBe(f.conversation.id);
+    const groupPath = '/api/messaging/conversations/' + groupId;
+    const group = await f.call('GET', groupPath, undefined, f.other.accessToken);
+    expect(group.kind).toBe('group');
+    expect(group.participants.map((person: { id: string }) => person.id).sort()).toEqual([f.admin.user.userId, f.peer.user.userId, f.other.user.userId].sort());
+    const history = other.locator('.zero-messaging-transcript');
+    await other.getByRole('button', { name: 'Start audio call', exact: true }).waitFor();
+    expect(await history.locator('[data-message-id]').count()).toBe(0);
+    expect(await other.locator('[data-call-status]').count()).toBe(0);
+    await expect(f.call('GET', `/api/messaging/conversations/${f.conversation.id}/messages`, undefined, f.other.accessToken)).rejects.toThrow(/404 MESSAGING_NOT_FOUND/);
+    await other.getByRole('textbox', { name: 'Message', exact: true }).fill(message);
+    await other.getByRole('button', { name: 'Send message', exact: true }).tap();
+    await transcript.getByText(message, { exact: true }).waitFor();
+    await direct.tap();
+    await transcript.getByText('Synthetic native history 55', { exact: true }).waitFor();
+    expect(await input.inputValue()).toBe(draft);
+    expect(await header.locator('[data-call-status]').count()).toBe(0);
+    expect(await transcript.getByText(message, { exact: true }).count()).toBe(0);
+
+    // The shortcut reopens the same authorized roster, without replacing the original name or duplicating the thread.
+    await header.getByRole('button', { name: 'Conversation options', exact: true }).tap();
+    await admin.getByRole('button', { name: 'Start a group', exact: true }).tap();
+    await admin.locator('[data-start-person]').filter({ hasText: 'workspace-other' }).tap();
+    await admin.getByRole('textbox', { name: 'Group name', exact: true }).fill('Ignore this new title');
+    await admin.getByRole('button', { name: 'Open group', exact: true }).tap();
+    await header.getByRole('heading', { name, exact: true }).waitFor();
+    await transcript.getByText(message, { exact: true }).waitFor();
+    expect(await admin.locator('[data-conversation-open]').count()).toBe(2);
+    expect(await admin.locator('[data-conversation-open]').filter({ hasText: name }).getAttribute('data-conversation-id')).toBe(groupId);
+    await other.reload();
+    await row.tap();
+    await history.getByText(message, { exact: true }).waitFor();
+    expect(await history.locator('[data-message-id]').count()).toBe(1);
+    await other.getByRole('button', { name: 'Conversation options', exact: true }).tap();
+    await other.getByRole('button', { name: 'Leave conversation', exact: true }).tap();
+    const confirm = other.getByRole('alertdialog', { name: 'Leave conversation', exact: true });
+    await confirm.getByRole('button', { name: 'Leave conversation', exact: true }).tap();
+    await other.getByText('Select a conversation', { exact: true }).waitFor();
+    await row.waitFor({ state: 'detached' });
+    await expect(f.call('GET', groupPath + '/messages', undefined, f.other.accessToken)).rejects.toThrow(/404 MESSAGING_NOT_FOUND/);
+    expect(errors).toEqual([]);
+  } finally { await admin.close(); await other.close(); await f.close(); }
+}, 90000);
+
+browserTest('conversation search pages to distant history without displacing the reader or marking messages read', async () => {
+  const f = await fixture();
+  const page = await lease!.browser.newPage({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  const errors: string[] = [];
+  page.setDefaultTimeout(12000);
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.goto(f.base + '/workspace');
+    await page.getByRole('button', { name: /workspace-peer/ }).tap();
+    const transcript = page.locator('.zero-messaging-transcript');
+    await transcript.getByText('Synthetic native history 55', { exact: true }).waitFor();
+    expect(await transcript.getByText('Synthetic native history 1', { exact: true }).count()).toBe(0);
+    const view = page.locator('.zero-messaging-main [data-radix-scroll-area-viewport]').first();
+    const position = await view.evaluate(v => { v.scrollTop = 300; return v.scrollTop; });
+    await page.getByRole('button', { name: 'Conversation options', exact: true }).tap();
+    await page.getByRole('button', { name: 'Search messages', exact: true }).tap();
+    const query = page.getByRole('textbox', { name: 'Search messages', exact: true });
+    await query.fill('synthetic-no-such-word');
+    await page.getByText('No matching messages.', { exact: true }).waitFor();
+    await query.fill('native hist');
+    const hits = page.locator('[data-search-result]');
+    await hits.first().getByText('Synthetic native history 55', { exact: true }).waitFor();
+    expect(await hits.count()).toBe(12);
+    const older = page.getByRole('button', { name: 'Older results', exact: true });
+    await older.tap();
+    await hits.first().getByText('Synthetic native history 43', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Newer results', exact: true }).tap();
+    await hits.first().getByText('Synthetic native history 55', { exact: true }).waitFor();
+    for (const n of [43, 31, 19, 7]) {
+      await older.tap();
+      await hits.first().getByText('Synthetic native history ' + n, { exact: true }).waitFor();
+    }
+    await hits.getByText('Synthetic native history 1', { exact: true }).tap();
+    const selected = page.locator('[data-search-anchor]');
+    await selected.getByText('Synthetic native history 1', { exact: true }).waitFor();
+    expect(await selected.textContent()).toContain('workspace-peer');
+    expect(await page.locator('.zero-messaging-search article').count()).toBe(5);
+    await page.getByRole('button', { name: 'Next match' }).tap();
+    await selected.getByText('Synthetic native history 2', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Previous match' }).tap();
+    await selected.getByText('Synthetic native history 1', { exact: true }).waitFor();
+    await page.screenshot({ path: join(evidence, 'search-context.png'), animations: 'disabled' });
+    await page.getByRole('button', { name: 'Back to results' }).tap();
+    await hits.first().getByText('Synthetic native history 7', { exact: true }).waitFor();
+    expect(await view.evaluate(v => v.scrollTop)).toBeCloseTo(position, 0);
+    expect(await transcript.getByText('Synthetic native history 1', { exact: true }).count()).toBe(0);
+    // Even when the live viewport is at its end, search must suspend visible-end confirmations.
+    await view.evaluate(v => { v.scrollTop = v.scrollHeight; });
+    await f.send('Unseen during search');
+    await transcript.getByText('Unseen during search', { exact: true }).waitFor();
+    await page.waitForTimeout(950);
+    expect((await f.call('GET', '/api/messaging/conversations/' + f.conversation.id, undefined, f.admin.accessToken)).unreadCount).toBeGreaterThan(0);
+    await page.getByRole('button', { name: 'Back to conversation settings' }).tap();
+    await query.waitFor({ state: 'detached' });
+    expect(await hits.count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); await f.close(); }
+}, 90000);
+
+browserTest('phone jump counts incoming rows, yields to touch and preserves the reader through keyboard reflow', async () => {
+  const f = await fixture();
+  const page = await lease!.browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+    reducedMotion: 'no-preference' });
+  page.setDefaultTimeout(10_000);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.goto(f.base + '/workspace?manual');
+    await page.getByRole('button', { name: /workspace-peer/ }).tap();
+    const viewport = page.locator('.zero-messaging-main [data-radix-scroll-area-viewport]');
+    const input = page.getByRole('textbox', { name: 'Message', exact: true });
+    const jump = page.getByRole('button', { name: /Jump to latest/ });
+    await viewport.getByText('Synthetic native history 55', { exact: true }).waitFor();
+    await input.focus();
+    // Simulate an overlay keyboard that shrinks only the visual viewport.
+    await page.evaluate(() => {
+      Object.defineProperty(visualViewport!, 'height', { configurable: true, value: 480 });
+      visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await page.waitForFunction(() => {
+      const v = document.querySelector('.zero-messaging-main [data-radix-scroll-area-viewport]')!;
+      const composer = document.querySelector('.zero-messaging-composer-area')!;
+      return composer.getBoundingClientRect().bottom <= 481 && v.scrollHeight - v.scrollTop - v.clientHeight < 2;
+    });
+    await viewport.evaluate(v => { v.scrollTop = 320; });
+    await jump.waitFor();
+    await page.evaluate(() => {
+      Reflect.deleteProperty(visualViewport!, 'height');
+      visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await page.setViewportSize({ width: 390, height: 520 });
+    await f.send('New peer message A');
+    await page.getByRole('button', { name: '1 new message · Jump to latest' }).waitFor();
+    await f.send('New peer message B');
+    await page.getByRole('button', { name: '2 new messages · Jump to latest' }).waitFor();
+    expect(await viewport.evaluate(v => v.scrollTop)).toBeCloseTo(320, 0);
+    expect((await jump.boundingBox())!.y - (await viewport.boundingBox())!.y).toBeLessThan(24);
+    // Inspect real intermediate frames and interrupt with the same input event used during a touch drag.
+    const interrupted = await viewport.evaluate(async v => {
+      const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      const start = v.scrollTop;
+      document.querySelector<HTMLButtonElement>('.zero-workspace-jump button')!.click();
+      for (let i = 0; i < 8 && v.scrollTop === start; i++) await frame();
+      const middle = v.scrollTop;
+      v.dispatchEvent(new Event('touchstart'));
+      await frame(); await frame();
+      return middle > start && middle < v.scrollHeight - v.clientHeight && v.scrollTop === middle;
+    });
+    expect(interrupted).toBe(true);
+    await jump.tap();
+    await jump.waitFor({ state: 'hidden' });
+    expect(await viewport.evaluate(v => v.scrollHeight - v.scrollTop - v.clientHeight)).toBeLessThan(2);
+    // Reflow from delayed attachment dimensions should not unpin a following reader.
+    await viewport.evaluate(v => { v.querySelector<HTMLElement>('[data-message-id]')!.style.paddingBottom = '140px'; });
+    await page.waitForFunction(() => {
+      const v = document.querySelector('.zero-messaging-main [data-radix-scroll-area-viewport]')!;
+      return v.scrollHeight - v.scrollTop - v.clientHeight < 2;
+    });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await viewport.evaluate(v => { v.scrollTop = 320; });
+    await jump.waitFor();
+    expect(await jump.getAttribute('aria-label')).toBe('Jump to latest');
+    await jump.tap();
+    await jump.waitFor({ state: 'hidden' });
+    expect(await viewport.evaluate(v => v.scrollHeight - v.scrollTop - v.clientHeight)).toBeLessThan(2);
+    expect((await f.call('GET', `/api/messaging/conversations/${f.conversation.id}`, undefined, f.admin.accessToken)).unreadCount).toBe(57);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); await f.close(); }
+}, 90_000);
+
+browserTest('direct read times require two opt-ins, an acknowledged read and continuing consent in the open panel', async () => {
+  const f = await fixture();
+  const admin = await lease!.browser.newPage(), peer = await lease!.browser.newPage();
+  const errors: string[] = [];
+  for (const page of [admin, peer]) {
+    page.setDefaultTimeout(12000);
+    page.on('pageerror', error => errors.push(error.message));
+  }
+  const direct = '[data-conversation-id="' + f.conversation.id + '"]';
+  const change = async (page: typeof admin, enabled: boolean) => {
+    await page.getByRole('button', { name: 'Conversation options', exact: true }).click();
+    const consent = page.getByRole('switch', { name: 'Share read times' });
+    await consent.waitFor();
+    expect(await consent.getAttribute('aria-checked')).toBe(String(!enabled));
+    const saved = page.waitForResponse(response => response.url().endsWith('/read-sharing') && response.request().method() === 'POST');
+    await consent.click();
+    expect((await saved).ok()).toBe(true);
+    await page.locator('[role=switch][aria-checked=' + enabled + ']').waitFor();
+    await page.keyboard.press('Escape');
+  };
+  const transcript = admin.locator('.zero-messaging-transcript');
+  const input = admin.getByRole('textbox', { name: 'Message', exact: true });
+  try {
+    await Promise.all([admin.goto(f.base + '/workspace?manual'), peer.goto(f.base + '/workspace?user=peer')]);
+    for (const page of [admin, peer]) {
+      await page.locator(direct).click();
+      await page.locator('.zero-messaging-transcript').getByText('Synthetic native history 55', { exact: true }).waitFor();
+    }
+    await change(admin, true);
+    await input.fill('Before both opted in'); await input.press('Enter');
+    await peer.locator('.zero-messaging-transcript').getByText('Before both opted in', { exact: true }).waitFor();
+    await change(peer, true);
+    const confirmed = peer.waitForResponse(response => response.url().endsWith('/read') && response.request().method() === 'POST'
+      && response.request().postDataJSON()?.throughSequence === 57);
+    await input.fill('After both opted in'); await input.press('Enter');
+    await peer.bringToFront();
+    expect((await confirmed).ok()).toBe(true);
+    await admin.bringToFront();
+    const info = (text: string) => transcript.locator('[data-message-id]').filter({ hasText: text }).getByRole('button', { name: /Message info/ });
+    const earlier = admin.waitForResponse(r => r.url().endsWith('/read-time'));
+    await info('Before both opted in').click();
+    expect((await (await earlier).json()).readAt).toBeNull();
+    expect(await admin.locator('[data-read-time]').count()).toBe(0);
+    await admin.keyboard.press('Escape');
+    await info('After both opted in').click();
+    const receipt = admin.locator('[data-read-time]');
+    await receipt.waitFor();
+    expect(await receipt.textContent()).toContain('Read');
+    await change(peer, false);
+    await receipt.waitFor({ state: 'detached' });
+    expect(await admin.locator('.zero-messaging-info').isVisible()).toBe(true);
+    expect(errors).toEqual([]);
+  } finally { await admin.close(); await peer.close(); await f.close(); }
+}, 90000);
+
+browserTest('past groups separate two voluntary periods, protect files and clear an open view on owner removal', async () => {
+  const f = await fixture();
+  const page = await lease!.browser.newPage({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(12000);
+  try {
+    const owner = f.admin.accessToken, reader = f.other.accessToken, userId = f.other.user.userId;
+    const api = '/api/messaging/history-periods', firstTitle = 'First membership', secondTitle = 'Second membership';
+    const group = await f.call('POST', '/api/messaging/conversations', { kind: 'group', title: firstTitle, userIds: [userId, f.peer.user.userId] }, owner, crypto.randomUUID());
+    const thread = '/api/messaging/conversations/' + group.id;
+    const change = async (action: 'add' | 'remove' | 'rename', token = owner) => {
+      const { revision } = await f.call('GET', thread, undefined, owner);
+      await f.call('POST', thread + '/' + action, { expectedRevision: revision, ...(action === 'rename' ? { title: secondTitle } : { userId }) }, token, crypto.randomUUID());
+    };
+    const send = (text: string) => f.call('POST', thread + '/messages', { text }, owner, crypto.randomUUID());
+    await send('Before departure');
+    const editable = await send('Original text');
+    const workspace = f.base + '/workspace?user=other&quiet';
+    await page.goto(workspace);
+    await page.locator('[data-conversation-open]').filter({ hasText: firstTitle }).tap();
+    await page.locator('input[type=file]:not([accept])').setInputFiles({ name: 'before.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic past bytes') });
+    await page.getByText('Ready', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Send message', exact: true }).tap();
+    await page.getByRole('button', { name: /before\.txt/ }).waitFor();
+    await page.goto('about:blank');
+    await change('remove', reader);
+    await send('First gap');
+    await change('rename');
+    await f.call('PUT', thread + '/messages/' + editable.id, { text: 'Changed during gap', expectedRevision: editable.revision }, owner, crypto.randomUUID());
+    await expect(f.call('GET', thread + '/messages', undefined, reader)).rejects.toThrow(/404/);
+    const first = (await f.call('GET', api, undefined, reader)).items[0];
+    expect(first.title).toBe(firstTitle);
+    const old = api + '/' + first.id + '/messages';
+    await expect(f.call('GET', old, undefined, owner)).rejects.toThrow(/404/);
+    await expect(f.call('GET', old + '?actor=other', undefined, reader)).rejects.toThrow(/422/);
+    const rows = (await f.call('GET', old, undefined, reader)).items;
+    expect(rows.map((row: { text: string }) => row.text)).toEqual(['', '', 'Before departure']);
+    expect(rows[1].deleted).toBe(true);
+    expect('reactions' in rows[0]).toBe(false);
+    const attachment = thread + '/attachments/' + rows[0].attachmentIds[0];
+    await expect(f.call('GET', attachment, undefined, reader)).rejects.toThrow(/404/);
+    await change('add');
+    await send('After first return');
+    await change('remove', reader);
+    await send('Second gap');
+    const second = (await f.call('GET', api + '?limit=1', undefined, reader)).items[0];
+    expect(second.title).toBe(secondTitle);
+    await expect(f.call('GET', attachment + '?historyPeriodId=' + second.id, undefined, reader)).rejects.toThrow(/404/);
+    const wrong = await fetch(f.base + attachment + '/content?historyPeriodId=' + second.id, { headers: { Authorization: 'Bearer ' + reader } });
+    expect(wrong.status).toBe(404); await wrong.body?.cancel();
+    await change('add');
+    await send('Current membership');
+    const current = await f.call('GET', thread + '/messages', undefined, reader);
+    expect(current.items.map((row: { text: string }) => row.text)).toEqual(['Current membership']);
+    await page.goto(workspace);
+    await page.getByRole('button', { name: 'Past groups', exact: true }).tap();
+    const panel = page.getByRole('dialog', { name: 'Past groups' });
+    await panel.getByRole('button', { name: new RegExp(secondTitle) }).tap();
+    await panel.getByText('After first return', { exact: true }).waitFor();
+    expect(await panel.locator('article').count()).toBe(1);
+    await panel.getByRole('button', { name: 'Back to past groups' }).tap();
+    await panel.getByRole('button', { name: new RegExp(firstTitle) }).tap();
+    await panel.getByText('Before departure', { exact: true }).waitFor();
+    expect(await panel.getByText('Message unavailable').count()).toBe(1);
+    expect(await panel.getByText(/gap|Current membership|After first return/).count()).toBe(0);
+    expect(await panel.getByRole('button', { name: /Send message|Message options|Start .* call/ }).count()).toBe(0);
+    expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    const bounds = await page.locator('.zero-messaging-sidebar').boundingBox();
+    const body = await panel.boundingBox();
+    expect(body!.x).toBeGreaterThanOrEqual(bounds!.x);
+    expect(body!.x + body!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width);
+    await page.screenshot({ path: join(evidence, 'past-groups.png'), animations: 'disabled' });
+    const [download] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Download past attachment 1' }).tap()]);
+    expect(download.suggestedFilename()).toBe('before.txt');
+    const source = await download.createReadStream(); let contents = '';
+    for await (const chunk of source!) contents += chunk.toString();
+    expect(contents).toBe('Synthetic past bytes');
+    const search = panel.getByRole('textbox', { name: 'Search past messages' });
+    await search.fill('gap');
+    await panel.getByText('No matching past messages.').waitFor();
+    await search.fill('before dep');
+    await panel.getByText('Before departure', { exact: true }).waitFor();
+    expect((await f.call('GET', thread, undefined, reader)).unreadCount).toBe(1);
+    await change('remove');
+    await panel.getByRole('alert').waitFor();
+    expect(await panel.getByText(/Before departure|First membership/).count()).toBe(0);
+    expect((await f.call('GET', api, undefined, reader)).items).toEqual([]);
+    await expect(f.call('GET', old, undefined, reader)).rejects.toThrow(/404/);
+    await expect(f.call('GET', attachment + '?historyPeriodId=' + first.id, undefined, reader)).rejects.toThrow(/404/);
+    await panel.getByRole('button', { name: 'Close past groups' }).tap();
+    await panel.waitFor({ state: 'hidden' });
+    expect(errors).toEqual([]);
+  } finally { await page.close(); await f.close(); }
 }, 90000);

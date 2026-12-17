@@ -79,7 +79,9 @@ export function changeMessagingMessage(context: DatabaseWriteCommandContext, inp
       if (row.deleted || conversation.archived) messagingFail('MESSAGING_STAGE_CONFLICT');
       // Delivery adapters must explicitly qualify edits; never label a web-only edit as a provider update.
       if (conversation.channel_id && row.visibility === 'conversation') messagingFail('MESSAGING_STAGE_CONFLICT');
-      const next: MessageRow = { ...row, revision: row.revision + 1, text, edited_at: Date.now(), deleted: action === 'remove' ? 1 : 0 };
+      // A leave advances the conversation revision in the same commit as its upper bound.
+      const next: MessageRow = { ...row, revision: row.revision + 1, text, edited_at: Date.now(), deleted: action === 'remove' ? 1 : 0,
+        ...(conversation.kind === 'group' && !conversation.managed_group_id ? { edit_conversation_revision: conversation.revision } : {}) };
       context.db.update('messaging_messages', row.id, next);
       const prior = conversation as JobConversation;
       if (row.visibility === 'conversation' && prior.context_revision >= Number.MAX_SAFE_INTEGER - 2) messagingFail('MESSAGING_CAPACITY', 429);

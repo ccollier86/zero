@@ -25,6 +25,10 @@ import { readMessagingNotification } from './notification-queries';
 import { completeMessagingNotification, redispatchMessagingNotification } from './notification-commands';
 import { openMessagingAssistant } from './assistant-commands';
 import { reconcileMessagingGroup } from './group-commands';
+import { MESSAGING_READ_SHARING_TABLES, MESSAGING_READ_SHARING_MIGRATION } from './read-sharing-model';
+import { setMessagingReadSharing, readMessagingReadSharing, readMessagingReadTime } from './read-sharing';
+import { readMatchingGroup } from './matching-group';
+import { listMessagingHistoryMessages, listMessagingHistoryPeriods } from './membership-history';
 import { createMessagingVisitor, guardMessagingVisitorRead, readMessagingVisitor, revokeMessagingVisitor, withMessagingVisitorGuards } from './visitor-session';
 
 function query(handler: (context: Parameters<DatabaseReadQueryHandler>[0], input: unknown) => unknown): DatabaseReadQueryHandler {
@@ -34,8 +38,11 @@ function query(handler: (context: Parameters<DatabaseReadQueryHandler>[0], input
   };
 }
 export const messagingRealm = defineDatabaseRealm({
-  name: 'zero-messaging', version: '11', tables: { ...MESSAGING_TABLES, ...MESSAGING_ATTACHMENT_TABLES, ...MESSAGING_JOB_TABLES, ...MESSAGING_REVIEW_TABLES, ...MESSAGING_NOTIFICATION_TABLES,
-    messaging_members: { ...MESSAGING_TABLES.messaging_members!, relationship_epoch: 'TEXT' },
+  name: 'zero-messaging', version: '14', tables: { ...MESSAGING_TABLES, ...MESSAGING_READ_SHARING_TABLES, ...MESSAGING_ATTACHMENT_TABLES, ...MESSAGING_JOB_TABLES, ...MESSAGING_REVIEW_TABLES, ...MESSAGING_NOTIFICATION_TABLES,
+    messaging_members: { ...MESSAGING_TABLES.messaging_members!, relationship_epoch: 'TEXT', history_generation: 'INTEGER NOT NULL DEFAULT 0', has_voluntary_history: 'INTEGER NOT NULL DEFAULT 0' },
+    messaging_messages: { ...MESSAGING_TABLES.messaging_messages!, edit_conversation_revision: 'INTEGER NOT NULL DEFAULT 0' },
+    messaging_history_periods: { id: 'TEXT PRIMARY KEY', scope_id: 'TEXT NOT NULL', participant_id: 'TEXT NOT NULL', member_id: 'TEXT NOT NULL', conversation_id: 'TEXT NOT NULL',
+      history_generation: 'INTEGER NOT NULL', history_from: 'INTEGER NOT NULL', history_through: 'INTEGER NOT NULL', title: 'TEXT NOT NULL', left_at: 'INTEGER NOT NULL', leave_revision: 'INTEGER NOT NULL' },
     messaging_visitor_budgets: { id: 'TEXT PRIMARY KEY', scope_id: 'TEXT NOT NULL', entry_id: 'TEXT NOT NULL', visitor_count: 'INTEGER NOT NULL' },
     messaging_sessions: { ...MESSAGING_TABLES.messaging_sessions!, entry_id: 'TEXT', policy_hash: 'TEXT', write_window: 'INTEGER NOT NULL DEFAULT 0', write_count: 'INTEGER NOT NULL DEFAULT 0', message_count: 'INTEGER NOT NULL DEFAULT 0' },
     messaging_attachments: { ...MESSAGING_TABLES.messaging_attachments!, owner_kind: "TEXT NOT NULL DEFAULT 'user'" },
@@ -127,7 +134,24 @@ export const messagingRealm = defineDatabaseRealm({
   } }, { version: '011', description: 'Per-admission history boundaries for application-managed memberships', safety: 'safe', up(database) {
     database.run('ALTER TABLE messaging_members ADD COLUMN relationship_epoch TEXT');
     database.run('ALTER TABLE messaging_conversations ADD COLUMN relationship_epoch TEXT');
-  } }],
+  } }, { version: '012', description: 'Canonical ordinary group rosters and indexed exact group reuse', safety: 'safe', up(database) {
+    // Retained groups used join order. Preserve their identities, grants, titles, revisions and history.
+    database.run(`UPDATE messaging_conversations SET members_json=(
+      SELECT json_group_array(value ORDER BY value COLLATE BINARY) FROM json_each(messaging_conversations.members_json)
+    ) WHERE kind='group' AND managed_group_id IS NULL`);
+    database.run(`CREATE INDEX messaging_group_roster ON messaging_conversations(scope_id,members_json,created_at,id)
+      WHERE kind='group' AND archived=0 AND managed_group_id IS NULL`);
+  } }, { version: '013', description: 'Retain bounded ordinary group membership periods after voluntary departures', safety: 'safe', up(database) {
+    // Previously inactive rows have no reliable exit reason or upper bound. Never infer a grant.
+    database.run('ALTER TABLE messaging_members ADD COLUMN history_generation INTEGER NOT NULL DEFAULT 0');
+    database.run('ALTER TABLE messaging_members ADD COLUMN has_voluntary_history INTEGER NOT NULL DEFAULT 0');
+    database.run('ALTER TABLE messaging_messages ADD COLUMN edit_conversation_revision INTEGER NOT NULL DEFAULT 0');
+    database.run(`CREATE TABLE messaging_history_periods (
+      id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, participant_id TEXT NOT NULL, member_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+      history_generation INTEGER NOT NULL, history_from INTEGER NOT NULL, history_through INTEGER NOT NULL, title TEXT NOT NULL,
+      left_at INTEGER NOT NULL, leave_revision INTEGER NOT NULL)`);
+    database.run('CREATE INDEX messaging_history_page ON messaging_history_periods(scope_id,participant_id,left_at DESC,id DESC)');
+  } }, MESSAGING_READ_SHARING_MIGRATION],
   commands: withMessagingCommitHints(withMessagingVisitorGuards({
     'messaging.visitor.create': createMessagingVisitor, 'messaging.visitor.revoke': revokeMessagingVisitor,
     'messaging.owner.bind': (context, input) => messagingCommand(context, () => {
@@ -138,6 +162,7 @@ export const messagingRealm = defineDatabaseRealm({
     'messaging.conversation.create': createMessagingConversation, 'messaging.conversation.change': changeMessagingConversation,
     'messaging.assistant.open': openMessagingAssistant,
     'messaging.group.reconcile': reconcileMessagingGroup,
+    'messaging.conversation.set-read-sharing': setMessagingReadSharing,
     'messaging.conversation.read': markMessagingRead, 'messaging.conversation.owner': ownMessagingConversation,
     'messaging.contact': changeMessagingContact, 'messaging.message.send': sendMessagingMessage,
     'messaging.support.open': openMessagingSupport, 'messaging.support.claim': claimMessagingSupport,
@@ -152,6 +177,10 @@ export const messagingRealm = defineDatabaseRealm({
   })),
   // Session resolution is a closed server transport query, never general Sync.
   queries: { 'messaging.visitor.session': query(readMessagingVisitor), 'messaging.assistant.route': query(readMessagingAssistantRoute),
+    'messaging.group.match': query(readMatchingGroup),
+    'messaging.history.periods': query(listMessagingHistoryPeriods), 'messaging.history.messages': query(listMessagingHistoryMessages),
+    'messaging.conversation.read-sharing': query(readMessagingReadSharing),
+    'messaging.conversation.read-time': query(readMessagingReadTime),
     'messaging.conversation': query(readMessagingConversation), 'messaging.conversations': query(listMessagingConversations), 'messaging.message': query(readMessagingMessage), 'messaging.messages': query(listMessagingMessages), 'messaging.contacts': query(listMessagingContacts), 'messaging.support.queue': query(listMessagingSupportQueue), 'messaging.receipt': query(readMessagingReceipt), 'messaging.typing': query(readMessagingTypingMembership),
     'messaging.attachment': query(readMessagingAttachment), 'messaging.attachments.pending': query(pendingMessagingAttachments),
     'messaging.jobs.pending': query(pendingMessagingJobs), 'messaging.job.context': query(readMessagingJobContext),

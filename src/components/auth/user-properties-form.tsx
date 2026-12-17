@@ -82,7 +82,7 @@ export function UserPropertiesForm({
   if (fields.length === 0) return <>{emptyState}</>;
 
   return (
-    <form data-slot="user-properties-form" onSubmit={handleSubmit} className={cn('space-y-4', className)} aria-busy={submitting}>
+    <form data-zero-auth-form data-slot="user-properties-form" onSubmit={handleSubmit} className={cn('space-y-4', className)} aria-busy={submitting}>
       <AuthHeader title={title} description={description} />
       <div className="grid gap-4 sm:grid-cols-2">
         {fields.map((field) => (

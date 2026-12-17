@@ -39,13 +39,13 @@ export function AppShellHeader({
   const themeToggleConfig = resolveThemeToggleConfig(themeToggle);
 
   return (
-    <header
+    <header data-slot="app-shell-header"
       className={cn(
         'flex h-16 shrink-0 items-center gap-2 transition-[width,height] ease-linear group-has-[[data-collapsible=icon]]/sidebar-wrapper:h-12',
         className,
       )}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2 px-4">
+      <div data-slot="app-shell-heading" className="flex min-w-0 flex-1 items-center gap-2 px-4">
         {showSidebarTrigger ? (
           <>
             <SidebarTrigger className="-ml-1" />
@@ -72,7 +72,7 @@ export function AppShellHeader({
       </div>
 
       {themeToggleConfig || actions || trailing ? (
-        <div className="flex shrink-0 items-center gap-2 px-4">
+        <div data-slot="app-shell-actions" className="flex shrink-0 items-center gap-2 px-4">
           {actions}
           {themeToggleConfig ? <ThemeTogglerButton {...themeToggleConfig} /> : null}
           {trailing}

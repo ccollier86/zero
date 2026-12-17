@@ -5,6 +5,8 @@ import type { FetchInit } from './sdk';
 import { assertMessagingConversation, assertMessagingMessage, assertMessagingPage, assertMessagingCapabilities, assertMessagingDirectoryEntry, assertMessagingReceipt,
   assertMessagingContact, assertMessagingReadPosition, assertMessagingRemoved, assertMessagingUnblocked, assertMessagingSupportQueueItem, assertMessagingAssistant, assertMessagingPerson, assertMessagingSupportInbox } from './messaging-response';
 import { watchMessagingProjection } from './messaging-watch';
+import { assertMessagingReadSharing, assertMessagingReadTime } from './messaging-response';
+import { assertMessagingHistoryPeriods, assertMessagingHistoryMessages } from './messaging-response';
 import { createMessagingAttachmentClient, type MessagingBinaryTransport } from './messaging-attachment-client';
 import { assertMessagingReviewItem, assertMessagingReviewDetail, assertMessagingReviewResolution } from './messaging-review-response';
 export function messagingQueryString(input: object = {}): string {
@@ -23,6 +25,7 @@ export function createMessagingClient(fetch: <T>(path: string, init?: FetchInit)
     return call(path, method, body, options.signal, options.requestId, validate);
   };
   const thread = (id: string) => '/conversations/' + encodeURIComponent(id), msg = (id: string, messageId: string) => thread(id) + '/messages/' + encodeURIComponent(messageId);
+  const periods = '/history-periods', periodMessages = (id: string) => periods + '/' + encodeURIComponent(id) + '/messages';
   return Object.freeze<MessagingClient>({
     assistants: Object.freeze<MessagingClient['assistants']>({
       list: opts => call('/assistants', 'GET', undefined, opts?.signal, undefined, value => assertMessagingPage(value, assertMessagingAssistant, 32)),
@@ -38,6 +41,14 @@ export function createMessagingClient(fetch: <T>(path: string, init?: FetchInit)
     attachments: createMessagingAttachmentClient(call, raw, () => boundary.signal),
     capabilities: () => call('/config', 'GET', undefined, undefined, undefined, assertMessagingCapabilities), directory: (query = {}, opts) => call('/directory' + messagingQueryString(query), 'GET', undefined, opts?.signal, undefined, value => assertMessagingPage(value, assertMessagingDirectoryEntry, 50)),
     receipt: (id, opts) => call('/receipts/' + encodeURIComponent(id), 'GET', undefined, opts?.signal, undefined, assertMessagingReceipt),
+    historyPeriods: Object.freeze<MessagingClient['historyPeriods']>({
+      list: (query = {}, opts) => call(periods + messagingQueryString(query), 'GET', undefined, opts?.signal, undefined, assertMessagingHistoryPeriods),
+      messages: (id, query = {}, opts) => call(periodMessages(id) + messagingQueryString(query), 'GET', undefined, opts?.signal, undefined, assertMessagingHistoryMessages),
+    }),
+    watchHistoryPeriods: (listener, options = {}) => watchMessagingProjection((path, signal) => fetch<Response>(MESSAGING_API + path, { signal, json: false }),
+      periods + '/live' + messagingQueryString(options.query), boundary.signal, listener, assertMessagingHistoryPeriods, options),
+    watchHistoryMessages: (id, listener, options = {}) => watchMessagingProjection((path, signal) => fetch<Response>(MESSAGING_API + path, { signal, json: false }),
+      periodMessages(id) + '/live' + messagingQueryString(options.query), boundary.signal, listener, assertMessagingHistoryMessages, options),
     conversations: Object.freeze<MessagingClient['conversations']>({
       list: (query = {}, opts) => call('/conversations' + messagingQueryString(query), 'GET', undefined, opts?.signal, undefined, value => assertMessagingPage(value, assertMessagingConversation, 25)),
       get: (id, opts) => call(thread(id), 'GET', undefined, opts?.signal, undefined, assertMessagingConversation),
@@ -49,6 +60,9 @@ export function createMessagingClient(fetch: <T>(path: string, init?: FetchInit)
       transferOwnership: (id, expectedRevision, userId, opts) => mutate(thread(id) + '/transfer', 'POST', { expectedRevision, userId }, opts, assertMessagingConversation),
       removeParticipant: (id, expectedRevision, userId, opts) => mutate(thread(id) + '/remove', 'POST', { expectedRevision, userId }, opts, assertMessagingRemoved),
       markRead: (id, throughSequence, opts) => mutate(thread(id) + '/read', 'POST', { throughSequence }, opts, assertMessagingReadPosition),
+      readSharing: (id, opts) => call(thread(id) + '/read-sharing', 'GET', undefined, opts?.signal, undefined, assertMessagingReadSharing),
+      setReadSharing: (id, enabled, expectedRevision, opts) => mutate(thread(id) + '/read-sharing', 'POST', { enabled, expectedRevision }, opts, assertMessagingReadSharing),
+      readTime: (id, messageId, opts) => call(msg(id, messageId) + '/read-time', 'GET', undefined, opts?.signal, undefined, assertMessagingReadTime),
       takeover: (id, expectedEpoch, opts) => mutate(thread(id) + '/takeover', 'POST', { expectedEpoch }, opts, assertMessagingConversation),
       handBack: (id, expectedEpoch, owner, opts) => mutate(thread(id) + '/hand-back', 'POST', { expectedEpoch, owner }, opts, assertMessagingConversation),
     }),

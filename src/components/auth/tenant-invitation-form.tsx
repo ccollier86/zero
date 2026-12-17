@@ -234,7 +234,7 @@ function TenantInvitationFormScope({
         </p>
       )}
       {inspection.account === 'create' ? (
-        <form className="space-y-3" aria-busy={submitting} onSubmit={(event) => {
+        <form data-zero-auth-form className="space-y-3" aria-busy={submitting} onSubmit={(event) => {
           event.preventDefault();
           void accept({
             token,

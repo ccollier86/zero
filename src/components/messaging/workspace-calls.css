@@ -1,0 +1,20 @@
+/* Keep call status legible beside the header's existing controls and touch targets. */
+.zero-messaging-call-status {
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: var(--radius);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: var(--zero-type-caption-size, .75rem);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.zero-messaging-call-status[data-call-status="ongoing"] {
+  color: var(--foreground);
+  font-weight: 500;
+}
+@container conversation (max-width: 34rem) {
+  .zero-messaging-call-status { flex: 1 1 8rem; text-align: center }
+}

@@ -15,7 +15,12 @@ applies_to: ["2.6.0 source with the messaging presentation and typing exports"]
 
 The [conversation timeline](./workspace.md#conversation-timeline) documents
 the local day labels, sent details, phone layout and optional participant
-actions in source after 2.14.1.
+actions in source after 2.14.1. See also [search and navigation](./workspace.md#finding-messages-and-returning-to-the-latest),
+[private media](./workspace.md#sharing-and-voice-notes),
+[group reuse](./workspace.md#starting-a-separate-group),
+[past groups](./workspace.md#past-groups),
+[read times](./workspace.md#sharing-read-times) and
+[app-provided call information](./workspace.md#audio-and-video-call-integrations).
 
 [Frontend index](../index.md) · [Full integration plan](../../backend/messaging/index.md)
 

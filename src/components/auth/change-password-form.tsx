@@ -109,7 +109,7 @@ export function ChangePasswordForm({ onSuccess, className, modalContext, formId 
   }
 
   return (
-    <form id={formId} onSubmit={handleSubmit} className={cn('space-y-3', className)} aria-busy={submitting}>
+    <form data-zero-auth-form id={formId} onSubmit={handleSubmit} className={cn('space-y-3', className)} aria-busy={submitting}>
       {!modalContext && <AuthHeader title="Change password" description="Update the password for the signed-in account" />}
 
       <div className="space-y-3">

@@ -40,22 +40,22 @@ function AuthLayout({
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className={cn('relative min-h-screen overflow-hidden bg-background text-foreground', className)}>
+      <div data-zero-auth-layout className={cn('relative min-w-0 bg-background text-foreground', className)}>
         <AuthBackground variant={background} />
 
         <motion.div
           data-zero-auth-shell
-          className="relative mx-auto flex min-h-screen w-full max-w-md flex-col justify-center px-4 py-10 sm:px-6"
+          className="relative mx-auto flex w-full min-w-0 max-w-md flex-col justify-center"
           initial={reduceMotion ? false : authShellInitial}
           animate={reduceMotion ? undefined : authShellAnimate}
           transition={reduceMotion ? { duration: 0 } : authShellTransition}
         >
-          <div className="mb-6 flex justify-center">
+          <div data-zero-auth-brand className="mb-6 flex min-w-0 justify-center">
             {image ?? <AuthBrand appName={displayName} gradient={gradient} logo={logo} />}
           </div>
 
-          <Card className="w-full border-border/80 bg-card/90 shadow-2xl shadow-black/10 backdrop-blur-xl dark:shadow-black/35">
-            <CardContent className="px-6 py-6 sm:px-7 sm:py-7">
+          <Card className="w-full min-w-0 border-border/80 bg-card/90 shadow-2xl shadow-black/10 backdrop-blur-xl dark:shadow-black/35">
+            <CardContent className="min-w-0">
               {children}
             </CardContent>
           </Card>
@@ -99,9 +99,9 @@ function AuthBrand({
   size?: 'md' | 'lg';
 }) {
   return (
-    <div className="flex flex-col items-center gap-3 text-center">
+    <div data-zero-auth-identity className="flex min-w-0 flex-col items-center gap-3 text-center">
       {logo ? (
-        <div className="flex-shrink-0">{logo}</div>
+        <div className="max-w-full shrink-0">{logo}</div>
       ) : (
         <div className="flex size-12 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-lg shadow-primary/20">
           <span className="text-base font-bold">{appName.slice(0, 1).toUpperCase()}</span>

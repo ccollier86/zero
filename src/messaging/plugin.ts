@@ -19,6 +19,20 @@ export function createMessagingPlugin(config: MessagingPluginConfig) {
   const mutation = (request: Request) => ({ requestId: messagingId(request.headers.get('Idempotency-Key')), signal: request.signal });
   const context = (auth: Parameters<typeof currentMessagingRequest>[1], request: Request) => currentMessagingRequest(config, auth, request);
   const read = (auth: Parameters<typeof currentMessagingRequest>[1], request: Request) => context(auth, request).facade;
+  /** Recheck the exact closed period on actor invalidations. Never subscribe to a former group's live timeline. */
+  const history = async (auth: Parameters<typeof currentMessagingRequest>[1], request: Request, live: boolean, periodId?: string) => {
+    const captured = context(auth, request), options = { signal: request.signal };
+    const query = readMessagingQuery(request, periodId === undefined ? ['after', 'limit'] : ['before', 'limit', 'search']);
+    const load = (facade: typeof captured.facade) => periodId === undefined
+      ? facade.historyPeriods.list(query, options)
+      : facade.historyPeriods.messages(periodId, query, options);
+    if (!live) return load(captured.facade);
+    await load(captured.facade);
+    const projection = captured.service.projectionForAuthority(captured.authority);
+    return new Response(messagingProjectionStream(captured.service.runtime, captured.authority.scope,
+      () => load(projection), request.signal, { actorId: captured.authority.access.requireUser().userId }),
+    { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' } });
+  };
   const noQuery = (request: Request) => { readMessagingQuery(request, []); };
   return new Elysia({ name: 'zero-messaging', prefix: MESSAGING_API })
     .use(createAuthMiddleware(config.getTokenService, config.authorization))
@@ -36,6 +50,10 @@ export function createMessagingPlugin(config: MessagingPluginConfig) {
     .get('/assistants', ({ access, request }) => { noQuery(request); return read(access.requireUser(), request).assistants.list({ signal: request.signal }); })
     .post('/assistants/:id/conversations', async ({ access, params, request }) => { const user = access.requireUser(), options = mutation(request); noQuery(request); return read(user, request).assistants.open(params.id, await readMessagingBody(request) as never, options); }, { parse: 'none' })
     .get('/receipts/:id', ({ access, params, request }) => { noQuery(request); return read(access.requireUser(), request).receipt(params.id, { signal: request.signal }); })
+    .get('/history-periods', ({ access, request }) => history(access.requireUser(), request, false))
+    .get('/history-periods/live', ({ access, request }) => history(access.requireUser(), request, true))
+    .get('/history-periods/:periodId/messages', ({ access, params, request }) => history(access.requireUser(), request, false, params.periodId))
+    .get('/history-periods/:periodId/messages/live', ({ access, params, request }) => history(access.requireUser(), request, true, params.periodId))
     .get('/conversations', ({ access, request }) => read(access.requireUser(), request).conversations.list(readMessagingQuery(request, ['after', 'limit', 'archived']) as ConversationQuery, { signal: request.signal }))
     .get('/conversations/live', async ({ access, request }) => {
       const captured = context(access.requireUser(), request), query = readMessagingQuery(request, ['after', 'limit', 'archived']) as ConversationQuery;
@@ -44,6 +62,20 @@ export function createMessagingPlugin(config: MessagingPluginConfig) {
       return new Response(messagingProjectionStream(captured.service.runtime, captured.authority.scope, () => projection.conversations.list(query, { signal: request.signal }), request.signal, { actorId: captured.authority.access.requireUser().userId }), { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' } });
     })
     .get('/conversations/:conversationId', ({ access, params, request }) => { noQuery(request); return read(access.requireUser(), request).conversations.get(params.conversationId, { signal: request.signal }); })
+    .get('/conversations/:conversationId/read-sharing', ({ access, params, request }) => {
+      noQuery(request);
+      return read(access.requireUser(), request).conversations.readSharing(params.conversationId, { signal: request.signal });
+    })
+    .post('/conversations/:conversationId/read-sharing', async ({ access, params, request }) => {
+      const user = access.requireUser(), options = mutation(request);
+      noQuery(request);
+      const r = messagingRecord(await readMessagingBody(request), ['enabled', 'expectedRevision']);
+      return read(user, request).conversations.setReadSharing(params.conversationId, r.enabled as boolean, messagingInteger(r.expectedRevision, 0), options);
+    }, { parse: 'none' })
+    .get('/conversations/:conversationId/messages/:messageId/read-time', ({ access, params, request }) => {
+      noQuery(request);
+      return read(access.requireUser(), request).conversations.readTime(params.conversationId, params.messageId, { signal: request.signal });
+    })
     .get('/conversations/:conversationId/people', ({ access, params, request }) => { noQuery(request); return read(access.requireUser(), request).conversations.people(params.conversationId, { signal: request.signal }); })
     .get('/conversations/:conversationId/people/live', async ({ access, params, request }) => {
       noQuery(request); const captured = context(access.requireUser(), request), id = messagingId(params.conversationId);

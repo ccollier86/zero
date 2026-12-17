@@ -4,6 +4,10 @@ import type { MessagingAttachmentsApi } from './attachment-contracts';
 import type { UserAvatarPresentation } from '../auth/auth-user-avatar-types';
 export interface MessagingMutationOptions { readonly requestId: string; readonly signal?: AbortSignal }
 export interface MessagingReadOptions { readonly signal?: AbortSignal }
+/** A private per-direct-conversation preference. Revision belongs to the requesting member only. */
+export interface MessagingReadSharing { readonly enabled: boolean; readonly mutual: boolean; readonly revision: number }
+/** Server time of the first retained peer acknowledgment, or null when no evidence may be shown. */
+export interface MessagingReadTime { readonly readAt: number | null }
 export type ConversationKind = 'direct' | 'group' | 'support' | 'assistant';
 export type ConversationRole = 'owner' | 'member' | 'staff' | 'customer';
 export type ConversationOwner = 'triage' | 'human' | 'assistant';
@@ -45,11 +49,27 @@ export interface MessagingPage<T> { readonly items: readonly T[]; readonly hasMo
   /** Authorized history grant; revision orders stale responses without using a wall clock. Other/legacy pages omit it. */
   readonly history?: { readonly from: number; readonly revision: number; readonly visibility: 'conversation' | 'staff' } }
 export interface MessageHistoryQuery { readonly before?: number; readonly after?: number; readonly limit?: number; readonly search?: string }
+/** A single completed voluntary membership of an ordinary group. Bounds are inclusive. */
+export interface MessagingHistoryPeriod {
+  readonly id: string;
+  readonly title: string;
+  readonly leftAt: number;
+  readonly from: number;
+  readonly through: number;
+}
+/** No live reactions. Entries changed after departure are content-free tombstones. */
+export type MessagingHistoryMessage = Omit<DurableMessage, 'reactions'>;
+export interface MessagingHistoryPeriodQuery { readonly after?: string; readonly limit?: number }
+export type MessagingHistoryMessageQuery = Pick<MessageHistoryQuery, 'before' | 'limit' | 'search'>;
 export interface ConversationQuery { readonly after?: string; readonly limit?: number; readonly archived?: boolean }
 /** Content-free staff discovery. A queue row is not permission to fetch a transcript. */
 export interface MessagingSupportQueueQuery { readonly after?: string; readonly limit?: number; readonly owner?: ConversationOwner; readonly inboxId?: string }
 export interface MessagingSupportQueueItem { readonly id: string; readonly owner: ConversationOwner; readonly ownerEpoch: number; readonly createdAt: number; readonly inboxId?: string | null }
 export interface MessagingCapabilities { readonly enabled: boolean; readonly directory: 'everyone' | 'contacts'; readonly canSupport: boolean; readonly maxMessageLength: number; readonly maxParticipants: number; readonly maxUploadBytes: number;
+  /** Discovery only. Direct participants must independently consent for each conversation. */
+  readonly readSharing?: boolean;
+  /** Discovery only. Each past membership is authorized independently on the server. */
+  readonly historyPeriods?: boolean;
   /** Configuration/capability, not a provider-delivery or current network-health claim. */
   readonly assistant?: boolean; readonly notifications?: boolean; readonly support?: boolean; readonly supportAssistant?: boolean;
   /** Server-derived member restriction, not a client-selected role. Old servers may omit it. */
@@ -73,17 +93,29 @@ export interface MessagingApi {
   capabilities(): Promise<MessagingCapabilities>;
   directory(query?: { readonly after?: string; readonly limit?: number; readonly search?: string }, options?: MessagingReadOptions): Promise<MessagingPage<MessagingDirectoryEntry>>;
   receipt(requestId: string, options?: MessagingReadOptions): Promise<MessagingReceipt | null>;
+  readonly historyPeriods: {
+    list(query?: MessagingHistoryPeriodQuery, options?: MessagingReadOptions): Promise<MessagingPage<MessagingHistoryPeriod>>;
+    messages(periodId: string, query?: MessagingHistoryMessageQuery, options?: MessagingReadOptions): Promise<MessagingPage<MessagingHistoryMessage>>;
+  };
   conversations: {
     list(query?: ConversationQuery, options?: MessagingReadOptions): Promise<MessagingPage<ConversationRecord>>;
     get(id: string, options?: MessagingReadOptions): Promise<ConversationRecord>;
     people(id: string, options?: MessagingReadOptions): Promise<MessagingPage<MessagingPerson>>;
-    create(input: { readonly kind?: 'direct' | 'group'; readonly title?: string; readonly userIds: readonly string[] }, options: MessagingMutationOptions): Promise<ConversationRecord>;
+    create(input: { readonly kind?: 'direct' | 'group'; readonly title?: string; readonly userIds: readonly string[];
+      /** Open the oldest active ordinary group with exactly these users and the caller, or create one. The title only applies to a new group. */
+      readonly reuseMatchingGroup?: boolean }, options: MessagingMutationOptions): Promise<ConversationRecord>;
     rename(id: string, expectedRevision: number, title: string, options: MessagingMutationOptions): Promise<ConversationRecord>;
     archive(id: string, expectedRevision: number, archived: boolean, options: MessagingMutationOptions): Promise<ConversationRecord>;
     addParticipant(id: string, expectedRevision: number, userId: string, options: MessagingMutationOptions): Promise<ConversationRecord>;
     transferOwnership(id: string, expectedRevision: number, userId: string, options: MessagingMutationOptions): Promise<ConversationRecord>;
     removeParticipant(id: string, expectedRevision: number, participantId: string, options: MessagingMutationOptions): Promise<{ readonly removed: true }>;
     markRead(id: string, throughSequence: number, options: MessagingMutationOptions): Promise<{ readonly throughSequence: number; readonly unreadCount: number }>;
+    /** Read only your preference and whether both current direct participants have opted in. */
+    readSharing(id: string, options?: MessagingReadOptions): Promise<MessagingReadSharing>;
+    /** Apply your explicit choice if your current preference revision still matches. */
+    setReadSharing(id: string, enabled: boolean, expectedRevision: number, options: MessagingMutationOptions): Promise<MessagingReadSharing>;
+    /** Request evidence for an individual message you sent in this direct conversation. */
+    readTime(id: string, messageId: string, options?: MessagingReadOptions): Promise<MessagingReadTime>;
     takeover(id: string, expectedEpoch: number, options: MessagingMutationOptions): Promise<ConversationRecord>;
     handBack(id: string, expectedEpoch: number, owner: 'assistant' | 'triage', options: MessagingMutationOptions): Promise<ConversationRecord>;
   };

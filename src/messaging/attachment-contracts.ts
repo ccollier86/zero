@@ -12,9 +12,13 @@ export interface MessagingAttachment {
   readonly state: 'allocated' | 'ready' | 'removing' | 'removed'; readonly createdAt: number; readonly expiresAt: number;
   readonly messageId: string | null;
 }
+export interface MessagingAttachmentReadOptions extends MessagingReadOptions {
+  /** Request this specific admitted past period. No fallback to a live membership on denial. */
+  readonly historyPeriodId?: string;
+}
 export interface MessagingAttachmentsApi {
   allocate(conversationId: string, input: MessagingAttachmentInput, options: MessagingMutationOptions): Promise<MessagingAttachment>;
-  get(conversationId: string, id: string, options?: MessagingReadOptions): Promise<MessagingAttachment>;
+  get(conversationId: string, id: string, options?: MessagingAttachmentReadOptions): Promise<MessagingAttachment>;
   /** First accepted bytes win. Reconcile or retry the same allocation, never silently replace its content. */
   upload(conversationId: string, id: string, body: Blob | Uint8Array | ReadableStream<Uint8Array>, options: MessagingMutationOptions): Promise<MessagingAttachment>;
   /** Only unattached stages can be removed; accepted-message attachments are not mutable staging files. */
@@ -22,8 +26,8 @@ export interface MessagingAttachmentsApi {
 }
 export interface MessagingAttachmentDownload { readonly attachment: MessagingAttachment; readonly stream: ReadableStream<Uint8Array> }
 export interface ServerMessagingAttachmentsApi extends MessagingAttachmentsApi {
-  open(conversationId: string, id: string, options?: MessagingReadOptions): Promise<MessagingAttachmentDownload>;
+  open(conversationId: string, id: string, options?: MessagingAttachmentReadOptions): Promise<MessagingAttachmentDownload>;
 }
 export interface BrowserMessagingAttachmentsApi extends MessagingAttachmentsApi {
-  download(conversationId: string, id: string, options?: MessagingReadOptions): Promise<Blob>;
+  download(conversationId: string, id: string, options?: MessagingAttachmentReadOptions): Promise<Blob>;
 }

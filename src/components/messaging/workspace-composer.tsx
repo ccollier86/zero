@@ -1,4 +1,5 @@
 'use client';
+/** Adapt public and staff drafts to the composer without sharing activity or private uploads. */
 import { useEffect } from 'react';
 import { useClientMaybe } from '../../frontend/client/client-context';
 import type { InternalClient } from '../../frontend/client/sdk';
@@ -6,11 +7,12 @@ import { useMessagingTyping } from './use-messaging-typing';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import type { MessagingWorkspaceState } from './workspace-state';
 import type { MessagingParticipant } from '../../messaging/presentation';
-import { MessagingComposer, type MessagingComposerProps } from './messaging-composer';
+import type { MessagingComposerProps } from './messaging-composer';
+import { VoiceComposer } from './voice-composer';
 import { ConversationTypingIndicator } from './conversation-activity';
 import { Button } from '../ui/button';
 import type { MessagingWorkspaceTyping } from './use-support-typing';
-interface Props { controller: MessagingWorkspaceController; state: MessagingWorkspaceState; visibility: 'conversation' | 'staff'; disabled: boolean; publish: boolean; nativeTyping?: boolean; externalTyping?: MessagingWorkspaceTyping; participantFor(id: string): MessagingParticipant }
+interface Props { controller: MessagingWorkspaceController; state: MessagingWorkspaceState; visibility: 'conversation' | 'staff'; disabled: boolean; active: boolean; publish: boolean; nativeTyping?: boolean; externalTyping?: MessagingWorkspaceTyping; participantFor(id: string): MessagingParticipant }
 export function WorkspaceComposer(props: Props) {
   const client = useClientMaybe() as InternalClient | null;
   if (props.externalTyping) return <ExternalComposer {...props} typing={props.externalTyping} />;
@@ -39,7 +41,8 @@ function NativeComposer(props: Props) {
     {typing.error && <p className="zero-messaging-workspace-notice" role="status">Typing is unavailable. Message sending has its own authorization.<Button size="xs" variant="ghost" onClick={() => { typing.resetError(); }}>Retry typing connection</Button></p>}
     <ComposerBody {...props} typing={typing} /></>;
 }
-function ComposerBody({ controller, state, visibility, disabled, typing }: Props & { typing?: Pick<MessagingWorkspaceTyping, 'onTextChange' | 'clearTyping' | 'onCompositionStart' | 'onCompositionEnd'> }) {
+/** Bind commands to the current conversation and visibility, even if a picker returns late. */
+function ComposerBody({ controller, state, visibility, disabled, active, typing }: Props & { typing?: Pick<MessagingWorkspaceTyping, 'onTextChange' | 'clearTyping' | 'onCompositionStart' | 'onCompositionEnd'> }) {
   const pending = state.draft.phase === 'sending' || state.draft.phase === 'unknown';
   const safe = (work: Promise<unknown>) => { void work.catch(() => {}); };
   const composer: MessagingComposerProps = { value: state.draft.text, onChange: text => controller.edit(text, state.selectedId, visibility),
@@ -55,7 +58,12 @@ function ComposerBody({ controller, state, visibility, disabled, typing }: Props
       <Button size="sm" variant="ghost" onClick={() => safe(controller.send(true, visibility, state.selectedId))}>Retry same message</Button></div>}
     {state.uploads.some(file => file.state === 'failed') && <div className="zero-messaging-workspace-tools">{state.uploads.filter(file => file.state === 'failed').map(file =>
       <Button key={file.id} size="xs" variant="outline" disabled={pending} onClick={() => safe(controller.retryFile(file.id))}>Retry {file.name}</Button>)}</div>}
-    <MessagingComposer {...composer} />
+    <VoiceComposer composer={composer} active={active} maxBytes={state.capabilities?.maxUploadBytes ?? 0}
+      stage={file => {
+        const before = controller.getSnapshot().uploads.length;
+        controller.addFiles([file], visibility, state.selectedId);
+        return controller.getSnapshot().uploads.length > before;
+      }} />
     <p className="zero-messaging-workspace-hint">Up to 10 supported files · {Math.floor((state.capabilities?.maxUploadBytes ?? 0) / 1024 / 1024)} MiB per file. Uploads use private conversation storage.</p>
   </>;
 }

@@ -6,6 +6,12 @@ import { messagingRealm } from '../realm';
 const tables = Object.fromEntries(Object.entries(messagingRealm.tables).map(([name, columns]) => [name, { ...columns }]));
 delete tables.messaging_members!.relationship_epoch;
 delete tables.messaging_conversations!.relationship_epoch;
+delete tables.messaging_members!.history_generation;
+delete tables.messaging_members!.has_voluntary_history;
+delete tables.messaging_messages!.edit_conversation_revision;
+delete tables.messaging_history_periods;
+delete tables.messaging_read_sharing;
+delete tables.messaging_read_events;
 export const prePortalMessagingRealm = defineDatabaseRealm({
   name: messagingRealm.name, version: '9', tables,
   migrations: messagingRealm.migrations.filter(value => value.version <= '009'),

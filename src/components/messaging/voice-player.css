@@ -1,0 +1,139 @@
+/* Compact voice-note controls inherit the workspace palette in either bubble direction. */
+.zero-voice {
+  --voice-ink: var(--primary);
+  --voice-disc: var(--primary-foreground);
+  --voice-quiet: color-mix(in oklab, currentColor 34%, transparent);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2, .5rem);
+  box-sizing: border-box;
+  width: 17.5rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: .375rem .5rem;
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--muted) 55%, var(--card));
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+.zero-messaging-message[data-own] .zero-voice {
+  --voice-ink: var(--primary-foreground);
+  --voice-disc: var(--primary);
+  color: var(--primary-foreground);
+  background: var(--primary);
+  border-color: transparent;
+}
+.zero-voice > button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.375rem;
+  height: 2.375rem;
+  border-radius: 50%;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  background: var(--voice-ink);
+  color: var(--voice-disc);
+}
+.zero-voice-play svg { width: 1.125rem; height: 1.125rem; fill: currentColor }
+.zero-voice > .zero-voice-download {
+  color: inherit;
+  background: transparent;
+  width: 2.125rem;
+}
+.zero-voice > button:focus-visible,
+.zero-voice input:focus-visible {
+  outline: 2px solid var(--voice-ink);
+  outline-offset: 2px;
+}
+@media (hover:hover) {
+  .zero-voice-play:hover { filter: brightness(.92) }
+  .zero-voice-download:hover { background: color-mix(in oklab, currentColor 10%, transparent) }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .zero-voice > button { transition: transform var(--zero-theme-duration-fast, 160ms) ease }
+  .zero-voice > button:active { transform: scale(.95) }
+}
+@media (prefers-reduced-motion:reduce) {
+  .zero-voice > button { transition: none }
+}
+.zero-voice-body {
+  position: relative;
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: .125rem;
+  color: var(--voice-ink);
+}
+.zero-voice-track {
+  height: 1.5rem;
+  margin-inline: .25rem;
+  display: flex;
+  align-items: center;
+}
+.zero-voice-track:empty::before {
+  content: "";
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(to right, currentColor var(--voice-progress), var(--voice-quiet) var(--voice-progress));
+}
+.zero-voice-track .zero-blog-player-waveform,
+.zero-voice-track .zero-blog-player-waveform > svg {
+  display: block;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+}
+.zero-voice-track .zero-blog-player-waveform rect {
+  rx: .95px;
+  ry: 7px;
+  fill: var(--voice-quiet);
+}
+.zero-voice-track .zero-blog-player-waveform rect[data-played] { fill: currentColor }
+.zero-voice input.zero-blog-player-progress {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0 0 1rem;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  border-radius: var(--radius-sm, 4px);
+  background: transparent;
+  color: inherit;
+  appearance: none;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.zero-voice input:disabled { visibility: hidden }
+.zero-voice input::-webkit-slider-thumb {
+  appearance: none;
+  width: .5625rem;
+  height: .5625rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+.zero-voice input::-moz-range-thumb {
+  width: .5625rem;
+  height: .5625rem;
+  border: 0;
+  border-radius: 50%;
+  background: currentColor;
+}
+.zero-voice-time {
+  margin-inline-start: .25rem;
+  line-height: .875rem;
+  font-size: .6875rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+@media (forced-colors:active) {
+  .zero-voice input.zero-blog-player-progress { appearance: auto }
+  .zero-voice-track { visibility: hidden }
+}

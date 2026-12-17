@@ -51,7 +51,7 @@ import { MessagingWorkspace } from '@zero/framework/messaging';
 // height and min-height: 0 so the transcript, not the document, scrolls.
 export function MessagesPage() {
   return <div className="h-full min-h-0">
-    <MessagingWorkspace avatarShape="square" />
+    <MessagingWorkspace avatarShape="circle" />
   </div>;
 }
 ```
@@ -114,8 +114,9 @@ API reference does not prove the exact archive's Linux/updater qualification.
 
 ### Conversation timeline
 
-The following changes are in source after 2.14.1. They require no migration,
-new service, configuration flag or change to the application provider.
+The timeline changes are in source after 2.14.1. The timeline itself keeps
+the existing application provider. [Group reuse](#starting-a-separate-group)
+also requires the matching server and messaging realm migration 012.
 
 - The managed timeline uses the reader's local calendar after hydration.
   Centered dividers show **Today**, **Yesterday** or a localized date. Labels
@@ -131,8 +132,8 @@ new service, configuration flag or change to the application provider.
 - Activate a time with a tap, click, Enter or Space to inspect the full
   date, time and zone. A touch or pen hold on message text also opens the
   details. Movement or scrolling cancels the hold. Escape dismisses the
-  popover. **Saved by server** confirms acceptance only. No peer read time
-  is available from the workspace read cursor.
+  popover. **Saved by server** confirms acceptance only. A separate
+  [read time](#sharing-read-times) can appear in direct chats.
 - On narrow panels the header and composer take less space. The message
   field grows within a height limit on browsers with content sizing.
   Changes to transcript height keep the end in view for a reader already
@@ -163,6 +164,116 @@ service before showing private information or applying changes. The renderer
 can run many times and should only return controls. The avatar popover opens
 on activation or hold. Closing it restores focus to the trigger. Neither the
 popover nor the timeline stores an additional identity or permission record.
+
+### Sharing read times
+
+Each person can enable **Conversation options → Share read times** in a
+direct chat. Both switches start off. When both people opt in, open the
+time on one of your new messages to see when the server acknowledged the
+recipient's read position. The workspace uses the existing visible-end
+or manual read policy. It never estimates a time from presence, delivery
+or an unread count. Older, changed or unavailable messages can have no
+time. Either person can stop sharing. Turning it on again only covers new
+messages. See [server evidence and retention](../../backend/messaging/configuration.md#direct-read-times).
+
+### Finding messages and returning to the latest
+
+**Conversation options → Search messages** uses the conversation's authorized
+full-text search, including history outside the currently rendered page.
+A search keeps one page of 12 matches at a time. Select a match to see up to
+four earlier and four later messages. Use **Back to results** to resume the
+search, or close the popover to return to the original scroll position.
+Opening settings suspends automatic visible-end read confirmation. Search
+responses from a previous admission or selection are discarded.
+
+When a reader scrolls up, the down arrow returns to the latest message.
+An arrival shows an alert near the top with a count of newly admitted
+messages from others. A held page shows a generic alert when the count is
+uncertain. The jump uses the existing `use-stick-to-bottom` spring and yields
+to user input. Reduced motion uses an immediate jump. Changes to the visible
+viewport and media dimensions preserve the current message anchor.
+
+### Sharing and voice notes
+
+Use **Attach files** (the plus button) to choose photos and videos or other
+files. Browsers exposing capture hints also offer **Take photo** and
+**Record video**. The device controls the actual picker. Unsupported formats
+are rejected. The existing private attachment limits and visibility apply.
+Open an image, video or audio message to load its private bytes. Ordinary
+files and unsupported playback retain a download action. No public media URL
+or app storage permission is needed.
+
+On supported secure contexts the empty composer and the plus menu offer
+**Record voice message**. Only activation requests microphone permission.
+A timer and input meter show capture in progress. Stop or reach the
+five-minute limit to review a local recording. Delete discards it without
+uploading. **Attach voice message** stages the file. **Send** publishes the
+message after upload. Disabling typing publication leaves recording available.
+A microphone interruption, pane or conversation change, loss of access, or
+an oversized recording cancels capture. The capture format is negotiated
+from WebM, MP4 and Ogg audio.
+
+The player uses Zero's media controls. Where the browser can sample the
+playing stream it displays the measured waveform. A duration or seek
+position may appear only after the browser learns the media length.
+The standalone `MessagingComposer` accepts an optional `onRecord` callback
+for an application-owned recording action. The managed workspace supplies
+capture and review automatically.
+
+### Starting a separate group
+
+From a one-on-one conversation choose **Conversation options → Start a
+group**. The two current participants are included. Choose at least one
+additional user, optionally give a new group a name, and select **Open
+group**. The original thread keeps its history, private files and draft.
+An identical active ordinary group reopens with its existing title. Otherwise
+a new group opens empty with its own inbox entry. Members can reopen it from
+Messages. The normal group ownership, transfer and leave controls apply.
+The shortcut is absent for direct-only policy, unavailable capacity,
+archived conversations and portal or support threads.
+
+The shortcut calls [the group creation API](../../backend/messaging/configuration.md#matching-an-existing-group)
+with `reuseMatchingGroup: true`. The ordinary **New conversation** path
+continues to allow distinct groups. Deploy compatible client and server
+versions together. The 2.14.1 server rejects the additional input field.
+
+### Past groups
+
+After leaving an ordinary group, choose **Past groups** in the Messages
+header. Pick a departure to read or search the conversation through that
+date and download retained private files. Each visit is read-only. If an
+owner adds you back to the same group, new messages appear in your inbox.
+Earlier visits remain in Past groups. Messages from the time you were away
+stay hidden. If the owner removes you, earlier visits to that group are
+revoked too. See [membership and file access](../../backend/messaging/configuration.md#voluntary-departures-and-readmission).
+
+### Audio and video call integrations
+
+Supply `MessagingWorkspace.calls` to opt in per direct or group conversation.
+Return only actions the app supports. A missing callback leaves that icon
+out. The integration must authorize each launch against current membership
+and cancel outstanding work when its signal aborts. It owns transport,
+device permission, call records and consistency across sessions.
+
+```tsx
+import { MessagingWorkspace, type MessagingCalls } from '@zero/framework/messaging';
+
+export function Inbox({ callsById }: {
+  callsById: ReadonlyMap<string, MessagingCalls>;
+}) {
+  return <MessagingWorkspace calls={conversation => callsById.get(conversation.id)} />;
+}
+```
+
+Each entry may provide `audio(conversationId, signal)`,
+`video(conversationId, signal)` and a reactive `current` value. For example,
+`{ conversationId, kind: 'video', status: 'ended', durationSeconds: 87 }`
+displays **Video call ended · 1:27**. Update the projection when the provider
+reports a change. Omit unknown durations. Missed calls show no connected
+duration. Ongoing calls and pending launches disable duplicate starts.
+A resolved callback alone does not prove connection. Failed launches report
+an unconfirmed outcome. Status belongs only to its matching conversation and
+is independent of message text, typing and read state.
 
 ### Existing Workspace Behavior
 
@@ -338,6 +449,7 @@ late callbacks cannot restore the previous user's data.
 | `maxMessages` | Default 500; integer 50–1000. Bounded retained transcript, not a server retention setting. |
 | `participantFor(id)` | Optional admitted identity presentation override; cannot create membership or permission. |
 | `participantActions(person, conversationId)` | Optional [avatar popover](#conversation-timeline) for current participants. Return controls or `null`. Available in source after 2.14.1. |
+| `calls(conversation)` | Supply [audio and video actions and call status](#audio-and-video-call-integrations) for this conversation. Omit to hide the integration. |
 | `sidebarAction` | Optional replacement for the default new-conversation control. |
 | `headerActions(conversation, controller)` | Additional app-owned header controls. Native options remain supplied. |
 | `className` | Layout integration without copying the component. |

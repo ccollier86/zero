@@ -107,6 +107,7 @@ function ForgotPasswordForm({
           <ForgotPasswordSuccessState key="success" remainingSeconds={remainingSeconds} loading={loading} onRequestAgain={() => { void request(email); }} />
         ) : (
           <motion.form
+            data-zero-auth-form
             key="form"
             onSubmit={handleSubmit}
             className="space-y-4"

@@ -7,7 +7,24 @@ All notable Zero Platform changes are tracked here.
 - Improve the [chat timeline](docs-next/frontend/messaging/workspace.md#conversation-timeline)
   with local day separators, grouped messages, exact sent times, optional
   avatar actions and a compact phone composer. Preserve the reading position
-  when the transcript resizes. No data migration is needed.
+  when the transcript resizes. Add conversation search and an animated
+  return to the latest message with an arrival count.
+- Add a plus menu, camera capture hints, private image and video previews,
+  voice recording with local review, and optional audio and video call
+  controls driven by the application.
+- Open a [separate group](docs-next/frontend/messaging/workspace.md#starting-a-separate-group)
+  from a direct chat. The optional `reuseMatchingGroup` creation flag reopens
+  a matching active membership. Messaging migration 012 indexes retained
+  ordinary group rosters. Update the server before enabling the shortcut.
+- Retain read-only [past groups](docs-next/frontend/messaging/workspace.md#past-groups)
+  after a voluntary departure. Rejoining excludes messages from the absence.
+  Add mutually enabled [read times](docs-next/frontend/messaging/workspace.md#sharing-read-times)
+  for new direct messages. [Messaging migrations 013 and 014](docs-next/backend/messaging/configuration.md#messaging-realm-upgrade-after-2141)
+  start with no prior departure grants or read consent.
+- Improve phone and tablet [sign-in](docs-next/frontend/guardian/auth-primitives.md)
+  and [AppShell](docs-next/frontend/app-shell/configuration.md#workspace-height-and-document-flow)
+  sizing. Keep touch inputs at least 16 CSS pixels, preserve pinch zoom and
+  keep the sidebar toggle reachable when the workspace scrolls.
 
 ## 2.14.1 - 2026-12-16
 

@@ -31,7 +31,7 @@ function SocialLoginGroup({
   if (providers.length === 0) return null;
 
   return (
-    <div className={cn('space-y-3', className)}>
+    <div data-zero-auth-social className={cn('min-w-0 space-y-3', className)}>
       <div className="relative flex items-center justify-center">
         <Separator className="absolute w-full" />
         <span className="relative bg-card px-2 text-xs text-muted-foreground">
@@ -39,7 +39,7 @@ function SocialLoginGroup({
         </span>
       </div>
       <div className={cn(
-        providers.length > 1 ? 'grid grid-cols-2 gap-2' : 'flex',
+        providers.length > 1 ? 'grid grid-cols-1 gap-2 sm:grid-cols-2' : 'flex',
       )}>
         {providers.map((provider) => (
           <Button
@@ -47,11 +47,11 @@ function SocialLoginGroup({
             type="button"
             variant="outline"
             size="sm"
-            className="w-full h-8"
+            className="h-auto min-h-8 w-full min-w-0 whitespace-normal"
             onClick={provider.onClick}
           >
             {provider.icon}
-            <span>{provider.label ?? provider.name}</span>
+            <span className="min-w-0 wrap-anywhere">{provider.label ?? provider.name}</span>
           </Button>
         ))}
       </div>

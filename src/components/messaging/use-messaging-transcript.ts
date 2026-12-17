@@ -1,44 +1,123 @@
 'use client';
 /** Real viewport/focus observations drive following and the optional displayed-end read policy. */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useStickToBottom } from 'use-stick-to-bottom';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import type { MessagingWorkspaceState } from './workspace-state';
 /** Preserve the reader's position through history changes and composer reflow, separately from read confirmation. */
 export function useMessagingTranscript(controller: MessagingWorkspaceController, state: MessagingWorkspaceState, readPolicy: 'visible-end' | 'manual') {
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null), end = useRef<HTMLDivElement>(null);
-  const position = useRef<{ id: string | null; following: boolean; anchorId: string | null; anchorTop: number }>({ id: null, following: true, anchorId: null, anchorTop: 0 });
-  const [following, setFollowing] = useState(true), [readAttempt, setReadAttempt] = useState(0);
+  const scope = useMemo(() => ({ controller, id: state.selectedId }), [controller, state.selectedId]);
+  const position = useRef({ scope, following: true, anchorId: null as string | null, anchorTop: 0, height: 0, content: 0 });
+  const [away, setAway] = useState<{ scope: typeof scope; through: number } | null>(null);
+  const [readAttempt, setReadAttempt] = useState(0);
+  const following = away?.scope !== scope;
+  const { scrollRef, contentRef, scrollToBottom, stopScroll } = useStickToBottom({ initial: false });
+  const jump = useRef<symbol | null>(null);
   const focusFence = useRef<boolean | null>(null);
   const last = state.messages.at(-1)?.sequence;
+  // Count only the newly admitted suffix. Sequence gaps cannot tell us who sent or can see a message.
+  const newCount = useMemo(() => {
+    if (!away || away.scope !== scope || state.hasNewer) return 0;
+    let count = 0;
+    for (let index = state.messages.length - 1; index >= 0; index--) {
+      const row = state.messages[index]!;
+      if (row.sequence <= away.through) break;
+      if (row.conversationId === scope.id && !row.deleted && row.authorId !== controller.userId) count++;
+    }
+    return count;
+  }, [away, scope, state.messages, state.hasNewer, controller]);
+
   /** Measure relative to the transcript, so wrapping header text cannot change the saved offset. */
   const capture = useCallback(() => {
-    if (!viewport?.clientHeight) return;
-    const nearEnd = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 48, top = viewport.getBoundingClientRect().top;
+    if (!viewport?.clientHeight || jump.current) return;
+    const snapshot = controller.getSnapshot();
+    if (snapshot.selectedId !== scope.id) return;
+    const nearEnd = !snapshot.hasNewer && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 48;
+    const top = viewport.getBoundingClientRect().top;
     const anchor = visibleAnchor(viewport, top);
-    position.current = { id: state.selectedId, following: nearEnd, anchorId: anchor?.dataset.messageId ?? null,
+    if (position.current.scope !== scope || position.current.following !== nearEnd) {
+      setAway(nearEnd ? null : { scope, through: snapshot.messages.at(-1)?.sequence ?? 0 });
+    }
+    position.current = { scope, following: nearEnd, height: viewport.clientHeight, content: viewport.scrollHeight,
+      anchorId: anchor?.dataset.messageId ?? null,
       anchorTop: anchor ? anchor.getBoundingClientRect().top - top : 0 };
-    controller.setFollowing(nearEnd, state.selectedId); setFollowing(nearEnd);
-    if (anchor) controller.observeVisible(Number(anchor.dataset.messageSequence), state.selectedId);
-  }, [viewport, controller, state.selectedId]);
+    controller.setFollowing(nearEnd, scope.id);
+    if (anchor) controller.observeVisible(Number(anchor.dataset.messageSequence), scope.id);
+  }, [viewport, controller, scope]);
+  /** Cancel a spring on reader input or when the initiating conversation leaves the screen. */
+  const interrupt = useCallback(() => {
+    if (!jump.current) return;
+    jump.current = null;
+    stopScroll();
+    capture();
+  }, [capture, stopScroll]);
   /** Restore only an existing anchor or a reader who was already following the end. */
   const restore = useCallback(() => {
-    if (!viewport?.clientHeight) return;
+    if (!viewport?.clientHeight) { interrupt(); return; }
+    if (jump.current) return;
     const old = position.current;
-    if (old.id !== state.selectedId || old.following) viewport.scrollTop = viewport.scrollHeight;
+    if (old.scope !== scope || old.following) viewport.scrollTop = viewport.scrollHeight;
     else if (old.anchorId) {
       const anchor = [...viewport.querySelectorAll<HTMLElement>('[data-message-id]')].find(element => element.dataset.messageId === old.anchorId);
       if (anchor) viewport.scrollTop += anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top - old.anchorTop;
     }
     capture();
-  }, [viewport, state.selectedId, capture]);
-  useLayoutEffect(restore, [restore, state.messages]);
+  }, [viewport, scope, capture, interrupt]);
+  useLayoutEffect(restore, [restore, state.messages, state.hasNewer]);
   useLayoutEffect(() => {
-    if (!viewport) return;
+    const content = end.current?.parentElement;
+    if (!viewport || !content) return;
+    // Give the library the real Radix nodes for explicit jumps. Our 48px policy and history
+    // anchor own resize and scroll events, independently of the library's automatic 70px lock.
+    scrollRef.current = viewport;
+    contentRef.current = content;
     const observer = new ResizeObserver(restore);
     observer.observe(viewport);
-    viewport.addEventListener('scroll', capture, { passive: true });
-    return () => { observer.disconnect(); viewport.removeEventListener('scroll', capture); };
-  }, [viewport, restore, capture]);
+    observer.observe(content);
+    /** A layout-induced scroll can precede ResizeObserver. Preserve the pre-reflow anchor in that case. */
+    function scrolled() {
+      if (viewport!.clientHeight !== position.current.height || viewport!.scrollHeight !== position.current.content) restore();
+      else capture();
+    }
+    const stop = new AbortController(), options = { passive: true, signal: stop.signal };
+    viewport.addEventListener('scroll', scrolled, options);
+    for (const event of ['pointerdown', 'touchstart', 'wheel', 'keydown']) viewport.addEventListener(event, interrupt, options);
+    document.addEventListener('visibilitychange', interrupt, options);
+    return () => {
+      stop.abort();
+      observer.disconnect();
+      if (jump.current) { jump.current = null; stopScroll(); }
+      scrollRef.current = contentRef.current = null;
+    };
+  }, [viewport, restore, capture, interrupt, contentRef, scrollRef, stopScroll]);
+
+  useLayoutEffect(() => {
+    const visual = window.visualViewport, panel = viewport?.closest<HTMLElement>('.zero-messaging-main');
+    const layout = panel?.parentElement;
+    if (!visual || !panel || !layout) return;
+    /** Reserve only the focused pane's covered space when a phone keyboard overlays the layout viewport. */
+    const fit = () => {
+      const focused = panel.querySelector('.zero-messaging-composer-area :focus');
+      const bottom = visual.offsetTop + visual.height;
+      const overlap = focused && visual.scale === 1 && bottom < window.innerHeight - 1
+        ? Math.max(0, Math.min(layout.getBoundingClientRect().bottom, window.innerHeight) - bottom) : 0;
+      if (overlap) panel.style.setProperty('--zero-messaging-keyboard', Math.ceil(overlap) + 'px');
+      else panel.style.removeProperty('--zero-messaging-keyboard');
+    };
+    fit();
+    visual.addEventListener('resize', fit);
+    visual.addEventListener('scroll', fit);
+    panel.addEventListener('focusin', fit);
+    panel.addEventListener('focusout', fit);
+    return () => {
+      visual.removeEventListener('resize', fit);
+      visual.removeEventListener('scroll', fit);
+      panel.removeEventListener('focusin', fit);
+      panel.removeEventListener('focusout', fit);
+      panel.style.removeProperty('--zero-messaging-keyboard');
+    };
+  }, [viewport, scope]);
   useEffect(() => {
     if (!viewport || !end.current || !last || readPolicy !== 'visible-end' || state.loading || !state.conversation) return;
     if (focusFence.current === null) focusFence.current = document.hasFocus();
@@ -46,9 +125,10 @@ export function useMessagingTranscript(controller: MessagingWorkspaceController,
     const onScreen = () => {
       if (!end.current) return false;
       const rect = end.current.getBoundingClientRect(), root = viewport.getBoundingClientRect();
-      return rect.top >= Math.max(0, root.top) && rect.bottom <= Math.min(window.innerHeight, root.bottom);
+      const visual = window.visualViewport, top = visual?.offsetTop ?? 0;
+      return rect.top >= Math.max(top, root.top) && rect.bottom <= Math.min(top + (visual?.height ?? window.innerHeight), root.bottom);
     };
-    const eligible = () => visible && focusFence.current === true && onScreen() && document.visibilityState === 'visible' && document.hasFocus() && viewport.clientHeight > 0
+    const eligible = () => visible && !jump.current && !state.hasNewer && focusFence.current === true && onScreen() && document.visibilityState === 'visible' && document.hasFocus() && viewport.clientHeight > 0
       && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 48;
     const check = () => {
       clearTimeout(timer);
@@ -69,14 +149,30 @@ export function useMessagingTranscript(controller: MessagingWorkspaceController,
     observer.observe(end.current); document.addEventListener('visibilitychange', check); document.addEventListener('focusin', focus); window.addEventListener('focus', focus); window.addEventListener('blur', blur);
     document.addEventListener('pointerdown', activity); document.addEventListener('keydown', activity);
     window.addEventListener('scroll', check, { passive: true, capture: true }); window.addEventListener('resize', check);
+    window.visualViewport?.addEventListener('resize', check); window.visualViewport?.addEventListener('scroll', check);
     return () => { clearTimeout(timer); cancelFocus(); observer.disconnect(); document.removeEventListener('visibilitychange', check); document.removeEventListener('focusin', focus); window.removeEventListener('focus', focus); window.removeEventListener('blur', blur);
       document.removeEventListener('pointerdown', activity); document.removeEventListener('keydown', activity);
-      window.removeEventListener('scroll', check, true); window.removeEventListener('resize', check); };
-  }, [viewport, controller, state.selectedId, state.conversation?.unreadCount, state.loading, last, readPolicy, readAttempt]);
-  const latest = () => { if (controller.getSnapshot().selectedId !== state.selectedId) return;
-    position.current.following = true; controller.setFollowing(true, state.selectedId); controller.latest(state.selectedId); if (viewport) viewport.scrollTop = viewport.scrollHeight; };
-  return { viewport, viewportRef: setViewport, endRef: end, following, latest, retryRead: () => setReadAttempt(value => value + 1) };
+      window.removeEventListener('scroll', check, true); window.removeEventListener('resize', check);
+      window.visualViewport?.removeEventListener('resize', check); window.visualViewport?.removeEventListener('scroll', check); };
+  }, [viewport, controller, state.selectedId, state.conversation?.unreadCount, state.loading, state.hasNewer, following, last, readPolicy, readAttempt]);
+
+  /** Animate within retained history. Rejoin the bounded head only when newer rows are held off-screen. */
+  const latest = () => {
+    const snapshot = controller.getSnapshot();
+    if (!viewport?.clientHeight || !scope.id || snapshot.selectedId !== scope.id || jump.current) return;
+    const ticket = jump.current = Symbol();
+    controller.setFollowing(true, scope.id);
+    if (snapshot.hasNewer) controller.latest(scope.id);
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    void Promise.resolve(scrollToBottom(reduced ? 'instant' : 'smooth')).then(() => {
+      if (jump.current !== ticket || controller.getSnapshot().selectedId !== scope.id) return;
+      jump.current = null;
+      capture();
+    });
+  };
+  return { viewport, viewportRef: setViewport, endRef: end, following, latest, newCount, retryRead: () => setReadAttempt(value => value + 1) };
 }
+/** Binary-search the first visible message within Zero's bounded rendered transcript. */
 function visibleAnchor(viewport: HTMLElement, top: number): HTMLElement | undefined {
   const rows = viewport.querySelectorAll<HTMLElement>('[data-message-id]'); let low = 0, high = rows.length;
   while (low < high) { const middle = (low + high) >>> 1; if (rows[middle]!.getBoundingClientRect().bottom <= top) low = middle + 1; else high = middle; }

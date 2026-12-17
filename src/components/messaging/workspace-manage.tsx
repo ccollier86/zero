@@ -1,5 +1,12 @@
 'use client';
+/** Present membership controls and open a separate group from a private conversation. */
 import { useEffect, useState } from 'react';
+import { WorkspaceReadSharing } from './workspace-read-times';
+import { WorkspaceSearch } from './workspace-search';
+import { Search } from '../animate-ui/icons/search';
+import { Users } from '../animate-ui/icons/users';
+import { ArrowLeft } from '../animate-ui/icons/arrow-left';
+import { WorkspacePeerStart } from './workspace-start';
 import { Settings } from '../animate-ui/icons/settings';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -11,15 +18,28 @@ import type { MessagingWorkspaceState } from './workspace-state';
 import type { MessagingDirectoryEntry } from '../../messaging/contracts';
 import { MessagingAvatar } from './messaging-avatar';
 import { MessagingPrivateAvatar } from './messaging-private-avatar';
-export function WorkspaceManage({ controller, state }: { controller: MessagingWorkspaceController; state: MessagingWorkspaceState }) {
+import { useChatPopover } from './use-chat-popover';
+/** Share the chat boundary and scope the directory to the conversation that opened it. */
+export function WorkspaceManage({ controller, state, peerLabel, onPanel }: { onPanel: (id: string | null) => void; peerLabel?: string; controller: MessagingWorkspaceController; state: MessagingWorkspaceState }) {
+  const contentProps = useChatPopover();
+  const [panel, setPanel] = useState<'settings' | 'group' | 'search'>('settings');
+  const starting = panel === 'group', searching = panel === 'search';
   const conversation = state.conversation!;
   const [open, setOpen] = useState(false), [edit, setEdit] = useState<{ id: string; value: string } | null>(null), [query, setQuery] = useState('');
   const [people, setPeople] = useState<readonly MessagingDirectoryEntry[]>([]);
   const own = conversation.participants.find(row => row.id === controller.userId), configured = !!conversation.managedGroupId;
   const owner = own?.role === 'owner', staff = own?.role === 'staff', busy = !!state.command && state.command.phase !== 'rejected';
+  const peer = conversation.kind === 'direct' && !conversation.archived && own && !state.loading
+    && state.capabilities && !state.capabilities.directOnly && !state.capabilities.portal && state.capabilities.maxParticipants >= 3
+    ? conversation.participants.find(row => row.kind === 'user' && row.id !== controller.userId) : undefined;
+  useEffect(() => {
+    if (!open) return;
+    onPanel(conversation.id);
+    return () => onPanel(null);
+  }, [open, conversation.id, onPanel]);
   const title = edit?.id === conversation.id ? edit.value : conversation.title;
   useEffect(() => {
-    if (!open || !owner || configured || conversation.kind !== 'group') return;
+    if (!open || searching || !owner || configured || conversation.kind !== 'group') return;
     const abort = new AbortController(); let stop: (() => void) | undefined; setPeople([]);
     const receive = (page: { items: readonly MessagingDirectoryEntry[] }) => { if (!abort.signal.aborted && controller.current()) setPeople(page.items); };
     const failed = () => { if (!abort.signal.aborted && controller.current()) setPeople([]); };
@@ -31,11 +51,13 @@ export function WorkspaceManage({ controller, state }: { controller: MessagingWo
       } catch { failed(); }
     }, 180);
     return () => { clearTimeout(timer); abort.abort(); stop?.(); };
-  }, [controller, open, owner, configured, conversation.id, conversation.kind, query]);
+  }, [controller, open, searching, owner, configured, conversation.id, conversation.kind, query]);
   const destructive = async (action: 'archive' | 'remove' | 'transfer', value: string | undefined, label: string, trigger: HTMLElement) => {
     const id = conversation.id;
     if (!await modals.confirm({ title: label, description: action === 'archive' ? 'The conversation and its retained messages are preserved. You can restore it from Archived.'
-      : action === 'transfer' ? 'The selected member becomes the group owner. Your own membership is retained.' : 'Current membership and history rules apply immediately. This does not erase prior accepted messages.',
+      : action === 'transfer' ? 'The selected member becomes the group owner. Your own membership is retained.' : value === controller.userId && state.capabilities?.historyPeriods
+        ? 'This ends your live access. Messages from your time here remain read-only in Past groups.'
+        : 'This ends access to the group and its past membership periods. Previously sent messages stay in the group.',
       confirmLabel: label, variant: action === 'transfer' ? 'default' : 'destructive', trigger })) return;
     if (controller.current() && controller.getSnapshot().selectedId === id) { setOpen(false); await controller.manage(action, value); }
   };
@@ -44,8 +66,23 @@ export function WorkspaceManage({ controller, state }: { controller: MessagingWo
     if (conversation.owner === 'human' && !await modals.confirm({ title: 'Take over this support request?', description: 'Another person currently owns this chat. Their old ownership state can no longer send a public reply after you take over.', confirmLabel: 'Take ownership', trigger })) return;
     if (controller.current() && controller.getSnapshot().selectedId === id) { setOpen(false); await controller.manage('takeover'); }
   };
-  return <Popover open={open} onOpenChange={setOpen}><PopoverTrigger asChild><Button size="icon-sm" variant="ghost" aria-label="Conversation options"><Settings aria-hidden="true" /></Button></PopoverTrigger>
-    <PopoverContent align="end" className="zero-messaging-start" aria-label="Conversation settings"><h3>Conversation settings</h3><PopoverViewport className="zero-messaging-start-body" style={{ maxHeight: 'min(36rem, calc(var(--radix-popover-content-available-height, 100dvh) - 4rem))' }}>
+  return <Popover open={open} onOpenChange={value => { setOpen(value); if (!value) setPanel('settings'); }}><PopoverTrigger asChild><Button size="icon-sm" variant="ghost" aria-label="Conversation options"><Settings aria-hidden="true" /></Button></PopoverTrigger>
+    <PopoverContent {...contentProps} align="end" className="zero-messaging-start" aria-label={searching ? 'Search messages' : starting && peer ? 'Start a group' : 'Conversation settings'}>
+      {(searching || starting && peer) ? <div className="zero-messaging-group-heading">
+        <Button size="icon-sm" variant="ghost" aria-label="Back to conversation settings" onClick={() => setPanel('settings')}><ArrowLeft aria-hidden="true" /></Button>
+        <h3>{searching ? 'Search messages' : 'Start a group'}</h3>
+      </div> : <h3>Conversation settings</h3>}
+      {searching ? <WorkspaceSearch controller={controller} state={state} /> : <PopoverViewport className="zero-messaging-start-body" style={{ maxHeight: 'min(36rem, calc(var(--radix-popover-content-available-height, 100dvh) - 4rem))' }}>
+      {starting && peer ? <WorkspacePeerStart controller={controller} state={state} onStarted={() => setOpen(false)}
+        direct={{ id: conversation.id, peerId: peer.id, name: peerLabel ?? state.people[peer.id]?.name ?? peer.name ?? 'your contact' }} /> : <>
+      <Button type="button" className="zero-messaging-new-group" variant="ghost" onClick={() => setPanel('search')}>
+        <Search aria-hidden="true" />Search messages
+      </Button>
+      {peer && <Button type="button" className="zero-messaging-new-group" variant="secondary" disabled={busy} onClick={() => setPanel('group')}>
+        <Users aria-hidden="true" />Start a group
+      </Button>}
+      {open && conversation.kind === 'direct' && state.live === 'connected' && state.capabilities?.readSharing &&
+        <WorkspaceReadSharing key={conversation.revision} controller={controller} conversationId={conversation.id} revision={conversation.revision} />}
       {configured && <p className="zero-messaging-workspace-hint">Membership and name are managed by organization policy.</p>}
       {owner && !configured && <><Input aria-label="Conversation name" value={title} maxLength={200} disabled={busy} onChange={event => setEdit({ id: conversation.id, value: event.target.value })} />
         <Button size="sm" variant="outline" disabled={busy || title === conversation.title} onClick={() => { void controller.manage('rename', title).then(() => { if (controller.current() && !controller.getSnapshot().command) setEdit(null); }); }}>Save conversation name</Button>
@@ -72,6 +109,8 @@ export function WorkspaceManage({ controller, state }: { controller: MessagingWo
       {!configured && conversation.kind === 'group' && own && own.role !== 'owner' && own.role !== 'staff' && <Button size="sm" variant="ghost" disabled={busy} onClick={event => { void destructive('remove', controller.userId, 'Leave conversation', event.currentTarget); }}>Leave conversation</Button>}
       {owner && !configured && conversation.kind === 'group' && <p className="zero-messaging-workspace-hint">Transfer ownership to another member before leaving.</p>}
       {state.command?.error && <p role="alert" className="zero-messaging-workspace-notice">{state.command.error}</p>}
-      {state.command?.phase === 'unknown' && <div className="zero-messaging-workspace-tools"><Button size="xs" onClick={() => { void controller.checkCommand(); }}>Check change</Button><Button size="xs" variant="outline" onClick={() => { void controller.retryCommand(); }}>Retry same change</Button></div>}</PopoverViewport>
+      {state.command?.phase === 'unknown' && <div className="zero-messaging-workspace-tools"><Button size="xs" onClick={() => { void controller.checkCommand(); }}>Check change</Button><Button size="xs" variant="outline" onClick={() => { void controller.retryCommand(); }}>Retry same change</Button></div>}
+      </>}
+      </PopoverViewport>}
     </PopoverContent></Popover>;
 }

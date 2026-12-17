@@ -1,0 +1,75 @@
+/* Keep the trigger in the composer and the source list in Zero's anchored overlay. */
+.zero-messaging-add {
+  border-radius:50%;
+  color:var(--foreground);
+  background:var(--muted);
+}
+.zero-messaging-add[aria-expanded=true] {
+  color:var(--primary);
+  background:color-mix(in oklab, var(--primary) 12%, var(--card));
+}
+.zero-messaging-add[aria-expanded=true] svg { transform:rotate(45deg) }
+
+.zero-messaging-attachments {
+  display:flex;
+  flex-direction:column;
+  width:min(17rem, calc(100vw - 1.5rem));
+  padding:.375rem;
+  border-radius:1.375rem;
+  background:color-mix(in oklab, var(--chart-4) 3%, var(--popover));
+}
+.zero-messaging-attachment-list {
+  display:grid;
+  grid-template-columns:minmax(0, 1fr);
+  gap:.125rem;
+  overscroll-behavior:contain;
+  scroll-padding-block:.25rem;
+}
+.zero-messaging-attachment-list [role=alert] {
+  margin:.375rem .625rem;
+  font-size:.8125rem;
+  color:var(--destructive);
+}
+.zero-messaging-attachment-choice {
+  --well:var(--chart-1);
+  justify-content:flex-start;
+  gap:.75rem;
+  height:auto;
+  min-height:48px;
+  padding:.375rem .625rem;
+  border-radius:1rem;
+  font-size:.9375rem;
+  text-align:start;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.zero-messaging-attachment-choice[data-source=library] { --well:var(--chart-2) }
+.zero-messaging-attachment-choice[data-source=photo] { --well:var(--chart-4) }
+.zero-messaging-attachment-choice[data-source=video] { --well:var(--chart-5) }
+.zero-messaging-attachment-choice[data-source=voice] { --well:var(--chart-3) }
+.zero-messaging-attachment-icon {
+  display:grid;
+  place-items:center;
+  flex:none;
+  width:2.125rem;
+  aspect-ratio:1;
+  border-radius:50%;
+  color:color-mix(in oklab, var(--well) 78%, var(--popover-foreground));
+  background:color-mix(in oklab, var(--well) 16%, var(--popover));
+}
+.zero-messaging-attachment-icon svg { width:1.125rem; height:1.125rem }
+.zero-messaging-attachment-choice:is(:hover,:focus-visible) {
+  background:color-mix(in oklab, var(--well) 9%, var(--popover));
+  color:var(--popover-foreground);
+}
+.zero-messaging-attachment-choice:focus-visible {
+  outline:2px solid var(--ring);
+  outline-offset:-2px;
+  box-shadow:none;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .zero-messaging-add svg { transition:transform var(--zero-theme-duration-fast, 160ms) ease-out }
+}
+@media (prefers-reduced-motion:reduce) {
+  .zero-messaging-add, .zero-messaging-attachment-choice { transition:none }
+}

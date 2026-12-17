@@ -20,11 +20,12 @@ Planning mode · zero
 Zero 2.14.1
 
 - [conversation](features/conversation.md) · Conversation timeline and participant actions
+- [chat-continuity](features/chat-continuity.md) · Private conversations across devices and membership changes
 
 [Current work](status.md) · [Principles](principles.md) · [Roadmap](roadmap.md)
 <details><summary>Pilot record</summary>
 
 ~~~json
-{"count":7,"hash":"afe6bf45d6f3bb8f3f2481264438a2704784657abe60947281ebc64a64199da2"}
+{"count":17,"hash":"50676587db7d8b2b4880cb48046d16a3eabc7a8353a013d5ebb4d43a1b22b2b2"}
 ~~~
 </details>

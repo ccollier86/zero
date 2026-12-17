@@ -31,7 +31,7 @@ function PasswordInput({
   const shouldShowStrength = showStrength && (focused || value.length > 0);
 
   return (
-    <div className="space-y-1.5">
+    <div data-zero-auth-password className="min-w-0 space-y-1.5">
       <div className="relative">
         <Input
           {...inputProps}

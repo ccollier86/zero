@@ -25,8 +25,9 @@ function Slot({ char, isActive, hasFakeCaret }: SlotProps) {
   const reduceMotion = useReducedMotion() === true;
   return (
     <div
+      data-zero-auth-digit
       className={cn(
-        'relative flex size-9 items-center justify-center rounded-md border bg-transparent text-center text-sm font-medium transition-all motion-reduce:transition-none sm:size-10 sm:text-base',
+        'relative flex h-9 w-full items-center justify-center rounded-md border bg-transparent text-center text-base font-medium transition-all motion-reduce:transition-none sm:h-10',
         isActive && 'ring-2 ring-primary border-primary',
       )}
     >
@@ -74,7 +75,8 @@ function OTPInput({
     <motion.div
       animate={error && !reduceMotion ? { x: [0, -8, 8, -4, 4, 0] } : { x: 0 }}
       transition={{ duration: reduceMotion ? 0 : 0.4 }}
-      className={cn('max-w-full overflow-x-auto', className)}
+      data-zero-auth-otp
+      className={cn('min-w-0 max-w-full overflow-x-auto', className)}
     >
       <OTPInputHeadless
         value={value}
@@ -82,14 +84,15 @@ function OTPInput({
         onComplete={onComplete}
         disabled={disabled}
         maxLength={length}
-        containerClassName="flex min-w-full w-max items-center justify-center gap-1 sm:gap-1.5"
+        containerClassName="flex w-full min-w-0 items-center justify-center"
         render={({ slots }) => (
-          <div className="flex w-max items-center gap-1 sm:gap-1.5">
+          <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
             {slots.map((slot, i) => (
               <React.Fragment key={i}>
                 {i === halfLength && <Separator />}
                 <div
                   className={cn(
+                    'w-9 min-w-[1ch] sm:w-10',
                     error && 'ring-destructive border-destructive',
                     error && 'ring-1',
                   )}

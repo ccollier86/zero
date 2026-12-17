@@ -1,0 +1,80 @@
+/* The workspace owns one viewport. Only its panes scroll. Document presets retain natural flow. */
+@media (max-width: 48rem), (any-pointer: coarse) {
+  [data-zero-app-frame] {
+    box-sizing: border-box;
+    max-width: 100%;
+    min-width: 0;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+  [data-zero-app-frame][data-content-mode=workspace].h-svh {
+    height: 100dvh;
+    min-height: 0;
+  }
+  /* An overflow-hidden ancestor can still scroll on focus and take the header above the viewport. */
+  [data-zero-app-frame][data-content-mode=workspace].overflow-hidden,
+  [data-zero-app-frame][data-content-mode=workspace] > [data-slot=sidebar-inset].overflow-hidden {
+    overflow: clip;
+  }
+  [data-zero-app-frame] [data-slot=app-shell-header] {
+    min-height: 3.5rem;
+    height: auto;
+    flex-wrap: wrap;
+    row-gap: .125rem;
+    padding-block: .25rem;
+    transition: none;
+  }
+  [data-slot=app-shell-header] > [data-slot=app-shell-heading] {
+    flex: 1 1 9rem;
+    padding-inline: .75rem;
+  }
+  [data-slot=app-shell-header] [data-sidebar=trigger] {
+    min-width: 44px;
+    min-height: 44px;
+    flex: none;
+    touch-action: manipulation;
+  }
+  [data-slot=app-shell-header] > [data-slot=app-shell-actions] {
+    max-width: 100%;
+    min-width: 0;
+    padding: .25rem .75rem;
+    gap: .375rem;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scroll-padding-inline: .75rem;
+  }
+  [data-slot=app-shell-actions] > button { min-height: 44px }
+  [data-slot=app-shell-actions] > button:not([data-size^=icon]) {
+    height: auto;
+    flex-shrink: 1;
+    white-space: normal;
+    padding-inline: .625rem;
+    line-height: 1.25;
+  }
+
+  /* The mobile sheet is portaled outside the workspace, so it owns its own safe edges. */
+  [data-mobile=true][data-sidebar=sidebar] {
+    box-sizing: border-box;
+    height: 100dvh;
+    max-width: 100%;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    overscroll-behavior: contain;
+  }
+  [data-mobile=true][data-sidebar=sidebar] [data-sidebar=content] {
+    overscroll-behavior-y: contain;
+    scroll-padding-block: .5rem;
+  }
+  [data-mobile=true][data-sidebar=sidebar] :is([data-sidebar=menu-button], [data-sidebar=menu-sub-button]) {
+    min-height: 44px;
+  }
+  [data-zero-app-frame] [data-slot=sidebar-container] {
+    height: 100dvh;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}

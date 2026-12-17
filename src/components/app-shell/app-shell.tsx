@@ -55,7 +55,7 @@ function AppShellLayout({
 
   if (preset === 'minimal') {
     return (
-      <main {...themeAttributes} data-slot="app-shell" data-content-mode={workspace ? 'workspace' : 'document'} className={cn(frame, 'bg-background text-foreground', className)}>
+      <main {...themeAttributes} data-slot="app-shell" data-zero-app-frame="" data-content-mode={workspace ? 'workspace' : 'document'} className={cn(frame, 'bg-background text-foreground', className)}>
         <div data-slot="app-shell-content" className={cn(workspace ? content : 'min-h-screen', contentClassName)}>{children}</div>
       </main>
     );
@@ -63,7 +63,7 @@ function AppShellLayout({
 
   if (preset === 'topbar') {
     return (
-      <main {...themeAttributes} data-slot="app-shell" data-content-mode={workspace ? 'workspace' : 'document'} className={cn(frame, 'bg-background text-foreground', className)}>
+      <main {...themeAttributes} data-slot="app-shell" data-zero-app-frame="" data-content-mode={workspace ? 'workspace' : 'document'} className={cn(frame, 'bg-background text-foreground', className)}>
         {!hideHeader ? (
           <AppShellHeader {...headerConfig} showSidebarTrigger={false} />
         ) : null}
@@ -74,7 +74,7 @@ function AppShellLayout({
 
   if (preset === 'simple-sidebar') {
     return (
-      <main {...themeAttributes} data-slot="app-shell" data-content-mode={workspace ? 'workspace' : 'document'} className={cn(frame, 'bg-background text-foreground', className)}>
+      <main {...themeAttributes} data-slot="app-shell" data-zero-app-frame="" data-content-mode={workspace ? 'workspace' : 'document'} className={cn(frame, 'bg-background text-foreground', className)}>
         <div className={cn('flex min-w-0 flex-col lg:flex-row', workspace ? 'min-h-0 flex-1 overflow-hidden' : 'min-h-screen')}>
           {sidebar ? (
             <aside className={cn('w-full shrink-0 border-b border-border bg-muted/25 lg:w-72 lg:border-b-0 lg:border-r', workspace ? 'min-h-0 max-h-[25svh] overflow-auto lg:max-h-none lg:h-full' : 'lg:min-h-screen')}>
@@ -100,7 +100,7 @@ function AppShellLayout({
       defaultOpen={defaultSidebarOpen}
       open={sidebarOpen}
       onOpenChange={onSidebarOpenChange}
-      data-content-mode={workspace ? 'workspace' : 'document'}
+      data-zero-app-frame="" data-content-mode={workspace ? 'workspace' : 'document'}
       className={cn(workspace && 'h-svh min-h-0 overflow-hidden', className)}
     >
       {sidebar !== false ? (

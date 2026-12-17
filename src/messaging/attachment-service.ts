@@ -45,8 +45,9 @@ export class MessagingAttachmentService {
     for (const scope of this.deps.runtime.retainedScopes()) this.schedule(scope, 0);
   }
   forAuthority(authority: MessagingAttachmentAuthority): ServerMessagingAttachmentsApi {
-    const read = async (conversationId: string, id: string, signal?: AbortSignal, upload = false) => { this.assertOpen();
-      const result = await authority.read<MessagingAttachment>('messaging.attachment', { conversationId: messagingId(conversationId), id: messagingId(id), ...(upload ? { upload: true } : {}) }, signal); this.assertOpen(); return result; };
+    const read = async (conversationId: string, id: string, signal?: AbortSignal, upload = false, historyPeriodId?: string) => { this.assertOpen();
+      const result = await authority.read<MessagingAttachment>('messaging.attachment', { conversationId: messagingId(conversationId), id: messagingId(id), ...(upload ? { upload: true } : {}),
+        ...(historyPeriodId === undefined ? {} : { historyPeriodId: messagingId(historyPeriodId) }) }, signal); this.assertOpen(); return result; };
     const capture = (write: boolean, signal?: AbortSignal) => { const admitted = authority.capture(write); return { actor: admitted.actor, check: () => { this.assertOpen(); admitted.check(); signal?.throwIfAborted(); } }; };
     const key = (id: string) => messagingHash([serviceDataScopeKey(authority.scope), messagingId(id)]);
     return Object.freeze<ServerMessagingAttachmentsApi>({
@@ -56,7 +57,7 @@ export class MessagingAttachmentService {
         const asset = await projectMessagingCommit(authority.write<MessagingAttachment>('messaging.attachment.allocate', { conversationId: messagingId(conversationId), id, input: admitted, maxUploadBytes: this.deps.config.maxUploadBytes }, opts, check), () => read(conversationId, id, opts.signal));
         this.schedule(authority.scope, Math.max(0, asset.expiresAt - Date.now() + 100)); return asset;
       },
-      get: (conversationId, id, options) => read(conversationId, id, options?.signal),
+      get: (conversationId, id, options) => read(conversationId, id, options?.signal, false, options?.historyPeriodId),
       upload: (conversationId, id, body, options) => this.track(async owned => {
         const opts = authority.options(options), signal = AbortSignal.any([owned, AbortSignal.timeout(10 * 60000), ...(opts.signal ? [opts.signal] : [])]);
         const { check } = capture(true, signal), objectId = key(id);
@@ -78,15 +79,16 @@ export class MessagingAttachmentService {
         }, this.deps.cleanupFailed));
       }).finally(() => this.schedule(authority.scope, 50)),
       open: async (conversationId, id, options) => {
+        const period = options?.historyPeriodId;
         if (this.streams.size >= 32) throw new AuthError('Attachment stream capacity is exhausted.', 'MESSAGING_CAPACITY', 429);
         const controller = new AbortController(), signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10 * 60000), ...(options?.signal ? [options.signal] : [])]);
         this.streams.add(controller);
         try {
-          const { check } = capture(false, signal), asset = await read(conversationId, id, signal); check();
+          const { check } = capture(false, signal), asset = await read(conversationId, id, signal, false, period); check();
           if (asset.state !== 'ready' || !asset.messageId && asset.expiresAt <= Date.now()) throw unavailable();
           const value = await this.deps.storage.privateObjects.get(NAMESPACE, key(id), check); check();
           if (!value || value.object.checksum !== asset.checksum || value.object.sizeBytes !== asset.sizeBytes || value.object.mimeType !== asset.mimeType) { await value?.stream.cancel().catch(() => {}); throw unavailable(); }
-          const reauthorize = async () => { const current = await read(conversationId, id, signal); check(); if (current.state !== 'ready' || current.checksum !== asset.checksum || asset.messageId !== null && current.messageId !== asset.messageId || !current.messageId && current.expiresAt <= Date.now()) throw unavailable(); };
+          const reauthorize = async () => { const current = await read(conversationId, id, signal, false, period); check(); if (current.state !== 'ready' || current.checksum !== asset.checksum || asset.messageId !== null && current.messageId !== asset.messageId || !current.messageId && current.expiresAt <= Date.now()) throw unavailable(); };
           try { await reauthorize(); } catch (error) { await value.stream.cancel().catch(() => {}); throw error; }
           return { attachment: asset, stream: guardedDownload(value.stream, asset.sizeBytes, signal, reauthorize, () => { this.streams.delete(controller); controller.abort(); }) };
         } catch (error) { this.streams.delete(controller); controller.abort(); throw error; }

@@ -14,6 +14,7 @@ import { Database } from 'bun:sqlite';
 import { resolveDatabaseFile } from '../databases/database-file';
 import { legacyMessagingRealm } from './test-support/legacy-realm';
 import { prePortalMessagingRealm } from './test-support/pre-portal-realm';
+import { ACTIVE_GROUP_MEMBERS_SQL, MATCHING_GROUP_SQL } from './matching-group';
 
 async function fixture(legacy: boolean | '9' = false) {
   const root = await mkdtemp(join(tmpdir(), 'zero-messaging-realm-'));
@@ -41,6 +42,64 @@ const bob = { ...alice, id: 'user-bob' }, carol = { ...alice, id: 'user-carol' }
 const staff = { ...alice, id: 'staff-one', staff: true }, customer = { ...alice, id: 'external-one', kind: 'external' };
 const create = (actor = alice, contactsOnly = false) => ({ actor, id: 'conversation-one', requestId: 'create-one', kind: 'group', title: 'Synthetic discussion', userIds: [bob.id], contactsOnly, maxParticipants: 100 });
 const send = (n: number, actor = alice) => ({ actor, conversationId: 'conversation-one', id: 'message-' + n, requestId: 'send-' + n, text: 'Synthetic message ' + n, maxMessageLength: 20000 });
+
+test('retained unordered ordinary groups become indexed by exact scope and roster without rewriting receipts or member grants', async () => {
+  const f = await fixture('9');
+  const members = [carol.id, alice.id, bob.id], sorted = JSON.stringify([...members].sort());
+  const shortcut = { ...create(), id: 'new-group', requestId: 'shortcut', userIds: [carol.id, bob.id], reuseMatchingGroup: true };
+  try {
+    for (const id of ['retained-z', 'retained-b', 'retained-a']) {
+      const result = await f.command('messaging.conversation.create', { ...create(carol), id, title: id, requestId: id, userIds: [alice.id, bob.id] });
+      expect(result.value.id).toBe(id);
+    }
+    const receipt = (await f.query('messaging.receipt', { actor: carol, requestId: 'retained-b' })).value;
+    let grants = '';
+    await f.fault(database => {
+      // Reproduce pre-upgrade insertion order and a timestamp tie in retained synthetic data.
+      database.query("UPDATE messaging_conversations SET members_json=?, created_at=CASE id WHEN 'retained-a' THEN 20 ELSE 10 END").run(JSON.stringify(members));
+      grants = JSON.stringify(database.query('SELECT id,role,active,history_from,read_sequence FROM messaging_members ORDER BY id').all());
+    });
+    await f.restart();
+    expect((await f.command('messaging.conversation.create', shortcut)).value).toEqual({ id: 'retained-b', revision: 1 });
+    expect((await f.query('messaging.receipt', { actor: carol, requestId: 'retained-b' })).value).toEqual(receipt);
+    await f.fault(database => {
+      expect(JSON.stringify(database.query('SELECT id,role,active,history_from,read_sequence FROM messaging_members ORDER BY id').all())).toBe(grants);
+      expect(database.query('SELECT members_json FROM messaging_conversations WHERE id=?').get('retained-b')).toEqual({ members_json: sorted });
+      const plan = database.query<{ detail: string }, [string, string]>('EXPLAIN QUERY PLAN ' + MATCHING_GROUP_SQL)
+        .all(alice.scopeId, sorted).map(row => row.detail).join(' ');
+      expect(plan).toContain('INDEX messaging_group_roster');
+      expect(plan).toContain('members_json=?');
+      expect(plan).not.toMatch(/SCAN|TEMP B-TREE/);
+      const membership = database.query<{ detail: string }, [string, string, number]>('EXPLAIN QUERY PLAN ' + ACTIVE_GROUP_MEMBERS_SQL)
+        .all('retained-b', alice.scopeId, 4).map(row => row.detail).join(' ');
+      expect(membership).toContain('INDEX messaging_member_conversation');
+      expect(membership).toContain('active=?');
+      expect(membership).not.toMatch(/SCAN|TEMP B-TREE/);
+    });
+    expect((await f.command('messaging.conversation.create', { ...shortcut, actor: { ...alice, scopeId: 'tenant:second' } })).value.id).toBe('new-group');
+    expect((await f.command('messaging.conversation.create', { ...shortcut, requestId: 'portal', actor: { ...alice, portal: true } })).code).toBe('MESSAGING_FORBIDDEN');
+    expect((await f.command('messaging.conversation.create', { ...shortcut, requestId: 'contact', contactsOnly: true })).code).toBe('MESSAGING_CONTACT_REQUIRED');
+  } finally { await f.close(); }
+}, 30000);
+
+test('an indexed roster cannot admit an inactive user, an extra active member or a blocked contact', async () => {
+  const f = await fixture();
+  const shortcut = { ...create(), id: 'replacement', requestId: 'match-two', reuseMatchingGroup: true };
+  try {
+    await f.command('messaging.conversation.create', create());
+    await f.fault(database => {
+      database.query('UPDATE messaging_members SET active=0 WHERE participant_id=?').run(bob.id);
+    });
+    expect((await f.command('messaging.conversation.create', shortcut)).value.id).toBe('replacement');
+    await f.fault(database => {
+      database.query("UPDATE messaging_conversations SET archived=1 WHERE id='conversation-one'").run();
+      database.query("INSERT INTO messaging_members(id,scope_id,conversation_id,participant_id,kind,role,active,joined_at,history_from,read_sequence) VALUES('extra','application','replacement',?,'user','member',1,1,1,0)").run(carol.id);
+    });
+    expect((await f.command('messaging.conversation.create', { ...shortcut, id: 'fresh', requestId: 'match-extra' })).value.id).toBe('fresh');
+    await f.command('messaging.contact', { actor: bob, action: 'block', userId: alice.id, requestId: 'block' });
+    expect((await f.command('messaging.conversation.create', { ...shortcut, id: 'blocked', requestId: 'match-blocked' })).code).toBe('MESSAGING_BLOCKED');
+  } finally { await f.close(); }
+}, 30000);
 
 test('notification contexts preserve canonical public versus inbox origin before receiver admission', async () => {
   const f = await fixture(), hash = 'a'.repeat(64), actor = { ...alice, inboxPolicies: { team: hash } }, operator = { ...staff, supportPolicies: { team: hash }, inboxStaffPolicies: { team: hash } };

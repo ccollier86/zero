@@ -75,7 +75,11 @@ export class MessagingWorkspaceController {
       this.transcript = new MessagingWorkspaceTranscript(this.source, id, current, { signal, onError }, () => this.state.messages,
         (messages, hasOlder, hasNewer) => { if (current()) this.set({ messages, ...(hasOlder === undefined ? {} : { hasOlder }), ...(hasNewer === undefined ? {} : { hasNewer }) }); }, () => this.following, this.maximum);
       this.transcript.receive(page);
-      this.stopHead = this.source.watchMessages(id, value => { if (current()) this.transcript?.receive(value); }, { signal, query: { limit: 50 }, onError, onConnection: live => { if (current()) this.set({ live }); } });
+      this.stopHead = this.source.watchMessages(id, value => { if (!current()) return;
+        this.transcript?.receive(value);
+        // A consent or membership change can reach the head before the inbox, including an off-page selection.
+        if (value.history && value.history.revision > (this.state.conversation?.revision ?? 0)) void this.refreshSelected(epoch);
+      }, { signal, query: { limit: 50 }, onError, onConnection: live => { if (current()) this.set({ live }); } });
       if (current()) this.set({ loading: false });
     } catch { if (current()) this.denySelection(); }
   }
@@ -117,9 +121,14 @@ export class MessagingWorkspaceController {
   }
   retryFile(id: string): Promise<void> { return this.canEdit() && this.state.uploads.some(row => row.id === id) ? this.uploads.retry(id) : Promise.resolve(); }
   removeFile(id: string): Promise<void> { return this.canEdit() && this.state.uploads.some(row => row.id === id) ? this.uploads.remove(id).catch(() => { this.set({ error: 'The file was removed from this draft; server cleanup is not yet confirmed.' }); }) : Promise.resolve(); }
-  async attachment(id: string): Promise<Blob> {
+  /** A caller may cancel playback without detaching the selection's access-loss fence. */
+  async attachment(id: string, signal?: AbortSignal): Promise<Blob> {
     const conversation = this.state.selectedId, epoch = this.selection; if (!conversation || !this.current()) throw new DOMException('Messaging selection changed.', 'AbortError');
-    const file = await this.source.attachments.download(conversation, id, { signal: this.selectedAbort?.signal });
+    const selection = this.selectedAbort?.signal;
+    const active = signal && selection ? AbortSignal.any([signal, selection]) : signal ?? selection;
+    active?.throwIfAborted();
+    const file = await this.source.attachments.download(conversation, id, { signal: active });
+    active?.throwIfAborted();
     if (!this.current() || epoch !== this.selection) throw new DOMException('Messaging selection changed.', 'AbortError'); return file;
   }
   markPresented(sequence: number, expectedId = this.state.selectedId): Promise<void> {
@@ -141,8 +150,11 @@ export class MessagingWorkspaceController {
     if (this.state.status !== 'ready') { this.started = false; this.set({ status: 'loading', error: null }); await this.start(); }
     if (id && this.current() && epoch === this.selection && this.state.status === 'ready') await this.select(id);
   }
-  create(input: { kind?: 'direct' | 'group'; title?: string; userIds: readonly string[] }): Promise<void> {
-    const intent = structuredClone(input); return this.conversationCommand('Start conversation', 'conversation.create', options => this.source.conversations.create(intent, options));
+  create(input: Parameters<WorkspaceSource['conversations']['create']>[0]): Promise<void> {
+    const intent = structuredClone(input);
+    const audience = intent.reuseMatchingGroup ? new Set([this.userId, ...intent.userIds]) : undefined;
+    return this.conversationCommand('Start conversation', 'conversation.create',
+      options => this.source.conversations.create(intent, options), undefined, audience);
   }
   openAssistant(id: string): Promise<void> { return this.conversationCommand('Open assistant', 'assistant.open', options => this.source.assistants.open(id, {}, options)); }
   openSupport(mode?: 'assistant' | 'human', inboxId?: string): Promise<void> {
@@ -253,7 +265,7 @@ export class MessagingWorkspaceController {
       finally { if (this.refreshing === owner) this.refreshing = null; if (owner.again && this.current() && epoch === this.selection && !this.selectedAbort?.signal.aborted) void this.refreshSelected(epoch); }
     }); this.refreshing = owner; return owner.task;
   }
-  private conversationCommand(label: string, operation: string, run: (options: MessagingMutationOptions) => Promise<ConversationRecord>, expectedId?: string): Promise<void> {
+  private conversationCommand(label: string, operation: string, run: (options: MessagingMutationOptions) => Promise<ConversationRecord>, expectedId?: string, audience?: ReadonlySet<string>): Promise<void> {
     const epoch = this.selection;
     return this.commands.execute(label, run, async (receipt: MessagingReceipt) => {
       if (receipt.operation !== operation || !receipt.resourceId || expectedId && receipt.resourceId !== expectedId) throw new Error();
@@ -261,6 +273,13 @@ export class MessagingWorkspaceController {
     }, (value: ConversationRecord) => {
       if (!value || expectedId && value.id !== expectedId) throw new Error(); this.latestConversations(expectedId ? this.state.showArchived : false);
       if (epoch !== this.selection) return;
+      // A valid receipt can precede a roster change. Never redirect a private draft to a different audience.
+      if (audience && (value.kind !== 'group' || value.archived || value.managedGroupId || value.participants.length !== audience.size
+        || value.participants.some(person => person.kind !== 'user' || !audience.has(person.id))
+        || new Set(value.participants.map(person => person.id)).size !== audience.size)) {
+        this.set({ error: 'The group changed. Review its current members before opening it from Messages.' });
+        return;
+      }
       if (this.state.selectedId === value.id) { this.set({ conversation: value }); void this.refreshSelected(epoch); }
       else void this.select(value.id);
     });

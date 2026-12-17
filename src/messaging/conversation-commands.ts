@@ -5,10 +5,14 @@ import { assertMessagingContact, assertRevision, captureMessagingActor, conversa
 import { messagingArray, messagingChoice, messagingFail, messagingId, messagingInteger, messagingRecord, messagingText } from './validation';
 import { queueMessagingAssistant } from './message-commands';
 import type { JobConversation } from './job-model';
+import { captureGroupReuse, groupRoster, matchingGroup } from './matching-group';
+import { endGroupMembership } from './membership-history';
+import { recordMessagingRead } from './read-sharing';
 
+/** Check current admission before resolving either an existing receipt or an exact group match. */
 export function createMessagingConversation(context: DatabaseWriteCommandContext, input: unknown): unknown {
   return messagingCommand(context, () => {
-    const r = messagingRecord(input, ['actor', 'id', 'requestId', 'kind', 'title', 'userIds', 'contactsOnly', 'maxParticipants']);
+    const r = messagingRecord(input, ['actor', 'id', 'requestId', 'kind', 'title', 'userIds', 'contactsOnly', 'maxParticipants', 'reuseMatchingGroup']);
     const actor = captureMessagingActor(r.actor), kind = messagingChoice(r.kind, ['direct', 'group']), id = messagingId(r.id), title = messagingText(r.title, 200, true);
     if (actor.portal) messagingFail('MESSAGING_FORBIDDEN', 403);
     const maximum = messagingInteger(r.maxParticipants, 2, 100), users = [...new Set(messagingArray(r.userIds, maximum - 1).map(messagingId))];
@@ -16,10 +20,16 @@ export function createMessagingConversation(context: DatabaseWriteCommandContext
     const relationshipEpoch = actor.directEpochs?.[users[0]!];
     if (actor.directEpochs !== undefined && (kind !== 'direct' || !relationshipEpoch)) messagingFail('MESSAGING_FORBIDDEN', 403);
     for (const other of users) assertMessagingContact(context, actor, other, r.contactsOnly);
-    return messagingIntent(context, actor, r.requestId, ['conversation.create', kind, title, users, ...(relationshipEpoch ? [relationshipEpoch] : [])], () => {
+    const reuse = captureGroupReuse(kind, r.reuseMatchingGroup);
+    // Preserve the published receipt digest for ordinary creation, including its original user order.
+    const intent = ['conversation.create', kind, title, reuse ? users.sort() : users, ...(relationshipEpoch ? [relationshipEpoch] : []), ...(reuse ? [true] : [])];
+    return messagingIntent(context, actor, r.requestId, intent, () => {
       const now = Date.now(), members = [actor.id, ...users];
+      const existing = reuse && matchingGroup(context, actor, members);
+      if (existing) return existing;
       const row: ConversationRow = { id, scope_id: actor.scopeId, kind, title, revision: 1, created_at: now, updated_at: now, public_updated_at: now, archived: 0,
-        created_by: actor.id, owner: 'human', owner_id: null, owner_epoch: 1, internal_sequence: 0, public_sequence: 0, channel_id: null, members_json: JSON.stringify(members),
+        created_by: actor.id, owner: 'human', owner_id: null, owner_epoch: 1, internal_sequence: 0, public_sequence: 0, channel_id: null,
+        members_json: kind === 'group' ? groupRoster(members) : JSON.stringify(members),
         ...(relationshipEpoch ? { relationship_epoch: relationshipEpoch } : {}) };
       context.db.createStrict('messaging_conversations', row);
       for (const user of members) context.db.createStrict('messaging_members', { id: memberKey(id, user), scope_id: actor.scopeId, conversation_id: id, participant_id: user, kind: 'user', role: user === actor.id ? 'owner' : 'member', active: 1, joined_at: now, history_from: 1, read_sequence: 0 });
@@ -67,12 +77,13 @@ export function changeMessagingConversation(context: DatabaseWriteCommandContext
           const history = messagingChoice(r.history, ['all', 'since-join']);
           assertMessagingContact(context, actor, user, r.contactsOnly);
           const row = { id: key, scope_id: actor.scopeId, conversation_id: conversation.id, participant_id: user, kind: 'user', role: 'member', active: 1,
-            joined_at: Date.now(), history_from: history === 'since-join' ? conversation.public_sequence + 1 : 1, read_sequence: conversation.public_sequence };
+            joined_at: Date.now(), history_from: history === 'since-join' || prior?.has_voluntary_history === 1 ? conversation.public_sequence + 1 : 1, read_sequence: conversation.public_sequence };
           if (prior) context.db.update('messaging_members', key, row); else context.db.createStrict('messaging_members', row);
-          updates.members_json = JSON.stringify([...members, user]);
+          updates.members_json = groupRoster([...members, user]);
         } else {
           if (!prior?.active || prior.role === 'owner') messagingFail('MESSAGING_FORBIDDEN', 403);
-          context.db.update('messaging_members', key, { active: 0 }); updates.members_json = JSON.stringify(members.filter(id => id !== user));
+          endGroupMembership(context, actor, conversation, prior);
+          updates.members_json = groupRoster(members.filter(id => id !== user));
         }
       }
       context.db.update('messaging_conversations', conversation.id, updates);
@@ -85,6 +96,7 @@ export function markMessagingRead(context: DatabaseWriteCommandContext, input: u
     const r = messagingRecord(input, ['actor', 'id', 'requestId', 'throughSequence']), actor = captureMessagingActor(r.actor), { conversation, member } = conversationMember(context, actor, r.id);
     const through = messagingInteger(r.throughSequence, 0, staffTimeline(conversation, member) ? conversation.internal_sequence : conversation.public_sequence);
     return messagingIntent(context, actor, r.requestId, ['read', conversation.id, through], () => {
+      recordMessagingRead(context, conversation, member, through);
       const next = Math.max(through, member.read_sequence); context.db.update('messaging_members', member.id, { read_sequence: next }); return { throughSequence: next };
     });
   });

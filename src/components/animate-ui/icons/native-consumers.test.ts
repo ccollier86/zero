@@ -7,8 +7,11 @@ const COMPONENTS = new URL('../../', import.meta.url);
 // These exact semantic glyphs are missing from Zero's catalog. New exceptions
 // need explicit review; adding a native glyph makes its old fallback fail here.
 const FALLBACKS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'messaging/composer-attachments.tsx': { Camera: 'camera', Images: 'images', Mic: 'mic', Video: 'video' },
   'messaging/conversation-activity.tsx': { Bot: 'bot', Mic: 'mic' },
   'messaging/message-bubble.tsx': { CheckCheck: 'check-check', CircleAlert: 'circle-alert', File: 'file' },
+  'messaging/messaging-composer.tsx': { Mic: 'mic' },
+  'messaging/workspace-calls.tsx': { Phone: 'phone', Video: 'video' },
   'messaging/workspace-message-actions.tsx': { Ellipsis: 'ellipsis' },
   'blog/blog-search.tsx': { FileText: 'file-text', Tag: 'tag', Folder: 'folder' },
   'blog/blog-post-editor.tsx': { History: 'history', Save: 'save' },

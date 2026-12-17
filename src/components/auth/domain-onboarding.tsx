@@ -139,7 +139,7 @@ function DomainOnboardingScope({
         )}
 
         {onboarding.status === 'proof-pending' && (
-          <form className="space-y-3" onSubmit={complete}>
+          <form data-zero-auth-form className="space-y-3" onSubmit={complete}>
             <p role="status" className="text-sm text-muted-foreground">
               If this identity is eligible, verification instructions were sent. Enter the proof token from that message.
             </p>

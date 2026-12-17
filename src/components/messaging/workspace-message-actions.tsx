@@ -5,12 +5,14 @@ import { Ellipsis } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
 import { Popover, PopoverContent, PopoverTrigger } from '../popover';
+import { useChatPopover } from './use-chat-popover';
 import { MESSAGING_REACTIONS, type DurableMessage } from '../../messaging/contracts';
 import { modals } from '../../modals';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 
 /** Ordinary native mutations, never optimistic deletion or delivery claims. */
 export function WorkspaceMessageActions({ message, controller }: { message: DurableMessage; controller: MessagingWorkspaceController }) {
+  const contentProps = useChatPopover();
   const [open, setOpen] = useState(false), [edit, setEdit] = useState<{ text: string; revision: number } | null>(null);
   const state = controller.getSnapshot(), own = message.authorKind === 'user' && message.authorId === controller.userId;
   const busy = !!state.command && state.command.phase !== 'rejected';
@@ -28,7 +30,7 @@ export function WorkspaceMessageActions({ message, controller }: { message: Dura
   };
   return <Popover open={open} onOpenChange={value => { setOpen(value); if (!value) setEdit(null); }}>
     <PopoverTrigger asChild><Button variant="ghost" size="icon-xs" aria-label="Message options" disabled={busy}><Ellipsis /></Button></PopoverTrigger>
-    <PopoverContent align={own ? 'end' : 'start'} className="zero-messaging-message-actions" aria-label="Message actions">
+    <PopoverContent {...contentProps} align={own ? 'end' : 'start'} className="zero-messaging-message-actions" aria-label="Message actions">
       {edit ? <><Textarea aria-label="Edit message" value={edit.text} maxLength={state.capabilities?.maxMessageLength ?? 20000} disabled={busy}
         onChange={event => setEdit({ ...edit, text: event.target.value })} />
         <div className="zero-messaging-workspace-tools"><Button size="sm" variant="ghost" disabled={busy} onClick={() => setEdit(null)}>Cancel edit</Button>

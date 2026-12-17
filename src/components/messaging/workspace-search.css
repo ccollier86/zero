@@ -1,0 +1,58 @@
+/* Keep the query and page controls reachable while a single local viewport scrolls. */
+.zero-messaging-start .zero-messaging-search {
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  gap:.5rem;
+  margin-top:0;
+  min-height:0;
+  font-size:.875rem;
+  color:var(--foreground);
+}
+.zero-messaging-search p {
+  margin:.25rem;
+  color:var(--muted-foreground);
+  font-size:.8125rem;
+}
+.zero-messaging-search > button { align-self:flex-start }
+.zero-messaging-search .zero-messaging-search-scroll {
+  min-height:5rem;
+  height:min(21rem, 45dvh);
+}
+.zero-messaging-search [data-search-result],
+.zero-messaging-search article {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:.25rem;
+  width:100%;
+  height:auto;
+  min-width:0;
+  padding:.6875rem .625rem;
+  overflow-wrap:anywhere;
+  border-radius:.75rem;
+  text-align:start;
+  font-weight:400;
+  white-space:pre-wrap;
+}
+.zero-messaging-search [data-search-result] > [dir=auto] {
+  display:-webkit-box;
+  -webkit-line-clamp:2;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+}
+.zero-messaging-search-meta {
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:.25rem;
+  font-size:.75rem;
+}
+.zero-messaging-search-meta time, .zero-messaging-search small { color:var(--muted-foreground) }
+.zero-messaging-search [data-search-anchor] { background:color-mix(in oklab,var(--primary) 10%,var(--popover)) }
+.zero-messaging-search :is(article,[data-search-result]):focus-visible {
+  outline:2px solid var(--ring);
+  outline-offset:-2px;
+}
+.zero-messaging-search-nav { display:flex; justify-content:space-between; flex-wrap:wrap; gap:.25rem }
+.zero-messaging-search-nav button { min-height:44px; gap:.25rem; padding-inline:.5rem; font-size:.8125rem }

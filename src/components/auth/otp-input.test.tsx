@@ -11,8 +11,11 @@ describe('OTPInput accessibility layout', () => {
     }));
 
     expect(markup).toContain('max-w-full overflow-x-auto');
-    expect(markup).toContain('size-9');
-    expect(markup).toContain('sm:size-10');
+    // Let the six wrappers shrink together while preserving the digit height.
+    expect(markup.match(/data-zero-auth-digit=/g)).toHaveLength(6);
+    expect(markup.match(/w-9 min-w-\[1ch\] sm:w-10/g)).toHaveLength(6);
+    expect(markup.match(/h-9 w-full/g)).toHaveLength(6);
+    expect(markup.match(/sm:h-10/g)).toHaveLength(6);
     expect(markup).toContain('motion-reduce:transition-none');
   });
 });

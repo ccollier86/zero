@@ -235,7 +235,7 @@ export function EmailVerificationForm({
 
   if (shouldShowTokenEntry) {
     return (
-      <div className={cn('space-y-5', className)}>
+      <div data-zero-auth-form className={cn('space-y-5', className)}>
         <form onSubmit={handleTokenSubmit} className="space-y-4">
           <AuthHeader
             title="Verify email"
@@ -278,7 +278,7 @@ export function EmailVerificationForm({
   }
 
   return (
-    <form onSubmit={handleVerify} className={cn('space-y-4', className)} aria-busy={submitting}>
+    <form data-zero-auth-form onSubmit={handleVerify} className={cn('space-y-4', className)} aria-busy={submitting}>
       <AuthHeader
         title="Verify email"
         description={tokenInfo ? `Confirm ${tokenInfo.user.email} to continue.` : 'Confirm your email to continue.'}

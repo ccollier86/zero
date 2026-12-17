@@ -74,13 +74,30 @@ next-themed ancestor; inherited custom properties still apply there.
 
 ## Workspace Height And Document Flow
 
-workspace uses a bounded small-viewport-height frame with a zero-minimum
-flex/grid content chain. The shell's header/sidebar remain outside the content
-panes; long master/detail screens scroll within their own regions rather than
-pushing the action bar below the page. Preserve `min-h-0 min-w-0 flex-1` in any
+`workspace` uses a bounded frame with a zero-minimum flex/grid content
+chain. The header and sidebar stay outside the scrolling content panes.
+Preserve `min-h-0 min-w-0 flex-1` in any
 extra page wrappers and let the chosen data-control component own its scroll
 regions. See [MasterDetailPage](../data-controls/master-detail.md) and
 [ListDetailLayout](../components/primitives/list-detail.md) for complete examples.
+
+In source after 2.14.1, narrow screens and devices with a coarse pointer
+use the dynamic viewport height (`100dvh`) for the default workspace,
+with the small viewport height as fallback. The shell and portaled mobile
+sidebar each respect safe areas. Keep this padding in one place when
+removing local mobile workarounds. The header can wrap its actions, and
+the sidebar toggle and mobile menu rows have 44 CSS pixel touch targets.
+Keep browser zoom available. The [shared sign-in controls](../guardian/auth-primitives.md)
+also account for short screens and larger text.
+
+The [browser regression](../../../src/components/app-shell/app-shell-mobile.browser.test.ts)
+signs in through Guardian with synthetic data, scrolls a long workspace,
+opens the mobile sidebar after rotation and checks the last navigation item.
+The source check covered Chromium, Firefox and WebKit at widths from 320
+to 1280 CSS pixels. Chromium also simulated top, bottom and landscape side
+insets. On physical phones, repeat the sign-in with the keyboard visible,
+collapse and expand the browser toolbar, and open the sidebar without
+dragging the page. Check both orientations with larger text enabled.
 
 document preserves natural page scrolling for landing pages, long articles and
 traditional vertically growing content. topbar and minimal retain that default;

@@ -13,6 +13,7 @@ import { createMessagingActorResolver, sameMessagingAdmission } from './authorit
 import { messagingSupportInboxes, selectMessagingSupportInbox } from './support-inbox-policy';
 import { messagingArray, messagingChoice, messagingFail, messagingHash, messagingId, messagingInteger, messagingRecord, messagingText } from './validation';
 import type { ConversationRecord, DurableMessage, MessagingDirectoryEntry, MessagingMutationOptions, MessagingPage, MessagingContact } from './contracts';
+import type { MessagingReadSharing, MessagingReadTime } from './contracts';
 import type { MessagingServerApi } from './server-contracts';
 import type { MessagingAttachmentService } from './attachment-service';
 import { projectMessagingCommit as afterCommit } from './mutation-projection';
@@ -23,6 +24,7 @@ import { MessagingVisitors } from './visitor-service';
 import { selectMessagingConversationAssistant, type MessagingAssistantRoute } from './assistant-selection';
 import { cloneDatabaseSerializableValue } from '../databases/database-operations';
 import type { MessagingRelationshipNotice, MessagingRelationshipReader } from './relationship-policy';
+import { captureGroupReuse, groupRoster } from './matching-group';
 
 export interface MessagingAuthority { readonly access: RequestAuthorizationAccess; readonly scope: ServiceDataScope; assertCurrentAuthoritySync(): void }
 export interface MessagingDirectory {
@@ -143,6 +145,14 @@ export class MessagingService {
       check(); const result = decorate([row])[0]!; check(); return result;
     };
     const message = (conversationId: string, id: string, signal?: AbortSignal) => read<DurableMessage>('messaging.message', { conversationId: messagingId(conversationId), id: messagingId(id) }, signal);
+    /** Match the current Guardian account and tenant, including support-only portal restrictions. */
+    const eligiblePeer = (peerId: string) => this.deps.directory.notificationRecipient(scope, messagingId(peerId), false, 'direct');
+    /** Never expose a peer key or a unilateral choice in the browser-facing preference. */
+    const readSharing = async (id: string, signal?: AbortSignal): Promise<MessagingReadSharing> => {
+      const { peerId, enabled, mutual, revision } = await read<MessagingReadSharing & { peerId: string }>(
+        'messaging.conversation.read-sharing', { id }, signal);
+      return { enabled, revision, mutual: mutual && eligiblePeer(peerId) };
+    };
     const changeConversation = (id: string, expectedRevision: number, action: string, value: unknown, options: MessagingMutationOptions) => {
       const target = messagingId(id), revision = messagingInteger(expectedRevision);
       if (action === 'add' || action === 'transfer') peer([messagingId(value)]);
@@ -202,6 +212,8 @@ export class MessagingService {
       capabilities: async () => {
         const captured = actor();
         return { enabled: true, directory: this.deps.config.directory, canSupport: captured.staff, maxMessageLength: this.deps.config.maxMessageLength, maxParticipants: this.deps.config.maxParticipants, maxUploadBytes: this.deps.config.maxUploadBytes,
+          ...(!captured.portal && captured.kind === 'user' ? { readSharing: true } : {}),
+          ...(!captured.portal && captured.directEpochs === undefined ? { historyPeriods: true } : {}),
           assistant: !captured.portal && Object.keys(captured.assistantPolicies ?? {}).length > 0, notifications: this.deps.config.notifications, support: !!this.deps.config.support,
           supportAssistant: !!this.deps.config.support && !!this.deps.config.assistant && !!captured.assistantPolicies?.[this.deps.config.assistant.id],
           portal: captured.portal === true, supportInboxes: Object.keys(this.deps.config.supportInboxes ?? {}).length > 0,
@@ -213,6 +225,12 @@ export class MessagingService {
         check(); const result = { ...page, items: page.items.map(row => ({ ...row,
           ...(this.deps.privateAvatar ? { privateAvatar: privateAvatar(row.id) ?? null } : {}) })) }; check(); return result; }),
       receipt: (requestId, options) => read('messaging.receipt', { requestId: messagingId(requestId) }, options?.signal),
+      historyPeriods: {
+        list: (query = {}, options) => audit('history', null, () =>
+          read('messaging.history.periods', { query: messagingRecord(query, ['after', 'limit']) }, options?.signal)),
+        messages: (periodId, query = {}, options) => audit('history', null, () =>
+          read('messaging.history.messages', { periodId: messagingId(periodId), query: messagingRecord(query, ['before', 'limit', 'search']) }, options?.signal)),
+      },
       conversations: {
         list: (query = {}, options) => audit('conversations', null, async () => {
           const captured = actor(), check = final(captured), page = await read<MessagingPage<ConversationRecord>>('messaging.conversations', { query }, options?.signal);
@@ -231,13 +249,22 @@ export class MessagingService {
           check(); return { items, hasMore: false, nextCursor: null };
         }),
         create: (input, options) => {
-          const r = messagingRecord(input, ['kind', 'title', 'userIds']), opts = mutation(options), users = [...new Set(messagingArray(r.userIds, this.deps.config.maxParticipants - 1).map(messagingId))];
+          const r = messagingRecord(input, ['kind', 'title', 'userIds', 'reuseMatchingGroup']), opts = mutation(options), users = [...new Set(messagingArray(r.userIds, this.deps.config.maxParticipants - 1).map(messagingId))];
           const kind = messagingChoice(r.kind ?? (users.length === 1 ? 'direct' : 'group'), ['direct', 'group']);
+          const reuse = captureGroupReuse(kind, r.reuseMatchingGroup);
           if (this.deps.relationships && kind !== 'direct') messagingFail('MESSAGING_FORBIDDEN', 403);
           peer(users);
           const id = 'conversation_' + messagingHash([scopeId, identity.userId, opts.requestId]).slice(0, 40);
-          return afterCommit(write('messaging.conversation.create', { id, kind, title: messagingText(r.title ?? '', 200, true),
-            userIds: users, contactsOnly: this.deps.config.directory === 'contacts', maxParticipants: this.deps.config.maxParticipants }, opts, users, () => peer(users)), () => conversation(id, opts.signal));
+          return afterCommit(write<{ id: string }>('messaging.conversation.create', { id, kind, title: messagingText(r.title ?? '', 200, true),
+            ...(reuse ? { reuseMatchingGroup: true } : {}), userIds: reuse ? users.sort() : users,
+            contactsOnly: this.deps.config.directory === 'contacts', maxParticipants: this.deps.config.maxParticipants }, opts, users, () => peer(users)), async accepted => {
+            const record = await conversation(accepted.id, opts.signal);
+            // A concurrent membership change or replay cannot redirect a shortcut to a different audience.
+            if (reuse && (record.kind !== 'group' || record.archived || record.managedGroupId != null
+              || record.participants.some(member => member.kind !== 'user')
+              || groupRoster(record.participants.map(member => member.id)) !== groupRoster([identity.userId, ...users]))) messagingFail('MESSAGING_REVISION_CONFLICT');
+            return record;
+          });
         },
         rename: (id, revision, title, opts) => changeConversation(id, revision, 'rename', messagingText(title, 200, true), opts),
         archive: (id, revision, archived, opts) => changeConversation(id, revision, 'archive', archived, opts),
@@ -246,6 +273,20 @@ export class MessagingService {
         removeParticipant: async (id, revision, participantId, opts) => { await write('messaging.conversation.change', { id: messagingId(id), expectedRevision: messagingInteger(revision), action: 'remove', value: messagingId(participantId) }, opts); return { removed: true }; },
         markRead: (id, throughSequence, opts) => afterCommit(write<{ throughSequence: number }>('messaging.conversation.read', { id: messagingId(id), throughSequence: messagingInteger(throughSequence, 0) }, opts), async accepted => {
           const current = await conversation(id, opts.signal); return { throughSequence: accepted.throughSequence, unreadCount: current.unreadCount };
+        }),
+        readSharing: (id, opts) => audit('read.sharing', messagingId(id), () => readSharing(id, opts?.signal)),
+        setReadSharing: async (id, enabled, expectedRevision, options) => {
+          if (typeof enabled !== 'boolean') messagingFail('MESSAGING_INPUT_INVALID', 422);
+          const opts = mutation(options), input = { id: messagingId(id), enabled, expectedRevision: messagingInteger(expectedRevision, 0) };
+          // Positive consent needs a current peer at commit. A member can still turn off an old preference.
+          const recipients = enabled ? [(await read<{ peerId: string }>('messaging.conversation.read-sharing', { id }, opts.signal)).peerId] : [];
+          return afterCommit(write('messaging.conversation.set-read-sharing', input, opts, recipients, () => peer(recipients)),
+            () => readSharing(id, opts.signal));
+        },
+        readTime: (id, messageId, opts) => audit('read.time', messagingId(id), async () => {
+          const { peerId, readAt } = await read<MessagingReadTime & { peerId?: string }>(
+            'messaging.conversation.read-time', { id, messageId: messagingId(messageId) }, opts?.signal);
+          return { readAt: peerId && eligiblePeer(peerId) ? readAt : null };
         }),
         takeover: (id, epoch, opts) => ownership(id, epoch, 'human', opts),
         handBack: (id, epoch, owner, opts) => ownership(id, epoch, messagingChoice(owner, ['assistant', 'triage']), opts),
@@ -312,6 +353,6 @@ export class MessagingService {
         },
       },
     };
-    return Object.freeze({ ...api, assistants: Object.freeze(api.assistants), review: Object.freeze(api.review), conversations: Object.freeze(api.conversations), messages: Object.freeze(api.messages), contacts: Object.freeze(api.contacts), support: Object.freeze(api.support) });
+    return Object.freeze({ ...api, historyPeriods: Object.freeze(api.historyPeriods), assistants: Object.freeze(api.assistants), review: Object.freeze(api.review), conversations: Object.freeze(api.conversations), messages: Object.freeze(api.messages), contacts: Object.freeze(api.contacts), support: Object.freeze(api.support) });
   }
 }
