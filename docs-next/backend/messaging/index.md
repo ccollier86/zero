@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: native-messaging
 maturity: experimental
-applies_to: ["2.11.1 source/local contract; verify committed archive and external release qualification receipt"]
+applies_to: ["2.15.0"]
 ---
 
 # Messaging
@@ -30,6 +30,9 @@ Email-to-conversation bridging is not a messaging requirement or release gate.
 [Notifications](./notifications.md) · [Guardian presence](../guardian/presence.md)
 
 ## Start Here
+
+**Already deploying chat?** Start with the [2.15.0 server rollout](./configuration.md#messaging-realm-upgrade-after-2141)
+and [workspace checks](../../frontend/messaging/workspace.md#upgrading-an-existing-chat-app).
 
 1. Read [configuration and facade](./configuration.md), choose `everyone` or
    `contacts`, and enable `messaging` in the existing Zero configuration. Disabled
@@ -67,8 +70,7 @@ and release selection are recorded separately; source availability is not proof
 an older installed archive has this backend.
 
 The [native managed workspace](../../frontend/messaging/workspace.md)
-uses the existing AppProvider and SDK. Before adopting the 2.15.0 client,
-review the [messaging migrations](./configuration.md#messaging-realm-upgrade-after-2141). Its
+uses the existing AppProvider and SDK. Its
 [focused review](../../_work/messaging-workspace-review.md) distinguishes source
 browser, package-import and remaining installed deployment evidence.
 

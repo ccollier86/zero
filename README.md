@@ -340,7 +340,9 @@ apps. Start with the
   boundaries, sitemap, and file-router behavior.
 - The [messaging workspace guide](./docs-next/frontend/messaging/workspace.md)
   covers setup, private avatars, timeline search, voice notes, groups and
-  optional call controls. See the
+  optional call controls. Existing chat apps should follow the
+  [2.15.0 rollout checklist](./docs-next/frontend/messaging/workspace.md#upgrading-an-existing-chat-app).
+  See the
   [messaging roadmap](./pilot/roadmap.md), [work status](./pilot/status.md)
   and [changelog](./CHANGELOG.md) for plans, verification and release status.
 - [Zero Product Roadmap](./docs/platform-roadmap.md): living, unordered product

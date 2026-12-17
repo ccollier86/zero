@@ -21,8 +21,8 @@ composer, identity/presence, typing, menus and shared confirmations over
 create a second application sidebar, authenticate a second client, copy the
 theme, expose private tables or require fabricated row-change events.
 
-This is the native contract. Check the selected archive's commit/hash
-before using it; an older package labeled `2.6.0` may not contain these exports.
+For a new integration, see [Ordinary integration](#ordinary-integration).
+For an existing deployment, follow the [upgrade checklist](#upgrading-an-existing-chat-app).
 
 Optional [notification sounds and quiet active conversations](../notifications/sounds.md)
 are owned by AppProvider's shared feedback policy. The native workspace registers
@@ -64,6 +64,39 @@ belongs to `@zero/framework/messaging/server`, not a browser bundle.
 Single tenancy selects the app's private messaging Fabric database. Multi
 tenancy selects the current Guardian organization's private database. Do not
 pass a tenant ID from a URL, selector, participant record or search field.
+
+## Upgrading an existing chat app
+
+**Required for 2.14.1 → 2.15.0.** Follow the [server rollout and recovery
+steps](../../backend/messaging/configuration.md#messaging-realm-upgrade-after-2141)
+before enabling the updated browser client. A standard `MessagingWorkspace`
+keeps its AppProvider, Guardian configuration, private storage and existing
+read policy. Rebuild with the matching SDK and Zero styles. No new chat
+provider, database name or keyboard library is required.
+
+| App feature | What to check |
+| --- | --- |
+| A custom SDK adapter or test double | Implement the [new client methods](../../guides/upgrade.md#zero-2150-chat-and-mobile-update). The Past groups view also needs `watchHistoryPeriods` and `watchHistoryMessages`. Use `watchReadTime` for live consent withdrawal. Keep the server's capability checks. |
+| A proxy or route allowlist | Forward authenticated `/api/messaging/history-periods` and its children, conversation `read-sharing` and message `read-time` routes. Preserve `historyPeriodId` on private file requests. Keep live event streams unbuffered and out of shared caches. |
+| Phone layout overrides | Keep a bounded workspace with `min-height: 0`. Review duplicate keyboard spacers, forced scrolling, fixed heights and safe-area padding. Test [sign-in](../guardian/auth-primitives.md), the sidebar and [keyboard](#mobile-keyboard) on real phones before retiring overrides. Preserve pinch zoom. |
+| Media restrictions | Verify private uploads and downloads. Check that the app's content policy allows the local `blob:` previews it uses. Voice recording needs a secure context, browser recording support and microphone permission. Test the denied path too. |
+| Audio or video calls | [Call controls](#audio-and-video-call-integrations) are optional. The app supplies authorized actions and call state. No provider is connected by updating Zero. |
+
+### Checks before reopening chat
+
+- Open an existing direct conversation. Start a group and confirm the
+  direct history and files stay private. Repeat with the same active group
+  and confirm it reopens. Previously inactive members gain no past access.
+- For an ordinary group, test voluntary departure, readmission and owner
+  removal. Check search and files as well as the timeline. A returning user
+  can read the earlier visit in Past groups and new messages after rejoining.
+  Content from the absence stays hidden. Sequence gaps can reveal counts.
+- Direct read sharing starts off. Verify that old read positions create no
+  timestamps, both participants must opt in for new messages, and withdrawal
+  clears an open read time.
+- On a phone, open and dismiss the keyboard, rotate with a multiline draft,
+  then send while a typing indicator is visible. Check both the input and
+  Send button. Confirm a reader scrolled into history keeps their place.
 
 ## Default Behavior
 

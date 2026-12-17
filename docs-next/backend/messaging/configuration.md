@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: configurable-messaging
 maturity: experimental
-applies_to: ["2.11.1 source/local contract; verify committed archive and external release qualification receipt"]
+applies_to: ["2.15.0"]
 ---
 
 # Configurable Messaging
@@ -272,9 +272,11 @@ one-time `readTime` query.
 
 ### Messaging realm upgrade after 2.14.1
 
-Install the compatible server and apply the normal private messaging realm
-migrations before enabling these client features. Realm 14 adds three
-migrations and preserves earlier migration identities.
+**For an existing 2.14.1 chat app, upgrade the server before serving the
+2.15.0 browser bundle.** The package updater changes the dependency. The
+managed runtime upgrades the private messaging databases from realm 11
+to 14. These three migrations preserve the earlier migration identities.
+They require no new application table or manual SYSTEM schema change.
 
 - 012 sorts and indexes retained ordinary group rosters. Membership grants,
   titles and messages keep their identities.
@@ -283,8 +285,40 @@ migrations and preserves earlier migration identities.
 - 014 creates empty read preferences and acknowledgment ranges. Existing
   read cursors grant no consent and supply no timestamps.
 
-The 2.14.1 archive lacks these capabilities. Check the installed build and
-the server's capabilities before offering the new controls.
+#### Rollout for retained chat data
+
+1. Rehearse on isolated, populated test data. Compare `zero-release --status`
+   with `zero-update ./my-app --dry-run`. On the trusted app checkout,
+   `zero-update ./my-app --check` installs the package and runs the app's
+   available checks. Verify the version, commit and SHA-256 in
+   `zero-release.json` and the installed framework version. Rebuild the
+   [server and actors](./index.md#acceptance-and-deployment) and the browser
+   assets from the same dependency.
+2. Stop old writers and take a consistent recovery copy of SYSTEM, the
+   app and tenant databases, private messaging files and attachment Storage.
+   Preserve the configured messaging root, owner identities and prior build.
+   Do not run old and new actors against the same files.
+3. Start one matching server with managed migrations enabled under the app's
+   migration policy. For persistent databases `migrate` defaults to `true`.
+   If normal startup uses `migrate: false`, plan an explicit migration-enabled
+   startup first. A retained owner with the old realm fingerprint blocks
+   migration-disabled startup. The app schema CLI alone cannot update it.
+4. Verify every retained application or tenant scope. The runtime validates
+   the owner catalog at startup and records the new fingerprint in SYSTEM
+   when each private database binds. Background recovery can still be in
+   progress after startup. Exercise authorized chat reads in each scope,
+   including an existing conversation and a private attachment where present.
+   Restart with the normal migration policy before reopening traffic.
+5. Serve the matching client and refresh cached app assets. Run the
+   [workspace checks](../../frontend/messaging/workspace.md#upgrading-an-existing-chat-app).
+   The 2.14.1 server rejects `reuseMatchingGroup`. Check the installed
+   build and the server's capabilities before offering the new controls.
+
+If startup or a scope fails, keep traffic paused. Check the configured root,
+actor build and migration error. Preserve the failed state for diagnosis.
+Correct the deployment or restore the matching backup and prior build
+together. Never clear a private database, edit its migration ledger or
+overwrite an ownership fingerprint to force startup.
 
 ### Application relationship policy
 

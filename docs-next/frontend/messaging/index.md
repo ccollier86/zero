@@ -13,6 +13,9 @@ applies_to: ["2.15.0"]
 
 # Messaging Components, Workspace And Typing
 
+For an existing deployment, read [Upgrading an existing chat app](./workspace.md#upgrading-an-existing-chat-app)
+before serving the new client.
+
 The [conversation timeline](./workspace.md#conversation-timeline) documents
 the local day labels, sent details, phone layout and optional participant
 actions in 2.15.0. See also [search and navigation](./workspace.md#finding-messages-and-returning-to-the-latest),
