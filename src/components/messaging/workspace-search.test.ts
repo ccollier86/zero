@@ -3,9 +3,26 @@ import { expect, test } from 'bun:test';
 import type { DurableMessage, MessageHistoryQuery, MessagingPage } from '../../messaging/contracts';
 import { MessagingWorkspaceController } from './messaging-workspace-controller';
 import { workspaceFixture } from './workspace.test-fixtures';
-import { readWorkspaceSearch } from './workspace-search';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { planWorkspaceSearch, searchExcerpt } from './workspace-search';
 
 type Page = MessagingPage<DurableMessage>;
+
+test('long hit descriptions show the prefix in context and retain plain text when inspecting', () => {
+  const text = 'a'.repeat(100) + ' <b>Réservation</b> confirmed';
+  const brief = renderToStaticMarkup(searchExcerpt(text, 'rés', false));
+  expect(brief.startsWith('…')).toBe(true);
+  expect(brief).toContain('&lt;b&gt;<mark>Réservation</mark>&lt;/b&gt;');
+  expect(renderToStaticMarkup(searchExcerpt(text, 'rés', true))).toStartWith('a'.repeat(100));
+  expect(searchExcerpt('unrelated text', '[.*]', false)).toBe('unrelated text');
+});
+
+// Exercise the same admission checks as the browser with one synthetic page per projection.
+async function readWorkspaceSearch(...args: Parameters<typeof planWorkspaceSearch>) {
+  const [{ controller, state }, , signal] = args;
+  const plan = await planWorkspaceSearch(...args);
+  return plan.project(await controller.source.messages.list(state.selectedId!, plan.query, { signal }));
+}
 
 /** Let the test alter the response after the controller has admitted its normal transcript. */
 async function fixture() {
@@ -49,7 +66,7 @@ test('cursor pages and cross-page match navigation use exclusive boundaries in e
   } finally { controller.dispose(); }
 });
 
-test('a distant anchor uses two bounded ranges without replacing a single transcript row or marking it read', async () => {
+test('a distant anchor uses one bounded live range without replacing a single transcript row or marking it read', async () => {
   const { read, calls, controller, f } = await fixture();
   try {
     const term = 'Synthetic';
@@ -57,7 +74,7 @@ test('a distant anchor uses two bounded ranges without replacing a single transc
     const { matches } = await read({ term, cursor: { before: 33, from: 1 } });
     calls.length = 0;
     const { detail } = await read({ term, selected: { matches, index: 0 } });
-    expect(calls).toEqual([{ before: 32, limit: 4 }, { after: 31, limit: 5 }]);
+    expect(calls).toEqual([{ after: 27, limit: 9 }]);
     expect(detail!.rows.map(row => row.sequence)).toEqual([28, 29, 30, 31, 32, 33, 34, 35, 36]);
     expect(controller.getSnapshot().messages).toBe(transcript);
     expect(f.reads).toEqual([]);
@@ -70,7 +87,7 @@ test('changed grants, mismatched threads, private notes and deleted or replaced 
     const term = 'Synthetic';
     const { matches } = await read({ term });
     for (const patch of [{ conversationId: 'foreign' }, { visibility: 'staff' as const }, { deleted: true }, { id: 'replacement' }, { revision: 2 }]) {
-      transport.respond = async (page, query) => query.after === undefined ? page : { ...page, items: [{ ...page.items[0]!, ...patch }] };
+      transport.respond = async (page, query) => query.after === undefined ? page : { ...page, items: page.items.map(row => row.id === matches.rows[0]!.id ? { ...row, ...patch } : row) };
       await expect(read({ term, selected: { matches, index: 0 } })).rejects.toThrow();
     }
     for (const change of [{ from: 2 }, { revision: 2 }, { visibility: 'staff' as const }]) {

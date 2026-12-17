@@ -41,6 +41,7 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
   SidebarRail,
+  useSidebar,
 } from '#zero/components/sidebar';
 import { Avatar, AvatarFallback, AvatarImage } from '#zero/components/ui/avatar';
 import {
@@ -94,6 +95,15 @@ export function AppShellSidebar({
   currentPath,
   customSidebar,
 }: AppShellSidebarProps) {
+  const { isMobile, openMobile, setOpenMobile } = useSidebar();
+  const previousPath = React.useRef(currentPath);
+  // Keep a guard-rejected route visible. Retire the sheet only on a committed path change or a switch to the rail.
+  React.useEffect(() => {
+    const changed = previousPath.current !== undefined && currentPath !== undefined && previousPath.current !== currentPath;
+    previousPath.current = currentPath;
+    if (openMobile && (!isMobile || changed)) setOpenMobile(false);
+  }, [currentPath, isMobile, openMobile, setOpenMobile]);
+
   if (customSidebar) {
     return (
       <Sidebar collapsible="icon">

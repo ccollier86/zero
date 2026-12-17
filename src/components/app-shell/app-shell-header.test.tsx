@@ -43,6 +43,18 @@ describe('AppShell outer header visibility', () => {
     }
   });
 
+  test('the generated header omits the toggle when there is no sidebar to open', () => {
+    for (const preset of ['dashboard', 'auth-dashboard', 'custom'] as const) {
+      const html = renderToStaticMarkup(
+        <AppShell preset={preset} sidebar={false} header={{ title: 'Visible title' }}>
+          <p>Application content</p>
+        </AppShell>,
+      );
+      expect(html).toContain('Visible title');
+      expect(html).not.toContain('data-sidebar="trigger"');
+    }
+  });
+
   test('minimal remains content-only even with header configuration', () => {
     const html = renderToStaticMarkup(
       <AppShell preset="minimal" header={{ title: 'Unused title' }}>

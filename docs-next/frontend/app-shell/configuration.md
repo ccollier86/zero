@@ -85,8 +85,11 @@ In source after 2.14.1, narrow screens and devices with a coarse pointer
 use the dynamic viewport height (`100dvh`) for the default workspace,
 with the small viewport height as fallback. The shell and portaled mobile
 sidebar each respect safe areas. Keep this padding in one place when
-removing local mobile workarounds. The header can wrap its actions, and
-the sidebar toggle and mobile menu rows have 44 CSS pixel touch targets.
+removing local mobile workarounds. On wide landscape phones the fixed
+sidebar clears the side cutout as well. The header can wrap its actions,
+and the sidebar toggle and expanded menu rows have 44 CSS pixel touch
+targets. A short document in a minimal or simple-sidebar layout counts
+safe-area padding inside its first screen so it can fit without scrolling.
 Keep browser zoom available. The [shared sign-in controls](../guardian/auth-primitives.md)
 also account for short screens and larger text.
 
@@ -95,7 +98,8 @@ signs in through Guardian with synthetic data, scrolls a long workspace,
 opens the mobile sidebar after rotation and checks the last navigation item.
 The source check covered Chromium, Firefox and WebKit at widths from 320
 to 1280 CSS pixels. Chromium also simulated top, bottom and landscape side
-insets. On physical phones, repeat the sign-in with the keyboard visible,
+insets, including a wide 844-pixel phone using the fixed sidebar. On
+physical phones, repeat the sign-in with the keyboard visible,
 collapse and expand the browser toolbar, and open the sidebar without
 dragging the page. Check both orientations with larger text enabled.
 

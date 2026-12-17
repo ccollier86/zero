@@ -68,11 +68,11 @@ export function WorkspaceManage({ controller, state, peerLabel, onPanel }: { onP
   };
   return <Popover open={open} onOpenChange={value => { setOpen(value); if (!value) setPanel('settings'); }}><PopoverTrigger asChild><Button size="icon-sm" variant="ghost" aria-label="Conversation options"><Settings aria-hidden="true" /></Button></PopoverTrigger>
     <PopoverContent {...contentProps} align="end" className="zero-messaging-start" aria-label={searching ? 'Search messages' : starting && peer ? 'Start a group' : 'Conversation settings'}>
-      {(searching || starting && peer) ? <div className="zero-messaging-group-heading">
+      {searching ? null : starting && peer ? <div className="zero-messaging-group-heading">
         <Button size="icon-sm" variant="ghost" aria-label="Back to conversation settings" onClick={() => setPanel('settings')}><ArrowLeft aria-hidden="true" /></Button>
-        <h3>{searching ? 'Search messages' : 'Start a group'}</h3>
+        <h3>Start a group</h3>
       </div> : <h3>Conversation settings</h3>}
-      {searching ? <WorkspaceSearch controller={controller} state={state} /> : <PopoverViewport className="zero-messaging-start-body" style={{ maxHeight: 'min(36rem, calc(var(--radix-popover-content-available-height, 100dvh) - 4rem))' }}>
+      {searching ? <WorkspaceSearch controller={controller} state={state} onBack={() => setPanel('settings')} /> : <PopoverViewport className="zero-messaging-start-body" style={{ maxHeight: 'min(36rem, calc(var(--radix-popover-content-available-height, 100dvh) - 4rem))' }}>
       {starting && peer ? <WorkspacePeerStart controller={controller} state={state} onStarted={() => setOpen(false)}
         direct={{ id: conversation.id, peerId: peer.id, name: peerLabel ?? state.people[peer.id]?.name ?? peer.name ?? 'your contact' }} /> : <>
       <Button type="button" className="zero-messaging-new-group" variant="ghost" onClick={() => setPanel('search')}>

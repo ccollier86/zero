@@ -82,6 +82,14 @@ test('a pending launch locks both actions, aborts on selection change and cannot
     expect(starts).toHaveLength(1);
     expect(actions.disabled).toBe(true);
     expect(actions.status).toBe('starting');
+    // The provider can report both connection and hang-up before its launch promise settles.
+    calls.current = { conversationId: 'one', kind: 'audio', status: 'ongoing' };
+    await act(async () => root.render(<Probe id="one" />));
+    expect(actions.label).toBe('Ongoing audio call');
+    calls.current = { ...calls.current, status: 'ended', durationSeconds: 88 };
+    await act(async () => root.render(<Probe id="one" />));
+    expect(actions.label).toBe('Audio call ended · 1:28');
+    expect(actions.disabled).toBe(true);
     await controller.select('two');
     await act(async () => root.render(<Probe id="two" />));
     expect(starts[0]?.aborted).toBe(true);

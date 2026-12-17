@@ -168,8 +168,15 @@
 .zero-messaging-start-person [data-start-person]:disabled { opacity:.6 }
 .zero-messaging-start:has(.zero-messaging-group-heading) [data-start-person] { min-height:44px }
 .zero-messaging-start:has(.zero-messaging-group-heading) :is(button, input) { min-height:42px; border-radius:1.25rem }
-@media(max-width:767px) {
-  .zero-messaging-start input { font-size:1rem }
+@media(max-width:48rem), (any-pointer:coarse) {
+  /* Keep focus from zooming the page again after leaving a touch-sized sign-in screen. */
+  .zero-messaging-workspace :is(input,textarea),
+  :is(.zero-messaging-start,.zero-messaging-history,.zero-messaging-message-actions) :is(input,textarea) {
+    font-size:max(16px,1rem,var(--zero-type-input-size,1rem));
+  }
+  .zero-messaging-workspace .zero-messaging-composer > [data-slot=textarea] { font-size:max(16px,1rem) }
+  .zero-messaging-list-heading .zero-messaging-workspace-tools { gap:.25rem; padding:0 }
+  .zero-messaging-list-heading .zero-messaging-workspace-tools button { min-width:44px; min-height:44px; border-radius:999px }
   .zero-messaging-start:has(.zero-messaging-group-heading) :is(button, input) { min-height:44px }
 }
 

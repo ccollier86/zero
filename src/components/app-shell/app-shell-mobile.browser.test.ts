@@ -65,11 +65,11 @@ browserTest('mobile sign-in keeps zoom available, the sidebar reachable and work
       const rows = page.getByTestId('rows');
       // Exercise both the fixed workspace and the portaled sheet with a cutout on each axis.
       const device = run.browser.browserType().name() === 'chromium' ? await page.context().newCDPSession(page) : null;
-      for (const [width, height] of [[320, 568], [412, 915], [667, 320], [820, 1024], [1280, 720]] as const) {
+      for (const [width, height] of [[320, 568], [412, 915], [667, 320], [844, 390], [820, 1024], [1280, 720]] as const) {
         await page.setViewportSize({ width, height });
         const top = device && width === 412 ? 47 : 0;
         const bottom = device && width === 412 ? 34 : 0;
-        const side = device && width === 667 ? 34 : 0;
+        const side = device && (width === 667 || width === 844) ? 34 : 0;
         await device?.send('Emulation.setSafeAreaInsetsOverride', { insets: { top, bottom, left: side, right: side } });
         await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
         const box = await toggle.boundingBox();
@@ -103,9 +103,40 @@ browserTest('mobile sign-in keeps zoom available, the sidebar reachable and work
           expect(link!.x).toBeGreaterThanOrEqual(side);
           expect(link!.y + link!.height).toBeLessThanOrEqual(height - bottom + 1);
           expect((await sheet.boundingBox())!.width).toBeLessThanOrEqual(width);
-          await page.keyboard.press('Escape');
+          if (width === 412) {
+            await sheet.getByRole('link', { name: 'Folder 27', exact: true }).tap();
+            expect(await rows.getAttribute('data-path')).toBe('/first');
+            expect(await sheet.isVisible()).toBe(true);
+            await sheet.getByRole('link', { name: 'Folder 28', exact: true }).tap();
+            expect(await rows.getAttribute('data-path')).toBe('/folder-27');
+          } else if (width === 667) {
+            await page.setViewportSize({ width: 844, height: 390 });
+            await page.locator('[data-slot=sidebar-container]').waitFor();
+            await page.setViewportSize({ width, height });
+            await page.locator('[data-slot=sidebar-container]').waitFor({ state: 'detached' });
+            expect(await sheet.isVisible()).toBe(false);
+          } else {
+            await page.keyboard.press('Escape');
+          }
           await sheet.waitFor({ state: 'hidden' });
+        } else {
+          const nav = page.locator('[data-slot=sidebar-container]');
+          await nav.waitFor();
+          expect((await nav.boundingBox())!.x).toBeGreaterThanOrEqual(side);
+          const folder = nav.getByRole('link', { name: 'Folder 28', exact: true });
+          await folder.scrollIntoViewIfNeeded();
+          const link = await folder.boundingBox();
+          expect(link!.height).toBeGreaterThanOrEqual(44);
+          expect(link!.y + link!.height).toBeLessThanOrEqual(height - bottom + 1);
         }
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await device?.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34 } });
+      for (const preset of ['minimal', 'simple']) {
+        await page.goto(origin + '/login?document&short&' + preset);
+        await rows.waitFor();
+        expect((await rows.boundingBox())!.y).toBeGreaterThanOrEqual(device ? 47 : 0);
+        expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeLessThanOrEqual(1);
       }
       await page.goto(origin + '/login?document');
       await rows.waitFor();

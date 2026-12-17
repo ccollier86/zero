@@ -874,6 +874,9 @@ browserTest('voice recording survives disabled typing, discards locally, and pla
     expect(await note.evaluate(node => node.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
     await action('Back to conversations').tap();
     await page.waitForFunction(() => !document.querySelector('.zero-voice audio[src]'));
+    await page.locator('[data-conversation-id]').getByText('Attachment', { exact: true }).waitFor();
+    const search = page.getByRole('textbox', { name: 'Search conversations' });
+    expect(await search.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
     expect(errors).toEqual([]);
   } finally { await page.close(); await f.close(); }
 }, 90000);
@@ -1002,6 +1005,8 @@ browserTest('conversation search pages to distant history without displacing the
     const selected = page.locator('[data-search-anchor]');
     await selected.getByText('Synthetic native history 1', { exact: true }).waitFor();
     expect(await selected.textContent()).toContain('workspace-peer');
+    expect(await selected.locator('mark').textContent()).toBe('native');
+    expect(await page.getByRole('button', { name: 'Back to conversation settings' }).count()).toBe(0);
     expect(await page.locator('.zero-messaging-search article').count()).toBe(5);
     await page.getByRole('button', { name: 'Next match' }).tap();
     await selected.getByText('Synthetic native history 2', { exact: true }).waitFor();
@@ -1010,6 +1015,7 @@ browserTest('conversation search pages to distant history without displacing the
     await page.screenshot({ path: join(evidence, 'search-context.png'), animations: 'disabled' });
     await page.getByRole('button', { name: 'Back to results' }).tap();
     await hits.first().getByText('Synthetic native history 7', { exact: true }).waitFor();
+    expect(await hits.last().evaluate(el => el === document.activeElement)).toBe(true);
     expect(await view.evaluate(v => v.scrollTop)).toBeCloseTo(position, 0);
     expect(await transcript.getByText('Synthetic native history 1', { exact: true }).count()).toBe(0);
     // Even when the live viewport is at its end, search must suspend visible-end confirmations.
@@ -1018,6 +1024,18 @@ browserTest('conversation search pages to distant history without displacing the
     await transcript.getByText('Unseen during search', { exact: true }).waitFor();
     await page.waitForTimeout(950);
     expect((await f.call('GET', '/api/messaging/conversations/' + f.conversation.id, undefined, f.admin.accessToken)).unreadCount).toBeGreaterThan(0);
+    // Edits to messages outside the live transcript must retire their search results and context too.
+    const thread = '/api/messaging/conversations/' + f.conversation.id + '/messages';
+    const first = (await f.call('GET', thread + '?after=0&limit=2', undefined, f.admin.accessToken)).items;
+    const edit = (index: number) => f.call('PUT', thread + '/' + first[index].id,
+      { text: 'Changed outside the loaded page', expectedRevision: first[index].revision }, f.peer.accessToken, crypto.randomUUID());
+    await edit(0);
+    await page.getByText('Synthetic native history 1', { exact: true }).waitFor({ state: 'detached', timeout: 3500 });
+    await hits.getByText('Synthetic native history 2', { exact: true }).tap();
+    await selected.getByText('Synthetic native history 2', { exact: true }).waitFor();
+    await edit(1);
+    await selected.waitFor({ state: 'detached', timeout: 3500 });
+    expect(await page.locator('.zero-messaging-search').getByText('Synthetic native history 2', { exact: true }).count()).toBe(0);
     await page.getByRole('button', { name: 'Back to conversation settings' }).tap();
     await query.waitFor({ state: 'detached' });
     expect(await hits.count()).toBe(0);
@@ -1135,15 +1153,20 @@ browserTest('direct read times require two opt-ins, an acknowledged read and con
     expect((await confirmed).ok()).toBe(true);
     await admin.bringToFront();
     const info = (text: string) => transcript.locator('[data-message-id]').filter({ hasText: text }).getByRole('button', { name: /Message info/ });
-    const earlier = admin.waitForResponse(r => r.url().endsWith('/read-time'));
+    const earlier = admin.waitForResponse(r => r.url().endsWith('/read-time/live'));
     await info('Before both opted in').click();
-    expect((await (await earlier).json()).readAt).toBeNull();
+    expect((await earlier).ok()).toBe(true);
     expect(await admin.locator('[data-read-time]').count()).toBe(0);
     await admin.keyboard.press('Escape');
     await info('After both opted in').click();
     const receipt = admin.locator('[data-read-time]');
     await receipt.waitFor();
     expect(await receipt.textContent()).toContain('Read');
+    const contact = '/api/messaging/contacts/' + f.admin.user.userId;
+    await f.call('POST', contact + '/block', {}, f.peer.accessToken, crypto.randomUUID());
+    await receipt.waitFor({ state: 'detached', timeout: 3500 });
+    await f.call('POST', contact + '/unblock', {}, f.peer.accessToken, crypto.randomUUID());
+    await receipt.waitFor({ timeout: 3500 });
     await change(peer, false);
     await receipt.waitFor({ state: 'detached' });
     expect(await admin.locator('.zero-messaging-info').isVisible()).toBe(true);

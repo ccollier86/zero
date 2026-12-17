@@ -1,6 +1,7 @@
 /** Real styled sidebar hover/focus/collision regressions using fresh isolated pages. */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page, Locator } from 'playwright';
 import { buildPlatformStyles } from '../../frontend/server/style-bundle';
@@ -13,14 +14,18 @@ const browserTest = playwrightTestBrowserAvailable ? test : test.skip;
 let browser: Browser | undefined;
 let lease: PlaywrightTestBrowserLease | undefined;
 let bundle = '', css = '';
-const screenshots = '/Volumes/code-bank/artifacts/zero-platform/diagnostics/sidebar-tooltips';
+const managedVolume = process.platform === 'darwin';
+let screenshots: string;
 const pageErrors = new WeakMap<Page, string[]>();
 
 beforeAll(async () => {
   if (!playwrightTestBrowserAvailable) return;
-  const scratch = '/Volumes/code-bank/tmp/scratch/zero-platform';
+  const scratch = managedVolume ? '/Volumes/code-bank/tmp/scratch/zero-platform' : tmpdir();
   await mkdir(scratch, { recursive: true });
-  await mkdir(screenshots, { recursive: true });
+  screenshots = managedVolume
+    ? '/Volumes/code-bank/artifacts/zero-platform/diagnostics/sidebar-tooltips'
+    : await mkdtemp(join(scratch, 'sidebar-screens-'));
+  if (managedVolume) await mkdir(screenshots, { recursive: true });
   const directory = await mkdtemp(join(scratch, 'sidebar-tooltip-'));
   try {
     const styles = await buildPlatformStyles(directory, join(directory, 'absent-app'));
@@ -40,7 +45,10 @@ beforeAll(async () => {
   browser = lease.browser;
 }, 60_000);
 
-afterAll(() => lease?.release());
+afterAll(async () => {
+  lease?.release();
+  if (!managedVolume && screenshots) await rm(screenshots, { recursive: true });
+});
 
 browserTest('actual collapsed AppShell descriptions open on hover, not focus, and dismiss on click or Escape', async () => {
   const page = await mount('app-shell');

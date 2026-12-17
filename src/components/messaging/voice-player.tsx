@@ -96,6 +96,7 @@ function useVoiceNote(source: VoicePlayerProps['source'], name: string) {
       request?.abort(); request = undefined;
       observer?.disconnect(); observer = undefined;
       document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('pagehide', hide);
       stopWave?.(); stopWave = undefined;
       if (url) {
         element.pause();
@@ -112,20 +113,20 @@ function useVoiceNote(source: VoicePlayerProps['source'], name: string) {
       peaks.fill(0);
       setWave(EMPTY_WAVE); setPhase(next);
     }
-    /** Stop private audio and pending requests whenever the page leaves the foreground. */
-    function visibility() {
-      if (!document.hidden) return;
-      if (request) reset();
-      else latest.current.media.pause();
+    /** A local draft can pause. A private note must obtain a fresh read before playing again. */
+    function hide() {
+      if (local) latest.current.media.pause();
+      else reset();
     }
+    /** Ignore visibility events on return so playback remains an explicit action. */
+    function visibility() { if (document.hidden) hide(); }
     /** Watch only active players, including mobile panes hidden without being unmounted. */
     function watch() {
       document.addEventListener('visibilitychange', visibility);
+      window.addEventListener('pagehide', hide);
       if (typeof ResizeObserver === 'undefined') return;
       observer = new ResizeObserver(() => {
-        if (root.getClientRects().length) return;
-        if (local) latest.current.media.pause();
-        else reset();
+        if (!root.getClientRects().length) hide();
       });
       observer.observe(root);
     }

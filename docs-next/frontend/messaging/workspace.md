@@ -174,15 +174,22 @@ recipient's read position. The workspace uses the existing visible-end
 or manual read policy. It never estimates a time from presence, delivery
 or an unread count. Older, changed or unavailable messages can have no
 time. Either person can stop sharing. Turning it on again only covers new
-messages. See [server evidence and retention](../../backend/messaging/configuration.md#direct-read-times).
+messages. An open message detail can receive an acknowledgment while you
+look at it. Blocking or withdrawing consent clears the displayed time.
+Leaving the tab closes the watch and returning rechecks it.
+See [server evidence and retention](../../backend/messaging/configuration.md#direct-read-times).
 
 ### Finding messages and returning to the latest
 
 **Conversation options → Search messages** uses the conversation's authorized
 full-text search, including history outside the currently rendered page.
-A search keeps one page of 12 matches at a time. Select a match to see up to
-four earlier and four later messages. Use **Back to results** to resume the
-search, or close the popover to return to the original scroll position.
+A search shows up to 12 matches and highlights a matching word when it
+can identify a literal prefix. Select a match to see up to four earlier
+and four later messages. **Back to results** restores focus to the match
+if it still exists. Closing the popover returns to the original transcript
+position. The visible results or context use one live message page. An edit
+or deletion can remove a result even outside the loaded transcript. If the
+selected match changes, retry the search to see current results.
 Opening settings suspends automatic visible-end read confirmation. Search
 responses from a previous admission or selection are discarded.
 
@@ -201,7 +208,8 @@ files. Browsers exposing capture hints also offer **Take photo** and
 are rejected. The existing private attachment limits and visibility apply.
 Open an image, video or audio message to load its private bytes. Ordinary
 files and unsupported playback retain a download action. No public media URL
-or app storage permission is needed.
+or app storage permission is needed. In the inbox, a message containing
+only files shows an attachment label or count without loading their names.
 
 On supported secure contexts the empty composer and the plus menu offer
 **Record voice message**. Only activation requests microphone permission.
@@ -216,6 +224,10 @@ from WebM, MP4 and Ogg audio.
 The player uses Zero's media controls. Where the browser can sample the
 playing stream it displays the measured waveform. A duration or seek
 position may appear only after the browser learns the media length.
+Escape cancels a pending microphone request and returns focus to its
+trigger. After recording, keyboard focus starts on Play. Hiding the tab
+pauses an unsent local preview. Private playback releases its temporary
+URL and requests authorized bytes again on the next play.
 The standalone `MessagingComposer` accepts an optional `onRecord` callback
 for an application-owned recording action. The managed workspace supplies
 capture and review automatically.
@@ -241,7 +253,9 @@ versions together. The 2.14.1 server rejects the additional input field.
 
 After leaving an ordinary group, choose **Past groups** in the Messages
 header. Pick a departure to read or search the conversation through that
-date and download retained private files. Each visit is read-only. If an
+date and download retained private files. Each visit is read-only. If a
+message changes after you leave, its content disappears from an open
+historical page or search. This view receives no new group messages. If an
 owner adds you back to the same group, new messages appear in your inbox.
 Earlier visits remain in Past groups. Messages from the time you were away
 stay hidden. If the owner removes you, earlier visits to that group are
@@ -271,7 +285,9 @@ Each entry may provide `audio(conversationId, signal)`,
 displays **Video call ended · 1:27**. Update the projection when the provider
 reports a change. Omit unknown durations. Missed calls show no connected
 duration. Ongoing calls and pending launches disable duplicate starts.
-A resolved callback alone does not prove connection. Failed launches report
+If the provider reports a call ending before the launch promise settles,
+the header keeps the reported outcome. A resolved callback alone does not
+prove connection. A launch failure without a new provider status shows
 an unconfirmed outcome. Status belongs only to its matching conversation and
 is independent of message text, typing and read state.
 
@@ -478,6 +494,8 @@ Scrolling coalesces range changes over 120ms and reuses a covering window. A
 large transcript does not open one SSE connection per retained page and starve
 ordinary HTTP uploads/commands. There are at most two transcript projections
 (latest plus active history), independently of the retained-message cap.
+Conversation search uses a separate watch only while a query is open.
+The direct read-time watch runs only for an open, visible message detail.
 
 The default maximum retains 500 messages. Loading earlier at the cap slides that
 window toward older history with overlap for the scroll anchor and exposes a
@@ -513,6 +531,11 @@ Chromium available and `TMPDIR` set to approved project scratch.
 ```sh
 bun --no-env-file test --timeout 120000 \
   src/components/messaging/workspace-timeline.test.ts \
+  src/components/messaging/workspace-search.test.ts \
+  src/components/messaging/workspace-calls.test.tsx \
+  src/components/messaging/use-voice-recording.test.ts \
+  src/components/messaging/voice-player.browser.test.ts \
+  src/components/messaging/workspace-media.browser.test.ts \
   src/components/messaging/messaging-parts.test.tsx \
   src/components/messaging/workspace-lifecycle.test.ts \
   src/components/messaging/messaging-workspace-controller.test.ts \
@@ -525,7 +548,9 @@ On Linux, the managed browser tests remove their synthetic screenshots with
 the run unless `MESSAGING_SCREENSHOTS` points to a dedicated evidence directory.
 The touch test covers a reduced viewport, a paused reader, avatar and timestamp
 activation, cancelled holds, narrow text and a delayed send. Check native
-keyboard transitions separately on a phone.
+keyboard transitions separately on a phone. To include both native-window
+checks, set `ZERO_MESSAGING_HEADED=1` with Chromium and a working display
+and window manager. The tests use real minimize and focus transitions.
 
 The source browser harness runs the ordinary AppProvider, SDK, Guardian,
 WebSockets/ephemeral transport, private Fabric and Storage against isolated

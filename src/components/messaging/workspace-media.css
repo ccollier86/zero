@@ -85,6 +85,16 @@
   min-width: 0;
   accent-color: var(--primary);
 }
+@media (max-width: 48rem), (any-pointer: coarse) {
+  .zero-messaging-media-actions > button,
+  .zero-messaging-video .zero-blog-player-controls > button {
+    min-height:44px;
+    min-width:44px;
+    border-radius:1.375rem;
+  }
+  .zero-messaging-video .zero-blog-player-controls { gap:.125rem; padding:.25rem }
+  .zero-messaging-video .zero-blog-player-progress { margin:0; height:32px; touch-action:pan-y }
+}
 @media (prefers-reduced-motion:reduce) {
   .zero-messaging-media button { transition: none }
 }

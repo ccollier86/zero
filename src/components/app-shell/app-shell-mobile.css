@@ -13,6 +13,13 @@
     height: 100dvh;
     min-height: 0;
   }
+  /* Document presets can grow naturally. Count the frame's padding inside the first screen. */
+  [data-zero-app-frame][data-content-mode=document].min-h-screen {
+    min-height: 100dvh;
+  }
+  [data-zero-app-frame][data-content-mode=document] > .min-h-screen {
+    min-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
   /* An overflow-hidden ancestor can still scroll on focus and take the header above the viewport. */
   [data-zero-app-frame][data-content-mode=workspace].overflow-hidden,
   [data-zero-app-frame][data-content-mode=workspace] > [data-slot=sidebar-inset].overflow-hidden {
@@ -69,10 +76,13 @@
     overscroll-behavior-y: contain;
     scroll-padding-block: .5rem;
   }
-  [data-mobile=true][data-sidebar=sidebar] :is([data-sidebar=menu-button], [data-sidebar=menu-sub-button]) {
+  [data-mobile=true][data-sidebar=sidebar] :is([data-sidebar=menu-button], [data-sidebar=menu-sub-button]),
+  [data-zero-app-frame] > [data-slot=sidebar][data-state=expanded] :is([data-sidebar=menu-button], [data-sidebar=menu-sub-button]) {
     min-height: 44px;
   }
-  [data-zero-app-frame] [data-slot=sidebar-container] {
+  /* Wide landscape phones use a fixed left rail. Align it with its in-flow gap immediately on rotation. */
+  [data-zero-app-frame] > [data-slot=sidebar][data-side=left] > [data-slot=sidebar-container] {
+    margin-left: env(safe-area-inset-left, 0px);
     height: 100dvh;
     padding-top: env(safe-area-inset-top, 0px);
     padding-bottom: env(safe-area-inset-bottom, 0px);

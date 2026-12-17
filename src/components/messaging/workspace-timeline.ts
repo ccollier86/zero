@@ -18,6 +18,15 @@ interface Timestamp {
   readonly sent: string;
 }
 
+/** An attachment-only message is a real inbox entry. Its private filename and bytes stay in the thread. */
+export function messagePreview(message: DurableMessage | null) {
+  if (!message) return 'No messages yet';
+  if (message.deleted) return 'Message removed';
+  if (message.text.trim()) return message.text;
+  const count = message.attachmentIds.length;
+  return count > 1 ? `${count} attachments` : count ? 'Attachment' : 'Message';
+}
+
 const GROUP_WINDOW_MS = 5 * 60_000;
 // Keep the sender identifiable on a phone during a long burst of short messages.
 const MAX_GROUP_SIZE = 4;

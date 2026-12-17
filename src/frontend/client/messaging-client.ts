@@ -49,6 +49,8 @@ export function createMessagingClient(fetch: <T>(path: string, init?: FetchInit)
       periods + '/live' + messagingQueryString(options.query), boundary.signal, listener, assertMessagingHistoryPeriods, options),
     watchHistoryMessages: (id, listener, options = {}) => watchMessagingProjection((path, signal) => fetch<Response>(MESSAGING_API + path, { signal, json: false }),
       periodMessages(id) + '/live' + messagingQueryString(options.query), boundary.signal, listener, assertMessagingHistoryMessages, options),
+    watchReadTime: (id, messageId, listener, options = {}) => watchMessagingProjection((path, signal) => fetch<Response>(MESSAGING_API + path, { signal, json: false }),
+      msg(id, messageId) + '/read-time/live', boundary.signal, listener, assertMessagingReadTime, options),
     conversations: Object.freeze<MessagingClient['conversations']>({
       list: (query = {}, opts) => call('/conversations' + messagingQueryString(query), 'GET', undefined, opts?.signal, undefined, value => assertMessagingPage(value, assertMessagingConversation, 25)),
       get: (id, opts) => call(thread(id), 'GET', undefined, opts?.signal, undefined, assertMessagingConversation),

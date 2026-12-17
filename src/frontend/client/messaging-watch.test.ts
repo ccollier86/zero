@@ -1,4 +1,6 @@
+/** Synthetic server-sent events exercise real SDK parsing, cancellation and scope retirement. */
 import { expect, test } from 'bun:test';
+import { createMessagingClient } from './messaging-client';
 import { watchMessagingProjection } from './messaging-watch';
 import { MessagingLiveError } from '../../messaging/live-error';
 
@@ -6,6 +8,33 @@ const frame = (value: unknown, ending = '\n') => `event: snapshot${ending}data: 
 function response(chunks: readonly Uint8Array[]) {
   return new Response(new ReadableStream<Uint8Array>({ start(controller) { for (const chunk of chunks) controller.enqueue(chunk); controller.close(); } }), { headers: { 'Content-Type': 'text/event-stream' } });
 }
+test('open message details retract read evidence and stop delivering queued times on an SDK reset', async () => {
+  const seen: (number | null)[] = [], paths: string[] = [];
+  const delivered = Promise.withResolvers<void>();
+  const client = createMessagingClient(async <T>(path: string) => {
+    paths.push(path);
+    const snapshots = [null, 1000, null, 2000].map(readAt => frame({ readAt })).join('');
+    return response([new TextEncoder().encode(snapshots)]) as T;
+  });
+  const close = client.watchReadTime!('direct', 'sent', ({ readAt }) => {
+    seen.push(readAt);
+    if (seen.length === 3) { client.clear(); delivered.resolve(); }
+  }, { onError: delivered.reject });
+  try {
+    await delivered.promise;
+    expect(paths).toEqual(['/api/messaging/conversations/direct/messages/sent/read-time/live']);
+    expect(seen).toEqual([null, 1000, null]);
+  } finally { close(); }
+});
+
+test('the read-time watch rejects extra peer details without forwarding the frame', async () => {
+  const failure = Promise.withResolvers<unknown>();
+  const client = createMessagingClient(async <T>() =>
+    response([new TextEncoder().encode(frame({ readAt: 123, peerId: 'other' }))]) as T);
+  const close = client.watchReadTime!('direct', 'sent', () => failure.reject(new Error('Unexpected snapshot')),
+    { onError: failure.resolve });
+  try { expect(await failure.promise).toBeInstanceOf(MessagingLiveError); } finally { close(); }
+});
 test('real stream reader handles fragmented UTF-8/CRLF, coalesced large packets, and stops callbacks at retirement', async () => {
   const text = frame('First café', '\r\n') + frame('x'.repeat(350000)) + frame('y'.repeat(350000)), bytes = new TextEncoder().encode(text);
   const boundary = new AbortController(), seen: string[] = [], failures: unknown[] = [];

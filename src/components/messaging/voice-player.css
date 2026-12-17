@@ -42,6 +42,10 @@
   background: transparent;
   width: 2.125rem;
 }
+@media (max-width: 48rem), (any-pointer: coarse) {
+  .zero-voice { gap:.25rem; padding:.25rem }
+  .zero-voice > button { min-width:44px; min-height:44px }
+}
 .zero-voice > button:focus-visible,
 .zero-voice input:focus-visible {
   outline: 2px solid var(--voice-ink);

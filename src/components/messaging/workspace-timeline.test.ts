@@ -3,10 +3,19 @@ import { expect, test } from 'bun:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { DurableMessage } from '../../messaging/contracts';
-import { createWorkspaceTimeline, useWorkspaceTimeline } from './workspace-timeline';
+import { createWorkspaceTimeline, messagePreview, useWorkspaceTimeline } from './workspace-timeline';
 import { workspaceMessage } from './workspace.test-fixtures';
 
 const zone = 'America/New_York';
+
+test('inbox summaries distinguish private attachments, removed messages and empty conversations', () => {
+  const note = { ...workspaceMessage(1), text: '', attachmentIds: ['private-file'] };
+  expect(messagePreview(null)).toBe('No messages yet');
+  expect(messagePreview(note)).toBe('Attachment');
+  expect(messagePreview({ ...note, text: '  ', attachmentIds: ['a', 'b'] })).toBe('2 attachments');
+  expect(messagePreview({ ...note, text: 'Caption' })).toBe('Caption');
+  expect(messagePreview({ ...note, text: 'Caption', deleted: true })).toBe('Message removed');
+});
 
 /** Build a message at a precise instant without changing the process clock or time zone. */
 function row(sequence: number, iso: string, change: Partial<DurableMessage> = {}): DurableMessage {

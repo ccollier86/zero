@@ -25,6 +25,11 @@ All notable Zero Platform changes are tracked here.
   and [AppShell](docs-next/frontend/app-shell/configuration.md#workspace-height-and-document-flow)
   sizing. Keep touch inputs at least 16 CSS pixels, preserve pinch zoom and
   keep the sidebar toggle reachable when the workspace scrolls.
+- Keep search and past-group results current when the author edits or
+  deletes a message. Clear an open read time on block, release hidden
+  media previews and return keyboard focus after voice recording. Keep
+  landscape navigation clear of cutouts and close the mobile menu when
+  a route change succeeds.
 
 ## 2.14.1 - 2026-12-16
 

@@ -240,6 +240,9 @@ Deleted messages and messages edited after departure lose their content
 and files in that period. Search excludes them. Past groups grant no live
 roster, reactions, writes or read advancement. Managed groups, portal
 participants and app-controlled relationships do not use this mechanism.
+An open past page watches only its authorized message IDs for edits and
+deletions. The server rechecks the period before updating the view. It
+never adds a former member to the current group's recipient list.
 
 ### Direct read times
 
@@ -259,6 +262,13 @@ Missing evidence, edited or deleted content and messages outside the
 shared interval yield `null`. The service retains up to 1,024 acknowledgment
 ranges per reader per conversation. A missing time says nothing about
 whether the recipient saw the message.
+
+The browser SDK also exposes `messaging.watchReadTime(id, messageId,
+listener, { signal })` for a visible sender detail. The same authorization
+and consent checks apply to every snapshot. Replace the prior timestamp
+when `readAt` becomes null, clear it on disconnection, and unsubscribe
+when the detail closes. Custom clients without this watch can use the
+one-time `readTime` query.
 
 ### Messaging realm upgrade after 2.14.1
 

@@ -37,13 +37,32 @@ export function VoiceComposer({ composer, active, maxBytes, stage }: Props) {
   const voice = useVoiceRecording({ enabled, maxBytes, onRecorded: setDraft });
   const busy = voice.phase !== 'idle';
   const panel = useRef<HTMLDivElement>(null);
+  const host = useRef<HTMLElement | null>(null);
+  const fromMenu = useRef(false);
   useLayoutEffect(() => { if (!enabled) setDraft(null); }, [enabled]);
   useLayoutEffect(() => {
-    if (busy || draft) panel.current?.querySelector<HTMLButtonElement>('[data-voice-primary]')?.focus({ preventScroll: true });
-  }, [draft, voice.phase, busy]);
+    const node = panel.current;
+    if (node) {
+      const entering = !host.current;
+      host.current = node.parentElement;
+      // Keep Escape available during permission and encoder waits. Never focus Attach automatically.
+      if (entering || node.contains(document.activeElement) || document.activeElement === document.body) {
+        const target = draft ? '.zero-voice-play' : '.zero-messaging-stop:enabled';
+        (node.querySelector<HTMLButtonElement>(target) ?? node).focus({ preventScroll: true });
+      }
+    } else if (host.current) {
+      // Return to the originating button without reopening the software keyboard or leaving this composer.
+      if (enabled && document.activeElement === document.body && !document.hidden) {
+        const mic = !fromMenu.current && host.current.querySelector<HTMLButtonElement>('.zero-messaging-mic');
+        (mic || host.current.querySelector<HTMLButtonElement>('.zero-messaging-add'))?.focus({ preventScroll: true });
+      }
+      host.current = null;
+    }
+  }, [draft, voice.phase, enabled]);
 
   /** Stop publishing typing before requesting permission. Never send or upload on microphone activation. */
   function start() {
+    fromMenu.current = !!document.activeElement?.closest('[data-source=voice]');
     composer.onStopTyping?.();
     voice.start();
   }
@@ -57,7 +76,7 @@ export function VoiceComposer({ composer, active, maxBytes, stage }: Props) {
     {voice.error && <p className="zero-messaging-workspace-notice" role="alert">{voice.error}</p>}
     <MessagingComposer {...composer} onRecord={enabled && voice.available ? start : undefined} />
   </>;
-  return <div className="zero-messaging-voice-draft" ref={panel} role="group" aria-label="Voice message"
+  return <div className="zero-messaging-voice-draft" ref={panel} tabIndex={-1} role="group" aria-label="Voice message"
     onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); discard(); } }}>
     <div className="zero-messaging-voice-caption" role="status">
       {draft ? 'Review before attaching' : voice.phase === 'recording' ? `Recording · ${VOICE_MAX_SECONDS / 60} min limit`
@@ -67,12 +86,12 @@ export function VoiceComposer({ composer, active, maxBytes, stage }: Props) {
       <Button type="button" size="icon" variant="ghost" aria-label="Delete recording" onClick={discard}><Trash aria-hidden="true" /></Button>
       {draft ? <>
         <VoicePlayer source={draft} name="Voice preview" />
-        <Button type="button" size="icon" aria-label="Attach voice message" data-voice-primary="" onClick={() => { if (stage(draft)) setDraft(null); }}>
+        <Button type="button" size="icon" aria-label="Attach voice message" onClick={() => { if (stage(draft)) setDraft(null); }}>
           <Check aria-hidden="true" />
         </Button>
       </> : <>
         <RecordingMeter levels={voice.levels} elapsed={voice.elapsed} />
-        <Button type="button" size="icon" aria-label="Stop recording" data-voice-primary="" className="zero-messaging-stop"
+        <Button type="button" size="icon" aria-label="Stop recording" className="zero-messaging-stop"
           disabled={voice.phase !== 'recording'} onClick={voice.stop}><span aria-hidden="true" /></Button>
       </>}
     </div>

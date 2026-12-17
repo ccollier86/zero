@@ -116,14 +116,27 @@ browserTest('private previews reject mismatches, retire late bytes, and release 
     await viewVideo.waitFor();
     expect(await page.evaluate<boolean>('lastSignal.aborted')).toBe(true);
     await page.evaluate('finish()');
+    await page.evaluate(() => Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: false }));
     await viewVideo.click();
     await page.getByRole('button', { name: 'Play video' }).click();
     await page.getByRole('button', { name: 'Pause video' }).waitFor();
+    expect(await page.getByRole('button', { name: 'Fullscreen video' }).count()).toBe(0);
+    const pause = await page.getByRole('button', { name: 'Pause video' }).boundingBox();
+    expect(Math.min(pause!.height, pause!.width)).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
     await page.evaluate('window.oldVideo = document.querySelector("video"); window.previewUrl = oldVideo.src');
     await page.locator('#root').evaluate(root => { root.style.display = 'none'; });
     await page.waitForFunction('oldVideo.paused && !oldVideo.hasAttribute("src")');
     expect(await page.evaluate<boolean>('fetch(previewUrl).then(() => true, () => false)')).toBe(false);
+    await page.locator('#root').evaluate(root => { root.style.display = ''; });
+    await page.evaluate('show(image, {}, true)');
+    await viewImage.click();
+    await page.getByText('Loading preview…').waitFor();
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+    expect(await page.evaluate<boolean>('lastSignal.aborted')).toBe(true);
+    await page.evaluate('finish()');
+    await viewImage.waitFor();
+    expect(await preview.locator('img').count()).toBe(0);
     expect(failures).toEqual([]);
   } finally { await page.close(); lease.release(); }
 }, 30_000);

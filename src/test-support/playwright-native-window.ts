@@ -1,16 +1,20 @@
 /** Opt-in workstation qualification with real focus/visibility, not Playwright's default focus override. */
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser, type ConnectOverCDPTransport } from 'playwright';
-const scratch = '/Volumes/code-bank/tmp/scratch/zero-platform';
+const scratch = process.platform === 'darwin' ? '/Volumes/code-bank/tmp/scratch/zero-platform' : tmpdir();
 
+/** A disposable profile shares the test display, without inheriting the developer's browser settings. */
 export async function launchNativeWindowBrowser() {
   const profile = await mkdtemp(join(scratch, 'native-window-browser-'));
   const child = Bun.spawn([chromium.executablePath(), '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
     '--user-data-dir=' + profile, '--disk-cache-dir=' + join(profile, 'cache'), '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-component-update', '--disable-extensions', '--disable-sync', '--disable-default-apps',
     '--disable-crash-reporter', '--password-store=basic', '--use-mock-keychain', 'about:blank'],
-  { stdout: 'ignore', stderr: 'ignore', env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: scratch } });
+  { stdout: 'ignore', stderr: 'ignore', env: { PATH: process.env.PATH, TMPDIR: scratch,
+    HOME: process.platform === 'linux' ? profile : process.env.HOME,
+    DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY } });
   let browser: Browser | undefined, socket: WebSocket | undefined;
   const close = async () => {
     try { await browser?.close(); } finally {

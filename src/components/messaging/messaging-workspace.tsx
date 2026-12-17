@@ -13,7 +13,7 @@ import type { ConversationParticipant } from '../../messaging/contracts';
 import type { AvatarGroupShape } from '../avatar-group/avatar-group-types';
 import { useMessagingWorkspace, type UseMessagingWorkspaceOptions } from './use-messaging-workspace';
 import { useMessagingTranscript } from './use-messaging-transcript';
-import { useWorkspaceTimeline } from './workspace-timeline';
+import { messagePreview, useWorkspaceTimeline } from './workspace-timeline';
 import { MessagingLayout } from './messaging-layout';
 import { ConversationHeader, ConversationList, ConversationListHeading, ConversationSeparator } from './conversation-parts';
 import { WorkspaceMessage } from './workspace-message';
@@ -111,7 +111,7 @@ function ReadyWorkspace({ controller, state, avatarShape, participantFor, partic
     sidebar={queue ? <WorkspaceSupportQueue controller={controller} state={state} onOpen={() => setMobileView('conversation')} /> : <><ConversationList loading={state.loadingConversations} activeId={state.selectedId} onSelect={id => { setMobileView('conversation'); void controller.select(id); }}
       emptyLabel={query ? 'No matching conversations on this page' : undefined}
       conversations={state.conversations.map((conversation, index) => ({ id: conversation.id, participant: title(conversation), unreadCount: conversation.unreadCount,
-        preview: conversation.lastMessage?.deleted ? 'Message removed' : conversation.lastMessage?.text || 'No messages yet',
+        preview: messagePreview(conversation.lastMessage),
         channelLabel: conversation.kind === 'assistant' ? 'AI assistant' : conversation.kind === 'group' ? 'Group' : conversation.kind === 'support' ? conversation.inboxTitle ?? 'Support' : undefined,
         updatedAtLabel: timeline.updated[index],
       })).filter(row => !query || `${row.participant.label} ${row.preview}`.toLowerCase().includes(query.toLowerCase()))} />

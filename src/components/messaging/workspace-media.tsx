@@ -55,7 +55,7 @@ function PrivateVideo({ url, name, onError }: { url: string; name: string; onErr
         <VideoPlayerPlayButton animateIcon={false} aria-label={media.playing ? 'Pause video' : 'Play video'} />
         <VideoPlayerTimeDisplay aria-live="off" format={media.duration ? 'both' : 'elapsed'} />
         <VideoPlayerMuteButton animateIcon={false} />
-        <VideoPlayerFullscreenButton animateIcon={false} />
+        {document.fullscreenEnabled && <VideoPlayerFullscreenButton animateIcon={false} />}
         <VideoPlayerTimeRange aria-label="Seek video" />
       </VideoPlayerControlBar>
       {media.failed && <span role="status">Playback unavailable. Try downloading the video.</span>}
@@ -73,15 +73,26 @@ export function WorkspaceMedia({ file, kind, source, onDownload }: WorkspaceMedi
     if (!read) return;
     const node = root.current!, stop = new AbortController();
     let url: string | undefined;
-    /** Retire both an in-flight read and a loaded preview when the document or conversation pane hides. */
-    function checkVisible() {
-      if (!document.hidden && node.getClientRects().length) return;
+    /** Drop private bytes synchronously, even if page suspension delays the next React commit. */
+    function release() {
       stop.abort();
+      observer?.disconnect();
+      if (url) URL.revokeObjectURL(url);
+      url = undefined;
+    }
+    /** Cancel and close a pending or loaded preview before leaving this page. */
+    function hide() {
+      release();
       setView(null);
+    }
+    /** A mobile conversation pane may hide while the page stays visible. */
+    function checkVisible() {
+      if (document.hidden || !node.getClientRects().length) hide();
     }
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(checkVisible);
     observer?.observe(node);
     document.addEventListener('visibilitychange', checkVisible, { signal: stop.signal });
+    window.addEventListener('pagehide', hide, { signal: stop.signal });
     checkVisible();
     if (!stop.signal.aborted) {
       void read(stop.signal).then(async blob => {
@@ -97,11 +108,7 @@ export function WorkspaceMedia({ file, kind, source, onDownload }: WorkspaceMedi
         setView({ file, read, url });
       }).catch(() => { if (!stop.signal.aborted) setView('failed'); });
     }
-    return () => {
-      stop.abort();
-      observer?.disconnect();
-      if (url) URL.revokeObjectURL(url);
-    };
+    return release;
   }, [file, read]);
 
   /** Close on Escape without moving focus to an unrelated message after the controls unmount. */

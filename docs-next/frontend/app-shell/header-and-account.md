@@ -31,7 +31,9 @@ not the direct AppShellHeaderProps contract.
 AppShellHeader supports showSidebarTrigger (true by default), breadcrumbs, title,
 subtitle, leading, content, actions, themeToggle, trailing and className. Set
 showSidebarTrigger=false when rendering it outside SidebarProvider. topbar and
-simple-sidebar already suppress the sidebar trigger. leading appears before the
+simple-sidebar already suppress the sidebar trigger. In source after 2.14.1,
+setting `sidebar={false}` also hides the generated toggle in dashboard,
+auth-dashboard and custom layouts. leading appears before the
 primary content; actions, theme control and trailing occupy the right region.
 
 content takes precedence over breadcrumbs/title/subtitle when not nullish.

@@ -68,20 +68,28 @@ export function MessageReadTime({ messageId, ...scope }: Scope & { messageId: st
   const { controller, conversationId, revision } = scope;
   const [readAt, setReadAt] = useState<number | null>(null);
   useEffect(() => {
-    let abort: AbortController | undefined;
+    let abort: AbortController | undefined, stop: (() => void) | undefined;
     /** A background tab cannot keep an old disclosure across a permission change. */
     function refresh() {
-      abort?.abort();
+      abort?.abort(); stop?.(); stop = undefined;
       setReadAt(null);
       if (document.hidden || !current(scope)) return;
       const request = abort = new AbortController();
-      void controller.source.conversations.readTime(conversationId, messageId, { signal: request.signal }).then(result => {
-        if (!request.signal.aborted && current(scope)) setReadAt(result.readAt);
-      }).catch(() => { /* Missing evidence stays absent. */ });
+      const receive = (result: { readAt: number | null }) => {
+        if (!request.signal.aborted && current(scope) && !document.hidden) setReadAt(result.readAt);
+      };
+      const hide = () => { if (!request.signal.aborted) setReadAt(null); };
+      try {
+        if (controller.source.watchReadTime) {
+          stop = controller.source.watchReadTime(conversationId, messageId, receive, {
+            signal: request.signal, onError: hide, onConnection: state => { if (state !== 'connected') hide(); },
+          });
+        } else void controller.source.conversations.readTime(conversationId, messageId, { signal: request.signal }).then(receive, hide);
+      } catch { hide(); }
     }
     document.addEventListener('visibilitychange', refresh);
     refresh();
-    return () => { document.removeEventListener('visibilitychange', refresh); abort?.abort(); };
+    return () => { document.removeEventListener('visibilitychange', refresh); abort?.abort(); stop?.(); };
   }, [controller, conversationId, messageId, revision]);
   if (readAt === null || !current(scope)) return null;
   const date = new Date(readAt);

@@ -77,7 +77,7 @@ function AppShellLayout({
       <main {...themeAttributes} data-slot="app-shell" data-zero-app-frame="" data-content-mode={workspace ? 'workspace' : 'document'} className={cn(frame, 'bg-background text-foreground', className)}>
         <div className={cn('flex min-w-0 flex-col lg:flex-row', workspace ? 'min-h-0 flex-1 overflow-hidden' : 'min-h-screen')}>
           {sidebar ? (
-            <aside className={cn('w-full shrink-0 border-b border-border bg-muted/25 lg:w-72 lg:border-b-0 lg:border-r', workspace ? 'min-h-0 max-h-[25svh] overflow-auto lg:max-h-none lg:h-full' : 'lg:min-h-screen')}>
+            <aside className={cn('w-full shrink-0 border-b border-border bg-muted/25 lg:w-72 lg:border-b-0 lg:border-r', workspace && 'min-h-0 max-h-[25svh] overflow-auto lg:max-h-none lg:h-full')}>
               {sidebar}
             </aside>
           ) : null}
@@ -118,7 +118,7 @@ function AppShellLayout({
       ) : null}
 
       <SidebarInset className={cn('min-h-0 min-w-0', workspace && 'overflow-hidden')}>
-        {!hideHeader ? <AppShellHeader {...headerConfig} /> : null}
+        {!hideHeader ? <AppShellHeader {...headerConfig} showSidebarTrigger={sidebar !== false && headerConfig.showSidebarTrigger !== false} /> : null}
         <div data-slot="app-shell-content" className={cn('flex min-h-0 min-w-0 flex-1 flex-col gap-4 p-4 pt-0', workspace && 'overflow-hidden', contentClassName)}>
           {children}
         </div>

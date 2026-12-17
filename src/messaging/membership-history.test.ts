@@ -12,6 +12,7 @@ import type { MessagingHistoryMessage, MessagingHistoryPeriod, MessagingPage } f
 import { messagingRealm } from './realm';
 import { prePortalMessagingRealm } from './test-support/pre-portal-realm';
 import { readMessagingActorRejection } from './realm-errors';
+import { messagingHintMatches, readMessagingCommitHint } from './commit-hints';
 
 const owner = { scopeId: 'application', id: 'owner', kind: 'user', staff: false };
 const peer = { ...owner, id: 'peer' }, other = { ...owner, id: 'other' };
@@ -98,6 +99,23 @@ test('leaving freezes the public interval and title without live membership, pos
   expect(f.query('typing', { actor: peer, id: conversationId })).toEqual(denied);
   expect(() => f.command('conversation.read', { actor: peer, id: conversationId, throughSequence: 1 })).toThrow();
   expect(() => f.command('message.send', { actor: peer, id: 'new', conversationId, text: 'new', maxMessageLength: 20000 })).toThrow();
+}));
+
+test('a former member receives edit invalidation only for messages on the retained page', () => fixture(f => {
+  f.send('retained'); f.remove(1);
+  const retained = { actorId: peer.id, retainedMessages: new Set(['retained']) };
+  const notice = (result: unknown) => readMessagingCommitHint((result as { hint: unknown }).hint);
+  expect(messagingHintMatches(notice(f.send('gap')), retained)).toBe(false);
+  expect(messagingHintMatches(notice(f.edit('gap', 'later')), retained)).toBe(false);
+  expect(messagingHintMatches(notice(f.command('message.react', {
+    actor: other, conversationId, id: 'retained', emoji: '👍', selected: true,
+  })), retained)).toBe(false);
+  const edit = notice(f.edit('retained', 'changed'));
+  expect(edit.recipientIds).not.toContain(peer.id);
+  expect(messagingHintMatches(edit, retained)).toBe(true);
+  expect(messagingHintMatches(edit, { actorId: peer.id })).toBe(false);
+  expect(messagingHintMatches(edit, { actorId: peer.id, retainedMessages: new Set(['other']) })).toBe(false);
+  expect(messagingHintMatches(edit, { actorId: owner.id, conversationId })).toBe(true);
 }));
 
 test('re-entry never exposes intervening messages, even with all-history admission, and removal revokes all periods', () => fixture(f => {

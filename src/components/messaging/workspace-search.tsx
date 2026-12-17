@@ -1,7 +1,7 @@
 'use client';
 /** Conversation search owns a short-lived projection, independent of the live transcript and read cursor. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { DurableMessage, MessageHistoryQuery } from '../../messaging/contracts';
+import type { DurableMessage, MessageHistoryQuery, MessagingPage } from '../../messaging/contracts';
 import { ArrowLeft } from '../animate-ui/icons/arrow-left';
 import { ChevronLeft } from '../animate-ui/icons/chevron-left';
 import { ChevronRight } from '../animate-ui/icons/chevron-right';
@@ -10,12 +10,14 @@ import { Input } from '../ui/input';
 import { ScrollArea } from '../ui/scroll-area';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import type { MessagingWorkspaceState } from './workspace-state';
+import { messagePreview } from './workspace-timeline';
 import './workspace-search.css';
 
 type Props = { controller: MessagingWorkspaceController; state: MessagingWorkspaceState };
+type ViewProps = Props & { onBack: () => void };
 type Cursor = { from: number; before: number } | { from: number; after: number };
 type Matches = { rows: readonly DurableMessage[]; from: number; older?: Cursor; newer?: Cursor };
-type Request = { term: string; cursor?: Cursor; selected?: { matches: Matches; index: number } | 'nearest' };
+type Request = { term: string; cursor?: Cursor; selected?: { matches: Matches; index: number } | 'nearest'; restore?: string };
 type Result = { matches: Matches; detail?: { index: number; rows: readonly DurableMessage[] } };
 const PAGE_SIZE = 12, NEIGHBORS = 4;
 
@@ -28,65 +30,90 @@ function searchScope({ state, controller }: Props) {
   return JSON.stringify([conversation.id, conversation.revision, controller.userId, member.role, member.joinedAt]);
 }
 
-/** Read one result page or the two contiguous ranges around a hit. Never walk intervening history. */
-export async function readWorkspaceSearch(props: Props, request: Request, signal: AbortSignal): Promise<Result> {
+interface SearchPlan {
+  query: MessageHistoryQuery & { limit: number };
+  project(page: MessagingPage<DurableMessage>): Result;
+}
+
+/** Keep exactly one authorized live page open, including for matches outside the retained transcript. */
+export async function planWorkspaceSearch(props: Props, request: Request, signal: AbortSignal): Promise<SearchPlan> {
   const { controller, state } = props, scope = searchScope(props), conversation = state.conversation;
   if (!scope || !conversation) throw new Error('Search unavailable.');
+  const { id, revision } = conversation;
   const staff = conversation.kind === 'support' && conversation.participants.some(row => row.id === controller.userId && row.role === 'staff');
-  const current = () => {
+  /** Recheck admission for every update, even after cancellation or a repeated selection of the same ID. */
+  function current() {
     signal.throwIfAborted();
     if (scope !== searchScope({ controller, state: controller.getSnapshot() })) throw new Error('Search access changed.');
-  };
-  const page = async (query: MessageHistoryQuery & { limit: number }, from?: number) => {
+  }
+  current();
+  /** A cursor or selected hit belongs to one history bound and visibility lane. */
+  function admit({ history, items }: MessagingPage<DurableMessage>, query: SearchPlan['query'], from?: number) {
     current();
-    const result = await controller.source.messages.list(conversation.id, query, { signal });
-    current();
-    const { history, items } = result;
-    if (!history || history.revision !== conversation.revision || history.visibility !== (staff ? 'staff' : 'conversation')
+    if (!history || history.revision !== revision || history.visibility !== (staff ? 'staff' : 'conversation')
       || !Number.isSafeInteger(history.from) || history.from < 1 || from !== undefined && history.from !== from
-      || items.length > query.limit || items.some(row => row.conversationId !== conversation.id || row.sequence < history.from
+      || items.length > query.limit || items.some(row => row.conversationId !== id || row.sequence < history.from
         || !staff && row.visibility !== 'conversation' || query.before !== undefined && row.sequence >= query.before
         || query.after !== undefined && row.sequence <= query.after || query.search !== undefined && row.deleted)) {
       throw new Error('Search history changed.');
     }
-    return { ...result, from: history.from };
-  };
+    return history.from;
+  }
   const { term, cursor, selected } = request;
-  let matches: Matches;
-  if (selected && selected !== 'nearest') matches = selected.matches;
-  else {
-    const forward = cursor && 'after' in cursor;
-    const boundary = forward ? { after: cursor.after } : cursor ? { before: cursor.before } : {};
-    const result = await page({ search: term.trim(), limit: PAGE_SIZE, ...boundary }, cursor?.from);
-    const rows = forward ? [...result.items].reverse() : result.items;
-    const from = result.from;
-    matches = { rows, from,
-      older: rows.length && (forward || result.hasMore) ? { from, before: rows.at(-1)!.sequence } : undefined,
-      newer: rows.length && (forward ? result.hasMore : cursor) ? { from, after: rows[0]!.sequence } : undefined };
+  const forward = cursor && 'after' in cursor;
+  const boundary = forward ? { after: cursor.after } : cursor ? { before: cursor.before } : {};
+  const query = { search: term.trim(), limit: PAGE_SIZE, ...boundary };
+  /** Newest first for hits, regardless of cursor direction. */
+  function hits(page: MessagingPage<DurableMessage>): Result {
+    const from = admit(page, query, cursor?.from);
+    const rows = forward ? [...page.items].reverse() : page.items;
+    return { matches: { rows, from,
+      older: rows.length && (forward || page.hasMore) ? { from, before: rows.at(-1)!.sequence } : undefined,
+      newer: rows.length && (forward ? page.hasMore : cursor) ? { from, after: rows[0]!.sequence } : undefined } };
   }
-  if (!selected || !matches.rows.length) { current(); return { matches }; }
-  const index = selected === 'nearest' ? cursor && 'after' in cursor ? matches.rows.length - 1 : 0 : selected.index;
+  if (!selected) return { query, project: hits };
+  // Only crossing the page boundary requires a separate lookup to identify the next hit.
+  const matches = selected === 'nearest'
+    ? hits(await controller.source.messages.list(conversation.id, query, { signal })).matches : selected.matches;
+  if (!matches.rows.length) return { query, project: hits };
+  const index = selected === 'nearest' ? forward ? matches.rows.length - 1 : 0 : selected.index;
   const hit = matches.rows[index]!;
-  const [earlier, later] = await Promise.all([
-    page({ before: hit.sequence, limit: NEIGHBORS }, matches.from),
-    page({ after: hit.sequence - 1, limit: NEIGHBORS + 1 }, matches.from),
-  ]);
-  current();
-  const anchor = later.items[0];
-  if (!anchor || anchor.deleted || anchor.id !== hit.id || anchor.sequence !== hit.sequence || anchor.revision !== hit.revision) {
-    throw new Error('The matching message changed.');
-  }
-  return { matches, detail: { index, rows: [...earlier.items].reverse().concat(later.items) } };
+  const preceding = Math.min(NEIGHBORS, hit.sequence - matches.from);
+  const context = { after: hit.sequence - preceding - 1, limit: preceding + 1 + NEIGHBORS };
+  return { query: context, project(page) {
+    admit(page, context, matches.from);
+    const anchor = page.items.find(row => row.sequence === hit.sequence);
+    if (!anchor || anchor.deleted || anchor.id !== hit.id || anchor.revision !== hit.revision) {
+      throw new Error('The matching message changed.');
+    }
+    return { matches, detail: { index, rows: page.items } };
+  } };
 }
 
 /** Revoke the entire local result set on a changed scope, including late requests and selected context. */
-export function WorkspaceSearch(props: Props) {
+export function WorkspaceSearch(props: ViewProps) {
   const scope = searchScope(props);
-  return scope ? <SearchView key={scope} {...props} /> : <p role="status">Search unavailable.</p>;
+  return scope ? <SearchView key={scope} {...props} /> : <>
+    <Button variant="ghost" onClick={props.onBack}><ArrowLeft aria-hidden="true" />Back to conversation settings</Button>
+    <p role="status">Search unavailable.</p>
+  </>;
+}
+
+/** Show why a long message matched without adding markup from user input or guessing at stemmed results. */
+export function searchExcerpt(text: string, term: string, full: boolean) {
+  const prefixes = (term.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).slice(0, 16);
+  for (const match of text.matchAll(/[\p{L}\p{N}_]+/gu)) {
+    const word = match[0].toLowerCase();
+    if (!prefixes.some(prefix => word.startsWith(prefix))) continue;
+    const start = match.index, end = start + match[0].length;
+    const before = full || start <= 26 ? text.slice(0, start) : '…' + text.slice(start - 22, start).replace(/^[\uDC00-\uDFFF]/, '');
+    return <>{before}<mark>{match[0]}</mark>{text.slice(end)}</>;
+  }
+  return text;
 }
 
 /** Keep at most one page of hits. Cursor direction supplies the reverse link without a growing stack. */
-function SearchView({ state, controller }: Props) {
+function SearchView({ state, controller, onBack }: ViewProps) {
   const [request, setRequest] = useState<Request>({ term: '' });
   const [response, setResponse] = useState<{ request: Request; result: Result | null }>();
   const viewport = useRef<HTMLDivElement>(null);
@@ -99,22 +126,36 @@ function SearchView({ state, controller }: Props) {
     setResponse(undefined);
     if (!searching) return;
     const abort = new AbortController();
+    let stop: (() => void) | undefined;
+    /** Clear the entire surface on a withdrawn grant or a changed anchor. */
+    function fail() {
+      if (abort.signal.aborted) return;
+      setResponse({ request, result: null });
+      abort.abort();
+    }
     const timer = setTimeout(() => {
       const props = { state: controller.getSnapshot(), controller };
       if (!scope || searchScope(props) !== scope) return;
-      void readWorkspaceSearch(props, request, abort.signal).then(
-        result => { if (!abort.signal.aborted) setResponse({ request, result }); },
-        () => { if (!abort.signal.aborted) { setResponse({ request, result: null }); abort.abort(); } },
-      );
+      void planWorkspaceSearch(props, request, abort.signal).then(plan => {
+        if (abort.signal.aborted || searchScope({ controller, state: controller.getSnapshot() }) !== scope) return;
+        stop = controller.source.watchMessages(props.state.selectedId!, page => {
+          if (abort.signal.aborted) return;
+          try { setResponse({ request, result: plan.project(page) }); } catch { fail(); }
+        }, { query: plan.query, signal: abort.signal, onError: fail });
+      }).catch(fail);
     }, request.selected || cursor ? 0 : 220);
-    return () => { clearTimeout(timer); abort.abort(); };
+    return () => { clearTimeout(timer); abort.abort(); stop?.(); };
   }, [request, controller, searching, cursor, scope]);
+  const selectedId = result?.detail && result.matches.rows[result.detail.index]?.id;
+  const restoreId = result && request.restore;
   useLayoutEffect(() => {
-    const view = viewport.current, hit = view?.querySelector<HTMLElement>('[data-search-anchor]');
+    const view = viewport.current;
+    const hit = restoreId ? [...(view?.querySelectorAll<HTMLElement>('[data-search-result]') ?? [])]
+      .find(row => row.dataset.searchResult === restoreId) : view?.querySelector<HTMLElement>('[data-search-anchor]');
     if (!view || !hit) return;
     view.scrollTop += hit.getBoundingClientRect().top - view.getBoundingClientRect().top - Math.max(0, (view.clientHeight - hit.offsetHeight) / 2);
     hit.focus({ preventScroll: true });
-  }, [result]);
+  }, [selectedId, restoreId]);
   const matches = result?.matches, detail = result?.detail;
   const anchor = detail && matches?.rows[detail.index];
   function move(older: boolean) {
@@ -123,10 +164,17 @@ function SearchView({ state, controller }: Props) {
     if (index !== undefined && matches.rows[index]) setRequest({ term, cursor, selected: { matches, index } });
     else setRequest({ term, cursor: older ? matches.older : matches.newer, selected: detail ? 'nearest' : undefined });
   }
+  const inspecting = !!detail || !!request.selected && result === undefined;
   return <div className="zero-messaging-search">
-    {detail || request.selected && result === undefined ? <Button type="button" variant="ghost" onClick={() => setRequest({ term, cursor })}>
-      <ArrowLeft aria-hidden="true" />Back to results
-    </Button> : <Input autoFocus aria-label="Search messages" placeholder="Search this conversation…" maxLength={200}
+    <div className="zero-messaging-group-heading">
+      <Button type="button" size={inspecting ? 'sm' : 'icon-sm'} variant="ghost" aria-label={inspecting ? 'Back to results' : 'Back to conversation settings'}
+        onClick={inspecting ? () => setRequest({ term, cursor, restore: anchor?.id }) : onBack}>
+        <ArrowLeft aria-hidden="true" />
+        {inspecting && 'Back to results'}
+      </Button>
+      {!inspecting && <h3>Search messages</h3>}
+    </div>
+    {!inspecting && <Input autoFocus={!request.restore} aria-label="Search messages" placeholder="Search this conversation…" maxLength={200}
       autoComplete="off" value={term} onChange={event => setRequest({ term: event.target.value })} />}
     {!searching ? <p>Search by the start of one or more words.</p>
       : result === null ? <div role="alert">Messages may have changed. <Button type="button" variant="ghost" onClick={() => setRequest({ term })}>Retry search</Button></div>
@@ -142,10 +190,10 @@ function SearchView({ state, controller }: Props) {
             const content = <>
               <span className="zero-messaging-search-meta"><b>{sender}</b><time>{date.format(row.createdAt)}</time></span>
               {row.visibility === 'staff' && <small>Private team note</small>}
-              <span dir="auto">{row.deleted ? 'Message removed' : row.text || 'Attachment'}</span>
+              <span dir="auto">{!detail || row.id === anchor?.id ? searchExcerpt(messagePreview(row), term, !!detail) : messagePreview(row)}</span>
             </>;
             return detail ? <article key={row.id} tabIndex={-1} data-search-anchor={row.id === anchor?.id || undefined}>{content}</article>
-              : <Button key={row.id} data-search-result="" type="button" variant="ghost"
+              : <Button key={row.id} data-search-result={row.id} type="button" variant="ghost"
                 onClick={() => setRequest({ term, cursor, selected: { matches, index } })}>{content}</Button>;
           })}
         </ScrollArea>

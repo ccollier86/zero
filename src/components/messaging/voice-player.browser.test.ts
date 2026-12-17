@@ -17,11 +17,15 @@ async function voiceFixture() {
             import { createRoot } from 'react-dom/client';
             import { flushSync } from 'react-dom';
             import { VoicePlayer } from './voice-player';
+            import { VoiceComposer } from './voice-composer';
             const root = createRoot(document.getElementById('root'));
             const details = window.details = { loads: 0, downloads: 0, aborts: 0 };
             /** Render a supplied file or an intentionally delayed private read. */
             window.mount = (mode) => {
               if (!mode) return root.render(null);
+              if (mode === 'capture') return root.render(<VoiceComposer active maxBytes={1_000_000}
+                stage={() => { details.staged = true; return true; }}
+                composer={{ value: '', onAttach() {}, onChange() {}, onSubmit() {} }} />);
               const source = mode === 'local' ? window.clip : async (signal) => {
                 details.loads++;
                 signal.addEventListener('abort', () => details.aborts++);
@@ -113,6 +117,7 @@ browserTest('voice notes load on request, seek, pause, revoke hidden bytes and i
     await play.click();
     expect(await page.evaluate<number>('details.loads')).toBe(3);
     await page.getByRole('button', { name: 'Pause voice note' }).waitFor();
+    const backgrounded = await page.locator('audio').getAttribute('src');
     await page.evaluate(() => {
       Object.defineProperty(document, 'hidden', { configurable: true, value: true });
       document.dispatchEvent(new Event('visibilitychange'));
@@ -120,7 +125,11 @@ browserTest('voice notes load on request, seek, pause, revoke hidden bytes and i
     });
     await play.waitFor();
     expect(await page.locator('audio').evaluate(audio => (audio as HTMLAudioElement).paused)).toBe(true);
+    expect(await page.locator('audio').getAttribute('src')).toBeNull();
+    expect(await page.evaluate(src => fetch(src!).then(() => true, () => false), backgrounded)).toBe(false);
     await play.click();
+    await page.getByRole('button', { name: 'Pause voice note' }).waitFor();
+    expect(await page.evaluate<number>('details.loads')).toBe(4);
     const url = await page.locator('audio').getAttribute('src');
     await page.locator('#root').evaluate(root => { root.style.display = 'none'; });
     await page.waitForFunction(() => !document.querySelector('audio')!.hasAttribute('src'));
@@ -129,6 +138,12 @@ browserTest('voice notes load on request, seek, pause, revoke hidden bytes and i
     await page.evaluate('mount("local")');
     await slider.waitFor();
     expect(await page.locator('audio').evaluate(audio => (audio as HTMLAudioElement).paused)).toBe(true);
+    await play.click();
+    await page.getByRole('button', { name: 'Pause voice note' }).waitFor();
+    const localUrl = await page.locator('audio').getAttribute('src');
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+    await play.waitFor();
+    expect(await page.locator('audio').getAttribute('src')).toBe(localUrl);
     await play.click();
     await page.getByRole('button', { name: 'Pause voice note' }).waitFor();
     await page.evaluate('window.oldAudio = document.querySelector("audio"); mount(null)');
@@ -141,5 +156,66 @@ browserTest('voice notes load on request, seek, pause, revoke hidden bytes and i
     await page.evaluate('resumeLoad()');
     expect(await page.evaluate<number>('details.aborts')).toBe(previousAborts + 1);
     expect(errors).toEqual([]);
+  } finally { await page.close(); lease.release(); }
+}, 30_000);
+
+browserTest('keyboard users can cancel a microphone request and reach playback before attaching', async () => {
+  const fixture = await voiceFixture(), lease = await acquirePlaywrightTestBrowser();
+  const page = await lease.browser.newPage({ viewport: { width: 320, height: 568 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(5_000);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  try {
+    await page.route('https://voice.test/**', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
+    await page.goto('https://voice.test/');
+    await page.addStyleTag({ content: fixture.css });
+    await page.addScriptTag({ content: fixture.js });
+    await page.evaluate(() => {
+      let requests = 0;
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
+        ++requests;
+        if (requests === 1) return new Promise<void>(resolve => Object.assign(window, { deny: resolve }))
+          .then(() => { throw new DOMException('Blocked', 'NotAllowedError'); });
+        if (requests === 2) throw new DOMException('Blocked', 'NotAllowedError');
+        const context = new AudioContext(), tone = context.createOscillator(), output = context.createMediaStreamDestination();
+        tone.connect(output);
+        tone.start();
+        const track = output.stream.getAudioTracks()[0]!, stop = track.stop.bind(track);
+        track.stop = () => { stop(); void context.close(); };
+        return output.stream;
+      } });
+    });
+    await page.evaluate('mount("capture")');
+    const mic = button('Record voice message');
+    await mic.press('Enter');
+    await page.getByText('Waiting for microphone access…').waitFor();
+    await page.keyboard.press('Escape');
+    await mic.waitFor();
+    expect(await mic.evaluate(node => node === document.activeElement)).toBe(true);
+    await page.evaluate('deny()');
+    expect(await page.getByRole('alert').count()).toBe(0);
+    await mic.press('Enter');
+    await page.getByRole('alert').waitFor();
+    expect(await mic.evaluate(node => node === document.activeElement)).toBe(true);
+    await mic.press('Enter');
+    await page.getByText('0:01', { exact: true }).waitFor();
+    expect(await button('Stop recording').evaluate(node => node === document.activeElement)).toBe(true);
+    await page.keyboard.press('Enter');
+    await button('Attach voice message').waitFor();
+    expect(await button('Play voice note').evaluate(node => node === document.activeElement)).toBe(true);
+    const playBox = await button('Play voice note').boundingBox();
+    expect(Math.min(playBox!.height, playBox!.width)).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => !!(window as unknown as { details: { staged?: unknown } }).details.staged)).toBe(false);
+    await page.keyboard.press('Escape');
+    await mic.waitFor();
+    expect(await mic.evaluate(node => node === document.activeElement)).toBe(true);
+    const plus = button('Attach files');
+    await plus.press('Enter');
+    await page.getByRole('dialog', { name: 'Attachments' }).getByRole('button', { name: 'Record voice message' }).press('Enter');
+    await page.getByText('0:01', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await plus.waitFor();
+    expect(await plus.evaluate(node => node === document.activeElement)).toBe(true);
+    expect(await page.evaluate(() => !!(window as unknown as { details: { staged?: unknown } }).details.staged)).toBe(false);
+    expect(await page.locator('#root').evaluate(root => root.scrollWidth <= root.clientWidth)).toBe(true);
   } finally { await page.close(); lease.release(); }
 }, 30_000);

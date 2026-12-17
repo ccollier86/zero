@@ -23,14 +23,23 @@ export function createMessagingPlugin(config: MessagingPluginConfig) {
   const history = async (auth: Parameters<typeof currentMessagingRequest>[1], request: Request, live: boolean, periodId?: string) => {
     const captured = context(auth, request), options = { signal: request.signal };
     const query = readMessagingQuery(request, periodId === undefined ? ['after', 'limit'] : ['before', 'limit', 'search']);
-    const load = (facade: typeof captured.facade) => periodId === undefined
-      ? facade.historyPeriods.list(query, options)
-      : facade.historyPeriods.messages(periodId, query, options);
+    // Leave removes the actor from the live roster. Retain only the IDs on
+    // this admitted page so edits/deletions can retract its displayed content.
+    const retainedMessages = live && periodId !== undefined ? new Set<string>() : undefined;
+    const load = async (facade: typeof captured.facade) => {
+      if (periodId === undefined) return facade.historyPeriods.list(query, options);
+      const page = await facade.historyPeriods.messages(periodId, query, options);
+      if (retainedMessages) {
+        retainedMessages.clear();
+        for (const item of page.items) if (!item.deleted) retainedMessages.add(item.id);
+      }
+      return page;
+    };
     if (!live) return load(captured.facade);
     await load(captured.facade);
     const projection = captured.service.projectionForAuthority(captured.authority);
     return new Response(messagingProjectionStream(captured.service.runtime, captured.authority.scope,
-      () => load(projection), request.signal, { actorId: captured.authority.access.requireUser().userId }),
+      () => load(projection), request.signal, { actorId: captured.authority.access.requireUser().userId, retainedMessages }),
     { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' } });
   };
   const noQuery = (request: Request) => { readMessagingQuery(request, []); };
@@ -75,6 +84,18 @@ export function createMessagingPlugin(config: MessagingPluginConfig) {
     .get('/conversations/:conversationId/messages/:messageId/read-time', ({ access, params, request }) => {
       noQuery(request);
       return read(access.requireUser(), request).conversations.readTime(params.conversationId, params.messageId, { signal: request.signal });
+    })
+    .get('/conversations/:conversationId/messages/:messageId/read-time/live', async ({ access, params, request }) => {
+      noQuery(request);
+      const captured = context(access.requireUser(), request), conversationId = messagingId(params.conversationId);
+      const messageId = messagingId(params.messageId), options = { signal: request.signal };
+      await captured.facade.conversations.readTime(conversationId, messageId, options);
+      const projection = captured.service.projectionForAuthority(captured.authority);
+      // An open detail shows only the current server decision. A contact block can arrive outside this thread.
+      return new Response(messagingProjectionStream(captured.service.runtime, captured.authority.scope,
+        () => projection.conversations.readTime(conversationId, messageId, options), request.signal,
+        { actorId: captured.authority.access.requireUser().userId, conversationId, contactChanges: true }),
+      { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' } });
     })
     .get('/conversations/:conversationId/people', ({ access, params, request }) => { noQuery(request); return read(access.requireUser(), request).conversations.people(params.conversationId, { signal: request.signal }); })
     .get('/conversations/:conversationId/people/live', async ({ access, params, request }) => {

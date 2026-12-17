@@ -143,6 +143,47 @@ test('direct read sharing requires two current opt-ins and one actual, retained 
   }
 }, 90_000);
 
+test('an open past group drops edits and deletions promptly while the reader is no longer a member', async () => {
+  const f = await fixture(), owner = f.client(), reader = f.peer();
+  let stop: (() => void) | undefined;
+  try {
+    await enroll(owner, 'history-owner'); await enroll(reader, 'history-reader');
+    const id = reader.user!.userId;
+    const group = await owner.messaging.conversations.create({ kind: 'group', userIds: [id] }, { requestId: 'history-create' });
+    const messages = owner.messaging.messages;
+    const first = await messages.send(group.id, { text: 'Retained first' }, { requestId: 'history-first' });
+    const next = await messages.send(group.id, { text: 'Retained second' }, { requestId: 'history-second' });
+    await reader.messaging.conversations.removeParticipant(group.id, group.revision, id, { requestId: 'history-leave' });
+    const period = (await reader.messaging.historyPeriods.list()).items[0]!;
+    const pages: string[][] = [], errors: unknown[] = [];
+    let changed = Promise.withResolvers<void>();
+    // Stay below the stream's periodic recheck to prove real commit invalidation.
+    const wait = async () => {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([changed.promise, new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => reject(new Error('Past group did not refresh after a visible change.')), 3000);
+        })]);
+        changed = Promise.withResolvers<void>();
+      } finally { clearTimeout(timeout); }
+    };
+    stop = reader.messaging.watchHistoryMessages!(period.id, page => {
+      pages.push(page.items.map(item => item.text)); changed.resolve();
+    }, { query: { search: 'retained', limit: 1 }, onError: error => errors.push(error) });
+    await wait();
+    await messages.send(group.id, { text: 'Retained in gap' }, { requestId: 'history-gap' });
+    await messages.edit(group.id, next.id, next.revision, 'Retained edit outside period', { requestId: 'history-edit' });
+    await wait();
+    await messages.remove(group.id, first.id, first.revision, { requestId: 'history-remove' });
+    await wait();
+    expect(pages).toEqual([['Retained second'], ['Retained first'], []]);
+    expect(errors).toEqual([]);
+  } finally {
+    stop?.(); owner.disconnect(); reader.disconnect();
+    await f.close(); await rm(f.root, { recursive: true, force: true });
+  }
+}, 90000);
+
 test('exact group reuse through the native SDK preserves the original roster, title, receipts and departure boundary', async () => {
   const f = await fixture(false, 'since-join', undefined, false, { messaging: { history: 'since-join', support: false } });
   const alice = f.client(), bob = f.peer(), carol = f.peer();

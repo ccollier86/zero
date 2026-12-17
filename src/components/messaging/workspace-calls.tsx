@@ -52,7 +52,7 @@ export function useWorkspaceCallActions({ calls, conversationId, controller }: P
   const audio = typeof calls.audio === 'function', video = typeof calls.video === 'function';
   const enabled = !!conversation && !conversation.archived && (audio || video);
   const scope = useRef<{ abort: AbortController; pending: boolean; revision: number } | null>(null);
-  const [feedback, setFeedback] = useState<'audio' | 'video' | 'unknown' | null>(null);
+  const [feedback, setFeedback] = useState<'audio' | 'video' | 'reported' | 'unknown' | null>(null);
   useLayoutEffect(() => {
     setFeedback(null);
     if (!enabled) return;
@@ -61,9 +61,9 @@ export function useWorkspaceCallActions({ calls, conversationId, controller }: P
     return () => { scope.current = null; abort.abort(); };
   }, [controller, conversationId, enabled]);
   useLayoutEffect(() => {
-    // An app-reported transition supersedes a delayed launch error.
+    // Prefer a provider transition to local launch text, but keep the launch lock until settlement.
     if (scope.current) scope.current.revision++;
-    setFeedback(previous => previous === 'unknown' ? null : previous);
+    setFeedback(previous => previous === 'unknown' ? null : previous && current ? 'reported' : previous);
   }, [current?.kind, current?.status]);
 
   /** Launch once per gesture and keep provider details out of the shared UI. */
@@ -81,9 +81,9 @@ export function useWorkspaceCallActions({ calls, conversationId, controller }: P
       ? 'unknown' : null);
   }
 
-  const pending = feedback === 'audio' || feedback === 'video';
+  const pending = feedback !== null && feedback !== 'unknown';
   const disabled = !enabled || ongoing || pending;
-  const status = ongoing || !feedback ? current?.status : pending ? 'starting' : 'unknown';
+  const status = ongoing || !feedback || feedback === 'reported' ? current?.status : pending ? 'starting' : 'unknown';
   const label = status === 'starting' ? `Starting ${feedback} call…`
     : status === 'unknown' ? 'Call start unconfirmed' : current && callLabel(current);
   return { visible: !!conversation, audio, video, disabled, status, label, start };
