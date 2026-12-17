@@ -1,8 +1,10 @@
 'use client';
+/** Compose text and attachments while preserving the host's send and typing policies. */
 
 import * as React from 'react';
 import { Paperclip } from '../animate-ui/icons/paperclip';
 import { Send } from '../animate-ui/icons/send';
+import { Clock } from '../animate-ui/icons/clock';
 import { X } from '../animate-ui/icons/x';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
@@ -31,7 +33,9 @@ export function MessagingComposer({ value, onChange, onSubmit, disabled, sending
       onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && !composing.current) { event.preventDefault(); submit(); } }} />
     {!!files.length && <ul className="zero-messaging-composer-files" aria-label="Attachments">{files.map(file => <li key={file.id}><span>{file.name}</span><small>{file.state === 'ready' ? 'Ready' : file.state === 'failed' ? 'Upload failed' : file.progress !== undefined && Number.isFinite(file.progress) ? `${Math.round(Math.min(100, Math.max(0, file.progress)))}%` : 'Uploading…'}</small>{onRemoveFile && <Button type="button" size="icon-xs" variant="ghost" disabled={disabled || sending} aria-label={`Remove ${file.name}`} onClick={() => onRemoveFile(file.id)}><X className="size-3" /></Button>}</li>)}</ul>}
     <div className="zero-messaging-composer-controls">{onAttach && <><input ref={input} type="file" multiple hidden disabled={disabled || sending} onChange={event => { const chosen = [...(event.target.files ?? [])]; event.target.value = ''; if (chosen.length && !disabled && !sending) onAttach(chosen); }} /><Button type="button" variant="ghost" size="icon-sm" disabled={disabled || sending} aria-label="Attach files" onClick={() => input.current?.click()}><Paperclip className="size-4" /></Button></>}
-      <span className="zero-messaging-composer-hint">Shift + Enter for a new line</span><Button type="submit" size="sm" variant="ghost" disabled={!!blocked} aria-label={sending ? 'Sending message' : 'Send message'}><Send className="size-3.5" />{sending ? 'Sending…' : 'Send'}</Button>
+      <span className="zero-messaging-composer-hint">Shift + Enter for a new line</span><Button type="submit" size="sm" variant="ghost" disabled={!!blocked} aria-label={sending ? 'Sending message' : 'Send message'} aria-busy={sending || undefined}>
+        {sending ? <Clock className="size-3.5" /> : <Send className="size-3.5" />}{sending ? 'Sending…' : 'Send'}
+      </Button>
     </div>
   </form>;
 }

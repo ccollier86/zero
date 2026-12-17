@@ -338,6 +338,10 @@ apps. Start with the
   secrets and Guardian's one-time API-key reveal.
 - [Frontend Router](./docs/frontend/router.md): layouts, route groups, auth
   boundaries, sitemap, and file-router behavior.
+- The [messaging workspace guide](./docs-next/frontend/messaging/workspace.md)
+  covers setup, private avatars and the conversation timeline. See the
+  [messaging roadmap](./pilot/roadmap.md), [work status](./pilot/status.md)
+  and [changelog](./CHANGELOG.md) for plans, verification and release status.
 - [Zero Product Roadmap](./docs/platform-roadmap.md): living, unordered product
   direction and candidate work; unchecked items are not current APIs or release
   promises.

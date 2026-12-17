@@ -13,7 +13,6 @@ import { ownedWorkerFixture } from '../../workers/test-support/owned-fixture';
 import { acquirePlaywrightTestBrowser, playwrightTestBrowserAvailable, type PlaywrightTestBrowserLease } from '../../test-support/playwright-test-browser';
 
 const browserTest = playwrightTestBrowserAvailable ? test : test.skip;
-const evidence = '/Volumes/code-bank/artifacts/zero-platform/diagnostics/private-chat-avatars-browser';
 const active = new Set<{ close(): Promise<void> }>();
 const password = 'Synthetic-private-avatar-password-123';
 afterAll(async () => { for (const run of active) await run.close(); }, 30000);
@@ -123,6 +122,8 @@ async function decoded(page: Page, selector: string, channel: 0 | 1 | 2) {
 
 browserTest('native private avatar photos decode, refresh, withdraw and cannot return from a late previous-account response', async () => {
   const run = await ownedRun();
+  const evidence = process.env.MESSAGING_SCREENSHOTS || (process.platform === 'darwin'
+    ? '/Volumes/code-bank/artifacts/zero-platform/diagnostics/private-chat-avatars-browser' : join(run.root, 'screens'));
   let release: (() => void) | undefined;
   try {
     const f = await run.start(), page = f.page, errors: string[] = [];

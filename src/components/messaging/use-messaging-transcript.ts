@@ -1,44 +1,44 @@
 'use client';
 /** Real viewport/focus observations drive following and the optional displayed-end read policy. */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import type { MessagingWorkspaceState } from './workspace-state';
+/** Preserve the reader's position through history changes and composer reflow, separately from read confirmation. */
 export function useMessagingTranscript(controller: MessagingWorkspaceController, state: MessagingWorkspaceState, readPolicy: 'visible-end' | 'manual') {
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null), end = useRef<HTMLDivElement>(null);
   const position = useRef<{ id: string | null; following: boolean; anchorId: string | null; anchorTop: number }>({ id: null, following: true, anchorId: null, anchorTop: 0 });
   const [following, setFollowing] = useState(true), [readAttempt, setReadAttempt] = useState(0);
   const focusFence = useRef<boolean | null>(null);
   const last = state.messages.at(-1)?.sequence;
-  useLayoutEffect(() => {
-    if (!viewport) return;
+  /** Measure relative to the transcript, so wrapping header text cannot change the saved offset. */
+  const capture = useCallback(() => {
+    if (!viewport?.clientHeight) return;
+    const nearEnd = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 48, top = viewport.getBoundingClientRect().top;
+    const anchor = visibleAnchor(viewport, top);
+    position.current = { id: state.selectedId, following: nearEnd, anchorId: anchor?.dataset.messageId ?? null,
+      anchorTop: anchor ? anchor.getBoundingClientRect().top - top : 0 };
+    controller.setFollowing(nearEnd, state.selectedId); setFollowing(nearEnd);
+    if (anchor) controller.observeVisible(Number(anchor.dataset.messageSequence), state.selectedId);
+  }, [viewport, controller, state.selectedId]);
+  /** Restore only an existing anchor or a reader who was already following the end. */
+  const restore = useCallback(() => {
+    if (!viewport?.clientHeight) return;
     const old = position.current;
     if (old.id !== state.selectedId || old.following) viewport.scrollTop = viewport.scrollHeight;
     else if (old.anchorId) {
       const anchor = [...viewport.querySelectorAll<HTMLElement>('[data-message-id]')].find(element => element.dataset.messageId === old.anchorId);
-      if (anchor) viewport.scrollTop += anchor.getBoundingClientRect().top - old.anchorTop;
+      if (anchor) viewport.scrollTop += anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top - old.anchorTop;
     }
     capture();
-    function capture() {
-      if (!viewport) return;
-      const following = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 48;
-      const top = viewport.getBoundingClientRect().top;
-      const anchor = visibleAnchor(viewport, top);
-      position.current = { id: state.selectedId, following, anchorId: anchor?.dataset.messageId ?? null, anchorTop: anchor?.getBoundingClientRect().top ?? 0 };
-      controller.setFollowing(following, state.selectedId); setFollowing(following);
-      if (anchor) controller.observeVisible(Number(anchor.dataset.messageSequence), state.selectedId);
-    }
-  }, [viewport, controller, state.selectedId, state.messages]);
-  useEffect(() => {
+  }, [viewport, state.selectedId, capture]);
+  useLayoutEffect(restore, [restore, state.messages]);
+  useLayoutEffect(() => {
     if (!viewport) return;
-    const capture = () => {
-      const nearEnd = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 48, top = viewport.getBoundingClientRect().top;
-      const anchor = visibleAnchor(viewport, top);
-      position.current = { id: state.selectedId, following: nearEnd, anchorId: anchor?.dataset.messageId ?? null, anchorTop: anchor?.getBoundingClientRect().top ?? 0 };
-      controller.setFollowing(nearEnd, state.selectedId); setFollowing(nearEnd);
-      if (anchor) controller.observeVisible(Number(anchor.dataset.messageSequence), state.selectedId);
-    };
-    viewport.addEventListener('scroll', capture, { passive: true }); return () => viewport.removeEventListener('scroll', capture);
-  }, [viewport, controller, state.selectedId]);
+    const observer = new ResizeObserver(restore);
+    observer.observe(viewport);
+    viewport.addEventListener('scroll', capture, { passive: true });
+    return () => { observer.disconnect(); viewport.removeEventListener('scroll', capture); };
+  }, [viewport, restore, capture]);
   useEffect(() => {
     if (!viewport || !end.current || !last || readPolicy !== 'visible-end' || state.loading || !state.conversation) return;
     if (focusFence.current === null) focusFence.current = document.hasFocus();

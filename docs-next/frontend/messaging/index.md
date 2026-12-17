@@ -13,6 +13,10 @@ applies_to: ["2.6.0 source with the messaging presentation and typing exports"]
 
 # Messaging Components, Workspace And Typing
 
+The [conversation timeline](./workspace.md#conversation-timeline) documents
+the local day labels, sent details, phone layout and optional participant
+actions in source after 2.14.1.
+
 [Frontend index](../index.md) · [Full integration plan](../../backend/messaging/index.md)
 
 The initial messaging family provides composable presentation parts and real

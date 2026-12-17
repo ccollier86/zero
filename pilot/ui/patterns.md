@@ -1,0 +1,4 @@
+<!-- pilot:generated -->
+# Patterns
+
+—

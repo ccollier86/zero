@@ -1,6 +1,7 @@
 /** Native browser acceptance: actual Guardian, public SDK, AppProvider, Fabric, private bytes and live streams. No external provider or app data. */
 import { beforeAll, afterAll, expect, test } from 'bun:test';
-import { mkdtemp, mkdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { Browser, BrowserContext } from 'playwright';
 import { createApp } from '../../frontend/server/app-factory';
@@ -10,11 +11,16 @@ import { buildPlatformStyles } from '../../frontend/server/style-bundle';
 import { acquirePlaywrightTestBrowser, playwrightTestBrowserAvailable, type PlaywrightTestBrowserLease } from '../../test-support/playwright-test-browser';
 import { launchNativeWindowBrowser } from '../../test-support/playwright-native-window';
 const browserTest = playwrightTestBrowserAvailable ? test : test.skip;
-const scratch = '/Volumes/code-bank/tmp/scratch/zero-platform', evidence = '/Volumes/code-bank/artifacts/zero-platform/diagnostics/blog-publishing/messaging-workspace-browser';
+let scratch = '', evidence = '';
 let lease: PlaywrightTestBrowserLease | undefined, scriptPath = '', css = '';
 const browserAssets = new Map<string, { contents: Blob; type: string }>();
 beforeAll(async () => {
   if (!playwrightTestBrowserAvailable) return;
+  const mac = process.platform === 'darwin';
+  scratch = await mkdtemp(join(mac ? '/Volumes/code-bank/tmp/scratch/zero-platform' : tmpdir(), 'zero-messaging-run-'));
+  evidence = process.env.MESSAGING_SCREENSHOTS || (mac
+    ? '/Volumes/code-bank/artifacts/zero-platform/diagnostics/blog-publishing/messaging-workspace-browser'
+    : join(scratch, 'screens'));
   const root = await mkdtemp(join(scratch, 'messaging-workspace-build-'));
   const styles = await buildPlatformStyles(root, join(root, 'absent-app')); css = await Bun.file(styles.cssPath).text();
   const build = await Bun.build({ entrypoints: [join(import.meta.dir, 'messaging-workspace.browser-fixture.tsx')], outdir: join(root, 'browser'),
@@ -26,7 +32,11 @@ beforeAll(async () => {
   for (const output of build.outputs.filter(file => file.path.endsWith('.css'))) css += '\n' + await output.text();
   await mkdir(evidence, { recursive: true }); lease = await acquirePlaywrightTestBrowser();
 }, 90000);
-afterAll(() => lease?.release());
+afterAll(async () => {
+  await lease?.release();
+  browserAssets.clear();
+  if (scratch) await rm(scratch, { recursive: true });
+}, 30000);
 async function fixture(support: boolean | 'website' | 'review' | 'notice-review' | 'notices' | 'portal' = false) {
   const root = await mkdtemp(join(scratch, 'messaging-workspace-native-')); await mkdir(join(root, 'app'));
   const reservation = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('Synthetic port reservation') });
@@ -68,6 +78,98 @@ async function fixture(support: boolean | 'website' | 'review' | 'notice-review'
   for (let i = 1; i <= (noticeReview || notices || support === 'portal' ? 0 : 55); i++) await send('Synthetic native history ' + i, 'history-' + i);
   return { base, app, call, admin, peer, other, conversation, send, close: async () => { await app.stop(true); await provider?.stop(true); } };
 }
+browserTest('touch timeline keeps grouped messages accessible, scopes participant actions and preserves reading position', async () => {
+  const f = await fixture();
+  const page = await lease!.browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+    timezoneId: 'America/New_York', reducedMotion: 'reduce' });
+  page.setDefaultTimeout(10000);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.goto(f.base + '/workspace?manual&actions');
+    await page.getByRole('button', { name: /workspace-peer/ }).tap();
+    const transcript = page.locator('.zero-messaging-transcript');
+    const last = transcript.locator('[data-message-id]').filter({ hasText: 'Synthetic native history 55' });
+    await last.waitFor();
+    await transcript.getByRole('separator', { name: 'Today' }).waitFor();
+    expect(await last.getAttribute('aria-label')).toBe('Message from workspace-peer');
+    expect(await last.locator('.zero-messaging-message-avatar').count()).toBe(0);
+    const avatars = await transcript.locator('.zero-messaging-message-avatar').count();
+    expect(avatars).toBeGreaterThan(1);
+    expect(avatars).toBeLessThan(await transcript.locator('[data-message-id]').count());
+    const header = page.locator('.zero-messaging-header');
+    const avatar = header.getByRole('button', { name: 'Actions for workspace-peer' });
+    await avatar.tap();
+    const action = page.getByRole('button', { name: 'View workspace-peer' });
+    await action.waitFor();
+    expect(await action.getAttribute('data-thread')).toBe(f.conversation.id);
+    await page.keyboard.press('Escape');
+    await action.waitFor({ state: 'hidden' });
+    expect(await avatar.evaluate(node => node === document.activeElement)).toBe(true);
+    await page.keyboard.press('Enter');
+    await action.waitFor();
+    await page.keyboard.press('Escape');
+    const touch = { pointerType: 'touch', pointerId: 7, isPrimary: true, button: 0, clientX: 20, clientY: 20 };
+    await avatar.dispatchEvent('pointerdown', touch);
+    await action.waitFor();
+    await avatar.dispatchEvent('pointerup', touch);
+    await avatar.dispatchEvent('click', { detail: 1 });
+    expect(await action.isVisible()).toBe(true);
+    await page.keyboard.press('Escape');
+    const text = last.locator('.zero-messaging-message-text');
+    const info = page.locator('.zero-messaging-info');
+    await text.dispatchEvent('pointerdown', touch);
+    await text.dispatchEvent('pointermove', { ...touch, clientY: 45 });
+    await page.waitForTimeout(520);
+    expect(await info.count()).toBe(0);
+    await text.dispatchEvent('pointerdown', touch);
+    await info.waitFor();
+    expect(await info.textContent()).toContain('Sent');
+    expect(await info.textContent()).not.toContain('Read');
+    await page.screenshot({ path: join(evidence, 'timeline-info.png') });
+    await page.keyboard.press('Escape');
+    await last.getByRole('button', { name: /^Message info/ }).tap();
+    await info.waitFor();
+    await page.keyboard.press('Escape');
+    const input = page.getByRole('textbox', { name: 'Message', exact: true });
+    await input.fill('Synthetic draft');
+    await page.setViewportSize({ width: 390, height: 460 });
+    await page.waitForFunction(() => {
+      const v = document.querySelector('.zero-messaging-main [data-radix-scroll-area-viewport]')!;
+      return v.clientHeight < 400 && v.scrollHeight - v.scrollTop - v.clientHeight < 2;
+    });
+    await page.screenshot({ path: join(evidence, 'timeline-phone.png') });
+    for (const name of ['Back to conversations', 'Attach files', 'Send message']) {
+      const rect = await page.getByRole('button', { name, exact: true }).boundingBox();
+      expect(Math.min(rect!.width, rect!.height)).toBeGreaterThanOrEqual(44);
+    }
+    const viewport = page.locator('.zero-messaging-main [data-radix-scroll-area-viewport]');
+    await viewport.evaluate(v => { v.scrollTop = 400; });
+    await page.getByRole('button', { name: /Jump to latest/ }).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await input.fill('Synthetic draft '.repeat(12));
+    expect(await viewport.evaluate(v => v.scrollTop)).toBeCloseTo(400, 0);
+    await page.setViewportSize({ width: 320, height: 568 });
+    await f.send('unbroken'.repeat(40));
+    await transcript.getByText('unbroken'.repeat(40), { exact: true }).waitFor();
+    expect(await viewport.evaluate(v => v.scrollWidth - v.clientWidth)).toBe(0);
+    expect((await f.call('GET', `/api/messaging/conversations/${f.conversation.id}`, undefined, f.admin.accessToken)).unreadCount).toBe(56);
+    let resume!: () => void;
+    const delayed = new Promise<void>(resolve => { resume = resolve; });
+    await page.route('**/conversations/*/messages', async route => { await delayed; await route.continue(); }, { times: 1 });
+    try {
+      await input.fill('Synthetic phone send');
+      await page.getByRole('button', { name: 'Send message', exact: true }).tap();
+      const pending = page.getByRole('button', { name: 'Sending message' });
+      await pending.waitFor();
+      expect(await pending.isDisabled()).toBe(true);
+      expect(await pending.getAttribute('aria-busy')).toBe('true');
+    } finally { resume(); }
+    await transcript.getByText('Synthetic phone send', { exact: true }).waitFor();
+    expect(errors).toEqual([]);
+  } finally { await page.close(); await f.close(); }
+}, 90000);
+
 browserTest('portal members get a destination-only panel and staff receive the same private reactive conversation in its named inbox', async () => {
   const f = await fixture('portal'), member = await lease!.browser.newPage({ viewport: { width: 1100, height: 800 }, reducedMotion: 'reduce' }),
     staff = await lease!.browser.newPage({ viewport: { width: 1100, height: 800 }, reducedMotion: 'reduce' });
@@ -524,9 +626,12 @@ browserTest('visible-end reads require viewport visibility and dwell, respect an
     await f.call('POST', `/api/messaging/conversations/${revocable.id}/messages`, { text: 'Revocable synthetic history' }, f.peer.accessToken, 'revocable-history');
     await page.getByRole('button', { name: 'Native revocation check', exact: false }).click();
     await page.locator('.zero-messaging-transcript').getByText('Revocable synthetic history', { exact: true }).waitFor();
+    await page.getByRole('button', { name: /^Message info/ }).click();
+    await page.locator('.zero-messaging-info').waitFor();
     await f.call('POST', `/api/messaging/conversations/${revocable.id}/remove`, { expectedRevision: revocable.revision, userId: f.admin.user.userId }, f.peer.accessToken, 'revoke-browser-membership');
     await page.getByRole('alert').filter({ hasText: 'This conversation is unavailable. Recheck your access before retrying.' }).waitFor();
     expect(await page.locator('.zero-messaging-transcript').getByText('Revocable synthetic history', { exact: true }).count()).toBe(0);
+    expect(await page.locator('.zero-messaging-info').count()).toBe(0);
     expect(await page.getByRole('textbox', { name: 'Message', exact: true }).count()).toBe(0);
     expect(errors).toEqual([]);
   } finally { await context.close(); await f.close(); }

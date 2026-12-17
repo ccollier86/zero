@@ -4,6 +4,11 @@ All notable Zero Platform changes are tracked here.
 
 ## Unreleased
 
+- Improve the [chat timeline](docs-next/frontend/messaging/workspace.md#conversation-timeline)
+  with local day separators, grouped messages, exact sent times, optional
+  avatar actions and a compact phone composer. Preserve the reading position
+  when the transcript resizes. No data migration is needed.
+
 ## 2.14.1 - 2026-12-16
 
 - Preserve a [durable native approval](docs-next/backend/native-auth/framework-client.md#durable-installation-credentials)

@@ -1,12 +1,18 @@
 'use client';
-import { useEffect, useState } from 'react';
+/** Render a managed message with authorized file access, local time and scoped actions. */
+import { useEffect, useState, type ReactNode } from 'react';
+import type { WorkspaceTimelineEntry } from './workspace-timeline';
 import type { DurableMessage } from '../../messaging/contracts';
 import type { MessagingParticipant, NativeMessagingAttachmentDisplay } from '../../messaging/presentation';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import { NativeMessageBubble } from './message-bubble';
 import { Button } from '../ui/button';
 import { WorkspaceMessageActions } from './workspace-message-actions';
-export function WorkspaceMessage({ message, controller, participant, enter = false }: { message: DurableMessage; controller: MessagingWorkspaceController; participant: MessagingParticipant; enter?: boolean }) {
+/** Keep private attachment requests scoped to the selected conversation and message. */
+export function WorkspaceMessage({ message, controller, participant, timeline, avatarActions, enter = false }: {
+  message: DurableMessage; controller: MessagingWorkspaceController; participant: MessagingParticipant;
+  timeline: WorkspaceTimelineEntry; avatarActions?: ReactNode; enter?: boolean;
+}) {
   const [animateEntry] = useState(enter);
   const [files, setFiles] = useState<readonly NativeMessagingAttachmentDisplay[]>([]), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0);
   const ids = JSON.stringify(message.attachmentIds), selection = controller.getSnapshot().selectedId;
@@ -27,7 +33,8 @@ export function WorkspaceMessage({ message, controller, participant, enter = fal
   };
   return <div className="zero-messaging-workspace-message" data-visibility={message.visibility} data-message-entry={animateEntry || undefined}>
     {message.visibility === 'staff' && <small className="zero-messaging-private-note">Private team note</small>}
-    <NativeMessageBubble sequence={message.sequence} own={message.authorId === controller.userId} message={{ id: message.id, author: participant, text: message.deleted ? 'Message removed' : message.text,
+    <NativeMessageBubble sequence={message.sequence} own={message.authorId === controller.userId} timeline={timeline} avatarActions={avatarActions}
+      message={{ id: message.id, author: participant, text: message.deleted ? 'Message removed' : message.text,
       createdAt: message.createdAt, edited: !!message.editedAt, attachments: message.deleted ? [] : files, reactions: message.deleted ? [] : message.reactions,
       delivery: message.authorId === controller.userId ? 'accepted' : undefined }} onAttachment={file => { void download(file); }}
       onReaction={!message.deleted && !controller.getSnapshot().conversation?.archived && !controller.getSnapshot().command ? emoji => {

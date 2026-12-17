@@ -1,18 +1,21 @@
 'use client';
 
-import { useEffect, useState, type CSSProperties, type ReactElement } from 'react';
+/** Render participant identity and presence with an optional, participant-scoped action panel. */
+import { useEffect, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import { Avatar, AvatarFallback } from '../ui/avatar';
 import { AvatarPresenceIndicator } from '../avatar-group/avatar-presence-indicator';
 import { avatarGroupInitials } from '../avatar-group/avatar-group-layout';
 import type { AvatarPresence } from '../avatar-group/avatar-group-types';
 import type { MessagingParticipant } from '../../messaging/presentation';
 import { cn } from '../../lib/utils';
+import { Popover, PopoverContent, PopoverTrigger } from '../popover';
 import { Tooltip, TooltipTrigger, TooltipContent } from '../tooltip';
+import { useMessageHold } from './use-message-hold';
 import './messaging.css';
 
 /** One corner contract for the image, fallback and status perimeter, including custom avatars. */
-export function MessagingAvatar({ participant, presence, presenceEnabled = false, className }: {
-  participant: MessagingParticipant; presence?: AvatarPresence; presenceEnabled?: boolean; className?: string;
+export function MessagingAvatar({ participant, presence, presenceEnabled = false, className, actions }: {
+  participant: MessagingParticipant; presence?: AvatarPresence; presenceEnabled?: boolean; className?: string; actions?: ReactNode;
 }) {
   const shape = participant.avatarShape;
   const style = shape ? { '--zero-messaging-avatar-radius': shape === 'circle' ? 'var(--zero-avatar-group-circle-radius, 9999px)'
@@ -24,9 +27,27 @@ export function MessagingAvatar({ participant, presence, presenceEnabled = false
   </span>;
   // Keep this wrapper stable while freshness changes, so an avatar image is
   // never remounted/re-downloaded simply because its status became unknown.
-  return presenceEnabled ? <AvatarStatusTooltip presence={presence}>{avatar}</AvatarStatusTooltip> : avatar;
+  const content = presenceEnabled ? <AvatarStatusTooltip presence={presence}>{avatar}</AvatarStatusTooltip> : avatar;
+  if (actions == null || typeof actions === 'boolean') return content;
+  return <AvatarActions key={participant.id} label={participant.label} actions={actions}>{content}</AvatarActions>;
 }
 
+/** Share one native button for keyboard activation, taps, holds and Popover focus restoration. */
+function AvatarActions({ label, actions, children }: { label: string; actions: ReactNode; children: ReactElement }) {
+  const [open, setOpen] = useState(false);
+  const hold = useMessageHold(() => setOpen(true));
+  const name = `Actions for ${label}`;
+  return <Popover open={open} onOpenChange={setOpen}>
+    <PopoverTrigger asChild><button type="button" className="zero-messaging-avatar-trigger" aria-label={name} {...hold}>
+      {children}
+    </button></PopoverTrigger>
+    <PopoverContent className="zero-messaging-avatar-actions" aria-label={name}>
+      <strong>{label}</strong>{actions}
+    </PopoverContent>
+  </Popover>;
+}
+
+/** Dismiss stale status without replacing the avatar when presence becomes unknown. */
 function AvatarStatusTooltip({ presence, children }: { presence?: AvatarPresence; children: ReactElement }) {
   const [open, setOpen] = useState(false), enabled = !!presence;
   useEffect(() => { if (!enabled) setOpen(false); }, [enabled]);

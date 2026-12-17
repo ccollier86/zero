@@ -1,6 +1,6 @@
 'use client';
 /** Managed organism over Zero's existing parts and native facade; renders inside, not instead of, AppShell. */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MessageCircle } from '../animate-ui/icons/message-circle';
 import { MessageSquare } from '../animate-ui/icons/message-square';
 import { RotateCw } from '../animate-ui/icons/rotate-cw';
@@ -13,6 +13,7 @@ import type { ConversationParticipant } from '../../messaging/contracts';
 import type { AvatarGroupShape } from '../avatar-group/avatar-group-types';
 import { useMessagingWorkspace, type UseMessagingWorkspaceOptions } from './use-messaging-workspace';
 import { useMessagingTranscript } from './use-messaging-transcript';
+import { useWorkspaceTimeline } from './workspace-timeline';
 import { MessagingLayout } from './messaging-layout';
 import { ConversationHeader, ConversationList, ConversationListHeading, ConversationSeparator } from './conversation-parts';
 import { WorkspaceMessage } from './workspace-message';
@@ -39,12 +40,15 @@ export interface MessagingWorkspaceProps extends UseMessagingWorkspaceOptions {
   externalTyping?: MessagingWorkspaceTyping;
   /** Override admitted identity presentation, never membership or access checks. */
   participantFor?: (id: string) => MessagingParticipant | undefined;
+  /** Optional controls for a direct header or a visible sender. Return null to leave the image inert. */
+  participantActions?: (participant: MessagingParticipant, conversationId: string) => ReactNode;
   /** Visible-end acknowledges the displayed latest sequence only after focus/visibility/dwell checks. */
   readPolicy?: 'visible-end' | 'manual';
   publishTyping?: boolean;
   sidebarAction?: ReactNode;
   headerActions?: (conversation: NonNullable<MessagingWorkspaceState['conversation']>, controller: MessagingWorkspaceController) => ReactNode;
 }
+/** Connect to the authorized workspace, rendering its status until the controller is ready. */
 export function MessagingWorkspace(props: MessagingWorkspaceProps) {
   const { controller, state } = useMessagingWorkspace(props);
   if (!controller || state.status === 'loading') return <div role="status" className="zero-messaging-workspace-empty">Connecting to messages…</div>;
@@ -52,11 +56,13 @@ export function MessagingWorkspace(props: MessagingWorkspaceProps) {
   if (state.status === 'error') return <div role="alert" className="zero-messaging-workspace-empty"><p>{state.error ?? 'Messaging is unavailable.'}</p><Button onClick={() => { void controller.retry(); }}><RotateCw aria-hidden="true" />Retry messaging</Button></div>;
   return <ReadyWorkspace {...props} controller={controller} state={state} />;
 }
-function ReadyWorkspace({ controller, state, avatarShape, participantFor, readPolicy = 'visible-end', publishTyping = true, sidebarAction, headerActions, className, conversationId, layout = 'workspace', nativeTyping = true, conversationOptions = true, externalTyping, source }: MessagingWorkspaceProps & { controller: MessagingWorkspaceController; state: MessagingWorkspaceState }) {
+/** Render the active projection and scope transient participant and message controls to this selection. */
+function ReadyWorkspace({ controller, state, avatarShape, participantFor, participantActions, readPolicy = 'visible-end', publishTyping = true, sidebarAction, headerActions, className, conversationId, layout = 'workspace', nativeTyping = true, conversationOptions = true, externalTyping, source }: MessagingWorkspaceProps & { controller: MessagingWorkspaceController; state: MessagingWorkspaceState }) {
   const [mobileView, setMobileView] = useState<'list' | 'conversation'>('list'), [query, setQuery] = useState(''), [supportQueue, setSupportQueue] = useState(false);
   useEffect(() => { if (state.selectedId) setMobileView('conversation'); }, [state.selectedId]);
   useEffect(() => { if (conversationId && controller.current()) void controller.select(conversationId); }, [controller, conversationId]);
   const transcript = useMessagingTranscript(controller, state, readPolicy);
+  const timeline = useWorkspaceTimeline(state.messages, state.conversations);
   useNotificationConversation(!source && state.conversation && !state.loading ? state.selectedId : null,
     () => controller.current() && isConversationSurfaceActive(transcript.viewport));
   const baseline = useRef({ id: null as string | null, last: 0, ready: false }), previous = baseline.current;
@@ -79,6 +85,10 @@ function ReadyWorkspace({ controller, state, avatarShape, participantFor, readPo
   const needsClaim = staff && visibility === 'conversation' && (state.conversation?.owner !== 'human' || state.conversation.ownerId !== controller.userId);
   const busy = state.draft.phase === 'sending' || state.draft.phase === 'unknown';
   const selected = state.conversation;
+  const identity = selected && title(selected);
+  const actionTargets = useMemo(() => participantActions && selected && !state.loading
+    ? new Set(selected.participants.filter(person => person.id !== controller.userId).map(person => person.id)) : undefined,
+  [selected?.participants, participantActions, controller.userId, state.loading]);
   const queue = supportQueue && state.capabilities?.canSupport === true;
   return <MessagingLayout className={cn('zero-messaging-workspace', className)} viewportRef={transcript.viewportRef}
     hideSidebar={layout === 'conversation'} mobileView={mobileView} onBack={layout === 'conversation' ? undefined : () => setMobileView('list')}
@@ -86,15 +96,19 @@ function ReadyWorkspace({ controller, state, avatarShape, participantFor, readPo
       {state.capabilities?.canSupport && <Button size="icon-sm" variant={queue ? 'secondary' : 'ghost'} aria-label={queue ? 'Back to messages' : 'Open support queue'} aria-pressed={queue} onClick={() => setSupportQueue(value => !value)}>{queue ? <MessageSquare aria-hidden="true" /> : <MessageCircle aria-hidden="true" />}</Button>}
       {!queue && (sidebarAction ?? <WorkspaceStart controller={controller} state={state} shape={avatarShape} />)}</span>} query={queue ? undefined : query} onQueryChange={queue ? undefined : setQuery} />}
     sidebar={queue ? <WorkspaceSupportQueue controller={controller} state={state} onOpen={() => setMobileView('conversation')} /> : <><ConversationList loading={state.loadingConversations} activeId={state.selectedId} onSelect={id => { setMobileView('conversation'); void controller.select(id); }}
-      conversations={state.conversations.map(conversation => ({ id: conversation.id, participant: title(conversation), unreadCount: conversation.unreadCount,
+      emptyLabel={query ? 'No matching conversations on this page' : undefined}
+      conversations={state.conversations.map((conversation, index) => ({ id: conversation.id, participant: title(conversation), unreadCount: conversation.unreadCount,
         preview: conversation.lastMessage?.deleted ? 'Message removed' : conversation.lastMessage?.text || 'No messages yet',
         channelLabel: conversation.kind === 'assistant' ? 'AI assistant' : conversation.kind === 'group' ? 'Group' : conversation.kind === 'support' ? conversation.inboxTitle ?? 'Support' : undefined,
-        updatedAtLabel: new Date(conversation.updatedAt).toISOString().slice(0, 10),
+        updatedAtLabel: timeline.updated[index],
       })).filter(row => !query || `${row.participant.label} ${row.preview}`.toLowerCase().includes(query.toLowerCase()))} />
       {query && <p className="zero-messaging-workspace-hint">Filters the current conversation page.</p>}</>}
     sidebarFooter={queue ? undefined : <>{state.listError && <p role="status" className="zero-messaging-workspace-hint">{state.listError}<Button size="xs" variant="ghost" onClick={() => controller.latestConversations()}>Retry conversation list</Button></p>}<Button size="xs" variant="ghost" onClick={() => controller.latestConversations(!state.showArchived)}>{state.showArchived ? 'Active conversations' : 'Archived conversations'}</Button><div className="zero-messaging-workspace-tools"><Button size="xs" variant="ghost" disabled={!state.conversationPage || state.loadingConversations} onClick={() => controller.previousConversations()}>Previous</Button>
       <span className="zero-messaging-workspace-hint">Page {state.conversationPage + 1}</span><Button size="xs" variant="ghost" disabled={!state.conversationsCursor || state.loadingConversations} onClick={() => { void controller.moreConversations(); }}>Next</Button></div></>}
-    header={selected ? <ConversationHeader participant={title(selected)} subtitle={selected.archived ? 'Archived conversation' : state.live === 'connected' ? 'Private conversation' : state.live === 'unavailable' ? 'Live updates unavailable' : 'Connecting live updates…'} actions={<><WorkspaceSupportActions controller={controller} state={state} />{conversationOptions && !state.capabilities?.portal && <><WorkspaceReview key={selected.id} controller={controller} state={state} /><WorkspaceManage controller={controller} state={state} /></>}{headerActions?.(selected, controller)}</>} /> : <span>{state.loading ? 'Loading conversation…' : 'Messages'}</span>}
+    header={selected && identity ? <ConversationHeader key={selected.id} participant={identity}
+      avatarActions={selected.kind === 'direct' && actionTargets?.has(identity.id)
+        ? participantActions?.(identity, selected.id) : undefined}
+      subtitle={selected.archived ? 'Archived conversation' : state.live === 'connected' ? 'Private conversation' : state.live === 'unavailable' ? 'Live updates unavailable' : 'Connecting live updates…'} actions={<><WorkspaceSupportActions controller={controller} state={state} />{conversationOptions && !state.capabilities?.portal && <><WorkspaceReview key={selected.id} controller={controller} state={state} /><WorkspaceManage controller={controller} state={state} /></>}{headerActions?.(selected, controller)}</>} /> : <span>{state.loading ? 'Loading conversation…' : 'Messages'}</span>}
     composer={selected ? <>{staff && <label className="zero-messaging-workspace-note"><Checkbox checked={visibility === 'staff'} disabled={busy || !!state.uploads.length} onCheckedChange={checked => controller.setVisibility(checked === true ? 'staff' : 'conversation', selected.id)} />Private team note</label>}
       {needsClaim && <p className="zero-messaging-workspace-notice" role="status">Take ownership before sending a public support reply. Private notes remain separate.</p>}
       {visibility === 'conversation' && <ConversationAssistantActivity activity={selected.assistantActivity ? { ...selected.assistantActivity, label: selected.assistantName ?? 'Assistant' } : null} />}
@@ -105,14 +119,20 @@ function ReadyWorkspace({ controller, state, avatarShape, participantFor, readPo
       {state.command.phase === 'running' ? `${state.command.label}…` : state.command.error}
       {state.command.phase === 'unknown' && <><Button size="xs" variant="ghost" onClick={() => { void controller.checkCommand(); }}>Check pending change</Button><Button size="xs" variant="outline" onClick={() => { void controller.retryCommand(); }}>Retry original change</Button></>}
     </div>}
-    {!selected && !state.loading && <div className="zero-messaging-workspace-empty"><MessageSquare aria-hidden="true" /><p>{state.capabilities?.portal ? 'Select a conversation or start a new message to an available team.' : 'Select a conversation'}</p></div>}
+    {!selected && !state.loading && !state.error && <div className="zero-messaging-workspace-empty"><MessageSquare aria-hidden="true" /><p>{state.capabilities?.portal ? 'Select a conversation or start a new message to an available team.' : 'Select a conversation'}</p></div>}
     {state.loading && <p role="status">Loading messages…</p>}
     {state.hasOlder && <Button size="sm" variant="ghost" disabled={state.loadingOlder} onClick={() => { void controller.older(); }}>{state.loadingOlder ? 'Loading earlier messages…' : 'Load earlier messages'}</Button>}
-    {state.messages.map((message, index) => <div key={message.id}>
-      {(index === 0 || new Date(state.messages[index - 1]!.createdAt).toISOString().slice(0, 10) !== new Date(message.createdAt).toISOString().slice(0, 10))
-        && <ConversationSeparator>{new Date(message.createdAt).toISOString().slice(0, 10)}</ConversationSeparator>}
-      <WorkspaceMessage message={message} controller={controller} participant={person(message.authorId)} enter={previous.ready && previous.id === message.conversationId && message.sequence > previous.last} />
-    </div>)}
+    {state.messages.map((message, index) => {
+      const entry = timeline.entries[index]!, participant = person(message.authorId);
+      const canShowActions = !entry.continuation && !message.deleted && selected?.id === message.conversationId
+        && participant.id === message.authorId && actionTargets?.has(message.authorId);
+      return <div key={message.id} data-continuation={entry.continuation || undefined}>
+        {entry.day && <ConversationSeparator>{entry.day}</ConversationSeparator>}
+        <WorkspaceMessage message={message} controller={controller} participant={participant} timeline={entry}
+          avatarActions={canShowActions ? participantActions?.(participant, message.conversationId) : undefined}
+          enter={previous.ready && previous.id === message.conversationId && message.sequence > previous.last} />
+      </div>;
+    })}
     <div ref={transcript.endRef} className="zero-messaging-workspace-end" />
     {selected && (state.hasNewer || !transcript.following) && <Button size="sm" variant="outline" className="zero-messaging-jump-latest" onClick={transcript.latest}>{state.hasNewer ? 'New messages · Jump to latest' : 'Jump to latest'}</Button>}
     {state.readError && <p role="status" className="zero-messaging-workspace-notice">{state.readError}<Button size="xs" variant="ghost" onClick={transcript.retryRead}>Retry read confirmation</Button></p>}

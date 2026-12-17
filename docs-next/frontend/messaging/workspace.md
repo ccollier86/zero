@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: managed-workspace
 maturity: experimental
-applies_to: ["2.11.1 source/local contract; verify committed archive and external release qualification receipt"]
+applies_to: ["Managed workspace with unreleased timeline updates after 2.14.1. Verify the selected archive before adoption."]
 ---
 
 # Native Messaging Workspace
@@ -111,6 +111,58 @@ and its external receipt before adopting a particular archive. Real native
 browser delivery, cross-session replacement/removal and account-switch checks
 are separate evidence from no-file React ownership tests; a version string or
 API reference does not prove the exact archive's Linux/updater qualification.
+
+### Conversation timeline
+
+The following changes are in source after 2.14.1. They require no migration,
+new service, configuration flag or change to the application provider.
+
+- The managed timeline uses the reader's local calendar after hydration.
+  Centered dividers show **Today**, **Yesterday** or a localized date. Labels
+  refresh at local midnight and when the page becomes visible again. The
+  initial server and browser render both use UTC. Standalone bubbles keep
+  their UTC default and existing `formatTime` override.
+- The inbox uses the same day labels. Consecutive messages from the same
+  author within five minutes share a heading. After four messages, the name
+  and image repeat so the sender stays identifiable in a long exchange.
+  A day change, author kind, visibility change, sequence gap or
+  removal starts a new group. Each message keeps its author label for
+  assistive technology, its own actions and its scroll anchor.
+- Activate a time with a tap, click, Enter or Space to inspect the full
+  date, time and zone. A touch or pen hold on message text also opens the
+  details. Movement or scrolling cancels the hold. Escape dismisses the
+  popover. **Saved by server** confirms acceptance only. No peer read time
+  is available from the workspace read cursor.
+- On narrow panels the header and composer take less space. The message
+  field grows within a height limit on browsers with content sizing.
+  Changes to transcript height keep the end in view for a reader already
+  there and preserve the visible anchor for someone reading history. Typing
+  stays scoped to the active conversation and respects reduced motion.
+
+To enable avatar controls, pass `participantActions` to `MessagingWorkspace`.
+The callback receives the displayed participant and current conversation ID
+for the direct header and incoming groups from current participants. Return `null` for people
+without actions. The default avatar has no action. Keep custom avatar images
+noninteractive because the trigger is a button. The inbox row still opens
+the conversation. Standalone headers and bubbles accept `avatarActions`.
+
+```tsx
+<MessagingWorkspace
+  participantActions={(person, conversationId) =>
+    person.kind === 'user' ? (
+      <button type="button" onClick={() => openProfile(person.id, conversationId)}>
+        View profile
+      </button>
+    ) : null
+  }
+/>
+```
+
+Here `openProfile` belongs to the application. Recheck current access in its
+service before showing private information or applying changes. The renderer
+can run many times and should only return controls. The avatar popover opens
+on activation or hold. Closing it restores focus to the trigger. Neither the
+popover nor the timeline stores an additional identity or permission record.
 
 ### Existing Workspace Behavior
 
@@ -285,6 +337,7 @@ late callbacks cannot restore the previous user's data.
 | `nativeTyping`, `externalTyping` | Advanced activity adapter. Public `SupportChat` supplies its restricted visitor publisher instead of using any surrounding signed-in Guardian identity. |
 | `maxMessages` | Default 500; integer 50–1000. Bounded retained transcript, not a server retention setting. |
 | `participantFor(id)` | Optional admitted identity presentation override; cannot create membership or permission. |
+| `participantActions(person, conversationId)` | Optional [avatar popover](#conversation-timeline) for current participants. Return controls or `null`. Available in source after 2.14.1. |
 | `sidebarAction` | Optional replacement for the default new-conversation control. |
 | `headerActions(conversation, controller)` | Additional app-owned header controls. Native options remain supplied. |
 | `className` | Layout integration without copying the component. |
@@ -341,6 +394,26 @@ chunk contains multiple snapshots, handles fragmented UTF-8/CRLF and reports
 only safe typed errors (`MessagingLiveError`), never an error response body.
 
 ## Evidence And Remaining Boundaries
+
+For timeline changes, run `bun run typecheck` and the focused tests with
+Chromium available and `TMPDIR` set to approved project scratch.
+
+```sh
+bun --no-env-file test --timeout 120000 \
+  src/components/messaging/workspace-timeline.test.ts \
+  src/components/messaging/messaging-parts.test.tsx \
+  src/components/messaging/workspace-lifecycle.test.ts \
+  src/components/messaging/messaging-workspace-controller.test.ts \
+  src/components/messaging/messaging.browser.test.ts \
+  src/components/messaging/messaging-private-avatar.browser.test.ts \
+  src/components/messaging/messaging-workspace.browser.test.ts
+```
+
+On Linux, the managed browser tests remove their synthetic screenshots with
+the run unless `MESSAGING_SCREENSHOTS` points to a dedicated evidence directory.
+The touch test covers a reduced viewport, a paused reader, avatar and timestamp
+activation, cancelled holds, narrow text and a delayed send. Check native
+keyboard transitions separately on a phone.
 
 The source browser harness runs the ordinary AppProvider, SDK, Guardian,
 WebSockets/ephemeral transport, private Fabric and Storage against isolated

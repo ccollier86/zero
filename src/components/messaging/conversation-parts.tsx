@@ -1,4 +1,5 @@
 'use client';
+/** Composable list, header, search and day markers for messaging surfaces. */
 
 import * as React from 'react';
 import { MessageSquare } from '../animate-ui/icons/message-square';
@@ -62,7 +63,7 @@ function ConversationListView({ conversations, activeId, onSelect, loading, empt
         </button>
       </li>;
     })}
-    {!conversations.length && <li className="zero-messaging-list-empty" role="status"><MessageSquare aria-hidden="true" className="size-5" /><span>{loading ? 'Loading conversations…' : emptyLabel}</span></li>}
+    {!conversations.length && <li className="zero-messaging-list-empty"><MessageSquare aria-hidden="true" className="size-5" /><span role="status">{loading ? 'Loading conversations…' : emptyLabel}</span></li>}
   </ul>;
 }
 
@@ -83,6 +84,8 @@ export function ConversationListHeading({ title = 'Messages', count, action, que
 
 export interface ConversationHeaderProps {
   participant: MessagingParticipant;
+  /** Optional participant controls on the header avatar, separate from conversation actions. */
+  avatarActions?: React.ReactNode;
   subtitle?: React.ReactNode;
   presence?: AvatarPresence;
   actions?: React.ReactNode;
@@ -98,9 +101,10 @@ function ConnectedConversationHeader(props: ConversationHeaderProps) {
   const { presenceFor } = useMessagingPresence();
   return <ConversationHeaderView {...props} presence={props.presence ?? presenceFor(props.participant)} />;
 }
-function ConversationHeaderView({ participant, subtitle, presence, actions }: ConversationHeaderProps) {
+/** Keep participant actions and conversation controls independently focusable. */
+function ConversationHeaderView({ participant, subtitle, presence, actions, avatarActions }: ConversationHeaderProps) {
   return <div data-slot="conversation-header" className="zero-messaging-conversation-header">
-    <MessagingAvatar participant={participant} presence={presence} presenceEnabled className="zero-messaging-conversation-avatar" />
+    <MessagingAvatar participant={participant} actions={avatarActions} presence={presence} presenceEnabled className="zero-messaging-conversation-avatar" />
     <div className="zero-messaging-header-identity"><h2>{participant.label}{participant.kind === 'assistant' && <span className="zero-messaging-assistant-tag">AI</span>}</h2><div>{subtitle}</div></div>
     {presence && <span className="zero-messaging-presence-label">{presence.label}</span>}
     <div className="zero-messaging-header-actions">{actions}</div>
