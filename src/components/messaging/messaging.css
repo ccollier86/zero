@@ -55,7 +55,7 @@
 .zero-messaging-info time { color:var(--muted-foreground) }
 
 /* Grouped rows retain individual message landmarks and visible timestamps. */
-.zero-messaging-workspace .zero-messaging-main { container:conversation / inline-size }
+.zero-messaging-workspace .zero-messaging-main { container:conversation / size }
 .zero-messaging-workspace .zero-messaging-separator {
   justify-content:center; margin:6px auto 12px; padding:3px 10px; width:fit-content; border-radius:999px;
   background:color-mix(in oklab, var(--muted) 55%, transparent); font-size:.6875rem; font-weight:500;
@@ -93,8 +93,8 @@
 .zero-messaging-workspace .zero-messaging-typing[data-variant=bubble] .zero-messaging-typing-body { padding:6px 10px; border:0; border-radius:16px; background:var(--muted) }
 .zero-messaging-workspace .zero-messaging-typing-dots i { width:5px; height:5px }
 
-/* A conversation can be narrow inside a desktop widget as well as on a phone. */
-@container conversation (max-width: 34rem) {
+/* A keyboard can leave a wide landscape conversation only a few lines tall. */
+@container conversation (max-width: 34rem) or (max-height: 22rem) {
   .zero-messaging-workspace .zero-messaging-header { gap:4px; padding:7px 6px; min-height:60px }
   .zero-messaging-workspace .zero-messaging-conversation-header { flex-wrap:wrap; gap:6px }
   .zero-messaging-workspace .zero-messaging-header-identity { flex:1; min-width:80px }
@@ -116,7 +116,7 @@
   .zero-messaging-workspace .zero-messaging-transcript { padding:12px }
   .zero-messaging-workspace .zero-messaging-message { max-width:96% }
   .zero-messaging-workspace .zero-messaging-message-text { font-size:1rem; padding:8px 12px }
-  .zero-messaging-workspace .zero-messaging-composer-area { padding:6px 8px 10px; max-height:50%; overflow:auto }
+  .zero-messaging-workspace .zero-messaging-composer-area { padding:6px 8px 10px; max-height:max(66px,50%); overflow:auto }
   .zero-messaging-workspace .zero-messaging-composer {
     display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:end; gap:2px;
     border-radius:22px; padding:2px;
@@ -129,7 +129,9 @@
   .zero-messaging-workspace .zero-messaging-composer-controls button svg { width:18px; height:18px }
   .zero-messaging-workspace .zero-messaging-composer-hint { display:none }
   .zero-messaging-workspace .zero-messaging-composer > [data-slot=textarea] {
-    grid-column:2; grid-row:1; resize:none; padding:11px 2px; height:44px; min-height:44px; max-height:110px; font-size:1rem; line-height:22px;
+    grid-column:2; grid-row:1; resize:none; padding:11px 2px; height:44px; min-height:44px; font-size:1rem; line-height:22px;
+    /* Leave the footer padding, border and inner spacing outside the editable area. */
+    max-height:clamp(44px, 50cqh - 22px, 110px); overflow-y:auto;
   }
   @supports (field-sizing:content) {
     .zero-messaging-workspace .zero-messaging-composer > [data-slot=textarea] { field-sizing:content; height:auto }
@@ -144,6 +146,10 @@
   .zero-messaging-workspace .zero-messaging-message-foot button { min-height:32px; min-width:44px }
   .zero-messaging-workspace .zero-messaging-message-foot button::before { content:""; position:absolute; inset:-6px 0; }
   .zero-messaging-workspace .zero-messaging-message-foot button { position:relative }
+}
+@container conversation (max-height: 11rem) {
+  .zero-messaging-workspace .zero-messaging-header { padding-block:2px; min-height:0; flex-shrink:1; overflow:auto }
+  .zero-messaging-workspace .zero-messaging-composer-area { padding-block:2px; max-height:max(54px,50%) }
 }
 @container conversation (max-width: 20rem) {
   .zero-messaging-workspace .zero-messaging-conversation-header:has(.zero-messaging-call-button) .zero-messaging-header-identity { min-width:32px; padding-inline:2px }

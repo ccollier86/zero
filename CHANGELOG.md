@@ -30,6 +30,9 @@ All notable Zero Platform changes are tracked here.
   media previews and return keyboard focus after voice recording. Keep
   landscape navigation clear of cutouts and close the mobile menu when
   a route change succeeds.
+- Keep the [message field and Send button](docs-next/frontend/messaging/workspace.md#mobile-keyboard)
+  in view as the keyboard opens, the browser pans or the app resizes.
+  Preserve focus during a send and let long drafts scroll in short panes.
 
 ## 2.14.1 - 2026-12-16
 

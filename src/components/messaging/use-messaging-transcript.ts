@@ -2,6 +2,7 @@
 /** Real viewport/focus observations drive following and the optional displayed-end read policy. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStickToBottom } from 'use-stick-to-bottom';
+import { watchComposerViewport } from './workspace-keyboard';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import type { MessagingWorkspaceState } from './workspace-state';
 /** Preserve the reader's position through history changes and composer reflow, separately from read confirmation. */
@@ -93,30 +94,8 @@ export function useMessagingTranscript(controller: MessagingWorkspaceController,
   }, [viewport, restore, capture, interrupt, contentRef, scrollRef, stopScroll]);
 
   useLayoutEffect(() => {
-    const visual = window.visualViewport, panel = viewport?.closest<HTMLElement>('.zero-messaging-main');
-    const layout = panel?.parentElement;
-    if (!visual || !panel || !layout) return;
-    /** Reserve only the focused pane's covered space when a phone keyboard overlays the layout viewport. */
-    const fit = () => {
-      const focused = panel.querySelector('.zero-messaging-composer-area :focus');
-      const bottom = visual.offsetTop + visual.height;
-      const overlap = focused && visual.scale === 1 && bottom < window.innerHeight - 1
-        ? Math.max(0, Math.min(layout.getBoundingClientRect().bottom, window.innerHeight) - bottom) : 0;
-      if (overlap) panel.style.setProperty('--zero-messaging-keyboard', Math.ceil(overlap) + 'px');
-      else panel.style.removeProperty('--zero-messaging-keyboard');
-    };
-    fit();
-    visual.addEventListener('resize', fit);
-    visual.addEventListener('scroll', fit);
-    panel.addEventListener('focusin', fit);
-    panel.addEventListener('focusout', fit);
-    return () => {
-      visual.removeEventListener('resize', fit);
-      visual.removeEventListener('scroll', fit);
-      panel.removeEventListener('focusin', fit);
-      panel.removeEventListener('focusout', fit);
-      panel.style.removeProperty('--zero-messaging-keyboard');
-    };
+    const panel = viewport?.closest<HTMLElement>('.zero-messaging-main');
+    if (panel) return watchComposerViewport(panel);
   }, [viewport, scope]);
   useEffect(() => {
     if (!viewport || !end.current || !last || readPolicy !== 'visible-end' || state.loading || !state.conversation) return;

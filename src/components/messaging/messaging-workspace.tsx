@@ -131,11 +131,11 @@ function ReadyWorkspace({ controller, state, avatarShape, participantFor, partic
         </>}
         {headerActions?.(selected, controller)}
       </>} /> : <span>{state.loading ? 'Loading conversation…' : 'Messages'}</span>}
-    composer={selected ? <>{staff && <label className="zero-messaging-workspace-note"><Checkbox checked={visibility === 'staff'} disabled={busy || !!state.uploads.length} onCheckedChange={checked => controller.setVisibility(checked === true ? 'staff' : 'conversation', selected.id)} />Private team note</label>}
+    composer={selected ? <div className="zero-messaging-composer-content">{staff && <label className="zero-messaging-workspace-note"><Checkbox checked={visibility === 'staff'} disabled={busy || !!state.uploads.length} onCheckedChange={checked => controller.setVisibility(checked === true ? 'staff' : 'conversation', selected.id)} />Private team note</label>}
       {needsClaim && <p className="zero-messaging-workspace-notice" role="status">Take ownership before sending a public support reply. Private notes remain separate.</p>}
       {visibility === 'conversation' && <ConversationAssistantActivity activity={selected.assistantActivity ? { ...selected.assistantActivity, label: selected.assistantName ?? 'Assistant' } : null} />}
       <WorkspaceComposer key={`${selected.id}:${visibility}`} controller={controller} state={state} visibility={visibility} disabled={selected.archived || needsClaim}
-        nativeTyping={nativeTyping} externalTyping={externalTyping} active={active} publish={publishTyping && active} participantFor={person} /></> : undefined}>
+        nativeTyping={nativeTyping} externalTyping={externalTyping} active={active} publish={publishTyping && active} participantFor={person} /></div> : undefined}>
     {state.error && <div role="alert" className="zero-messaging-workspace-notice">{state.error}<Button size="sm" variant="ghost" onClick={() => { void controller.retry(); }}>Retry conversation</Button></div>}
     {state.command && <div role={state.command.error ? 'alert' : 'status'} className="zero-messaging-workspace-notice">
       {state.command.phase === 'running' ? `${state.command.label}…` : state.command.error}

@@ -30,10 +30,18 @@ export function MessagingComposer({ value, onChange, onSubmit, disabled, sending
   React.useEffect(() => { if (disabled || sending) onStopTyping?.(); }, [disabled, sending, onStopTyping]);
   const blocked = disabled || sending || files.some(file => file.state !== 'ready') || !value.trim() && !files.length;
   const submit = () => { if (!blocked) { onStopTyping?.(); onSubmit(); } };
+  /** A tap on Send should not move an existing caret. Keyboard navigation still focuses the button normally. */
+  const preserveCaret = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (event.button === 0 && event.currentTarget.form?.querySelector('textarea:focus')) event.preventDefault();
+  };
   return <form data-slot="messaging-composer" className={cn('zero-messaging-composer', className)} onSubmit={event => { event.preventDefault(); submit(); }}>
-    <Textarea aria-label="Message" enterKeyHint="send" placeholder={placeholder} maxLength={maxLength} value={value} disabled={disabled || sending} rows={3}
-      onChange={event => { onChange(event.target.value); onTyping?.(event.target.value); }} onBlur={() => onStopTyping?.()}
-      onCompositionStart={() => { composing.current = true; onCompositionStart?.(); }} onCompositionEnd={event => { composing.current = false; onTyping?.(event.currentTarget.value); onCompositionEnd?.(event.currentTarget.value); }}
+    {/* Disabling a focused field dismisses the keyboard. Keep the controlled draft locked until acknowledgment. */}
+    <Textarea aria-label="Message" enterKeyHint="send" placeholder={placeholder} maxLength={maxLength} value={value} disabled={disabled} rows={3}
+      aria-readonly={sending || undefined} aria-busy={sending || undefined}
+      onBeforeInput={event => { if (sending) event.preventDefault(); }}
+      onChange={event => { if (!sending) { onChange(event.target.value); onTyping?.(event.target.value); } }} onBlur={() => onStopTyping?.()}
+      onCompositionStart={() => { if (!sending) { composing.current = true; onCompositionStart?.(); } }}
+      onCompositionEnd={event => { composing.current = false; if (!sending) { onTyping?.(event.currentTarget.value); onCompositionEnd?.(event.currentTarget.value); } }}
       onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && !composing.current) { event.preventDefault(); submit(); } }} />
     {!!files.length && <ul className="zero-messaging-composer-files" aria-label="Attachments">{files.map(file => <li key={file.id}><span>{file.name}</span><small>{file.state === 'ready' ? 'Ready' : file.state === 'failed' ? 'Upload failed' : file.progress !== undefined && Number.isFinite(file.progress) ? `${Math.round(Math.min(100, Math.max(0, file.progress)))}%` : 'Uploading…'}</small>{onRemoveFile && <Button type="button" size="icon-xs" variant="ghost" disabled={disabled || sending} aria-label={`Remove ${file.name}`} onClick={() => onRemoveFile(file.id)}><X className="size-3" /></Button>}</li>)}</ul>}
     <div className="zero-messaging-composer-controls">
@@ -41,7 +49,7 @@ export function MessagingComposer({ value, onChange, onSubmit, disabled, sending
       <span className="zero-messaging-composer-hint">Shift + Enter for a new line</span>
       {onRecord && !disabled && !sending && !value && !files.length
         ? <Button type="button" variant="ghost" className="zero-messaging-mic" aria-label="Record voice message" onClick={onRecord}><Mic aria-hidden="true" /></Button>
-        : <Button type="submit" size="sm" variant="ghost" disabled={!!blocked} aria-label={sending ? 'Sending message' : 'Send message'} aria-busy={sending || undefined}>
+        : <Button type="submit" size="sm" variant="ghost" disabled={!!blocked} onMouseDown={preserveCaret} aria-label={sending ? 'Sending message' : 'Send message'} aria-busy={sending || undefined}>
           {sending ? <Clock className="size-3.5" /> : <Send className="size-3.5" />}{sending ? 'Sending…' : 'Send'}
         </Button>}
     </div>

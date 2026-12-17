@@ -224,7 +224,13 @@ browserTest('touch timeline keeps grouped messages accessible, scopes participan
     });
     await page.screenshot({ path: join(evidence, 'timeline-phone.png') });
     for (const name of ['Back to conversations', 'Attach files', 'Send message', 'Record voice message']) {
-      if (name === 'Record voice message') await input.fill('');
+      if (name === 'Record voice message') {
+        await input.fill('');
+        if (!await page.evaluate(() => typeof MediaRecorder === 'function')) {
+          expect(await page.getByRole('button', { name, exact: true }).count()).toBe(0);
+          continue;
+        }
+      }
       const rect = await page.getByRole('button', { name, exact: true }).boundingBox();
       expect(Math.min(rect!.width, rect!.height)).toBeGreaterThanOrEqual(44);
     }
@@ -235,8 +241,11 @@ browserTest('touch timeline keeps grouped messages accessible, scopes participan
     await input.fill('Synthetic draft '.repeat(12));
     expect(await viewport.evaluate(v => v.scrollTop)).toBeCloseTo(400, 0);
     await page.setViewportSize({ width: 320, height: 568 });
-    await f.send('unbroken'.repeat(40));
-    await transcript.getByText('unbroken'.repeat(40), { exact: true }).waitFor();
+    const longWord = 'unbroken'.repeat(40);
+    await f.send(longWord);
+    // Measure the rendered bubble without bringing this off-screen arrival into the reader's viewport.
+    await page.waitForFunction(word => [...document.querySelectorAll('.zero-messaging-transcript .zero-messaging-message-text')]
+      .some(node => node.textContent === word && node.getBoundingClientRect().height > 0 && getComputedStyle(node).visibility === 'visible'), longWord);
     expect(await viewport.evaluate(v => v.scrollWidth - v.clientWidth)).toBe(0);
     expect((await f.call('GET', `/api/messaging/conversations/${f.conversation.id}`, undefined, f.admin.accessToken)).unreadCount).toBe(56);
     let resume!: () => void;
@@ -249,8 +258,13 @@ browserTest('touch timeline keeps grouped messages accessible, scopes participan
       await pending.waitFor();
       expect(await pending.isDisabled()).toBe(true);
       expect(await pending.getAttribute('aria-busy')).toBe('true');
+      expect(await input.evaluate(field => document.activeElement === field)).toBe(true);
+      await page.keyboard.type('x');
+      await page.keyboard.press('Enter');
+      expect(await input.inputValue()).toBe('Synthetic phone send');
     } finally { resume(); }
     await transcript.getByText('Synthetic phone send', { exact: true }).waitFor();
+    expect(await input.evaluate(field => document.activeElement === field)).toBe(true);
     expect(errors).toEqual([]);
   } finally { await page.close(); await f.close(); }
 }, 90000);
@@ -1042,6 +1056,108 @@ browserTest('conversation search pages to distant history without displacing the
     expect(errors).toEqual([]);
   } finally { await page.close(); await f.close(); }
 }, 90000);
+
+browserTest('mobile composer stays visible and snug through overlay, pan, host resize and keyboard dismissal', async () => {
+  const f = await fixture();
+  const page = await lease!.browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  page.setDefaultTimeout(10_000);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.goto(f.base + '/workspace?manual');
+    await page.getByRole('button', { name: /workspace-peer/ }).tap();
+    const input = page.getByRole('textbox', { name: 'Message', exact: true });
+    await input.waitFor();
+    expect(await input.evaluate(field => document.activeElement === field)).toBe(false);
+    await input.tap();
+    await input.fill('A multiline draft\nsecond\nthird\nfourth\nfifth\nlast');
+    // The soft keyboard may change the visual viewport, the host, or both, in either order.
+    const issues: string[] = [];
+    /** Check both edges of the controls, including the footer's own overflow clip. */
+    async function check(label: string) {
+      const result = await input.evaluate(async field => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const visual = visualViewport!;
+        const layout = field.closest('.zero-messaging-layout')!;
+        const footer = field.closest('footer')!.getBoundingClientRect();
+        const edge = Math.min(visual.offsetTop + visual.height, layout.getBoundingClientRect().top + layout.clientTop + layout.clientHeight);
+        const text = field.getBoundingClientRect(), send = field.closest('form')!.querySelector('button[type=submit]')!.getBoundingClientRect();
+        const top = Math.max(footer.top, visual.offsetTop);
+        return { gap: Math.round(edge - footer.bottom), clipped: Math.max(0, Math.ceil(top - Math.min(text.top, send.top)),
+          Math.ceil(Math.max(text.bottom, send.bottom) - Math.min(edge, footer.bottom))), padding: Math.round(edge - text.bottom),
+          focused: document.activeElement === field };
+      });
+      if (Math.abs(result.gap) > 1 || result.clipped || result.padding > 16 || !result.focused) issues.push(label + ' ' + JSON.stringify(result));
+    }
+    /** Simulate an overlay keyboard whose browser also pans to the caret. */
+    const overlay = (height: number, offsetTop = 0) => page.evaluate(([height, offsetTop]) => {
+      Object.defineProperties(visualViewport!, {
+        height: { configurable: true, value: height }, offsetTop: { configurable: true, value: offsetTop },
+      });
+      visualViewport!.dispatchEvent(new Event('resize'));
+      visualViewport!.dispatchEvent(new Event('scroll'));
+    }, [height, offsetTop]);
+    await check('opened');
+    await overlay(620);
+    await check('opening');
+    await overlay(440, 40);
+    await check('panned');
+    await page.evaluate(() => { document.querySelector<HTMLElement>('#root')!.style.height = '540px'; });
+    await check('host shrank');
+    await page.evaluate(() => { document.querySelector<HTMLElement>('#root')!.style.height = ''; });
+    await check('host restored');
+    await page.evaluate(() => {
+      const root = document.getElementById('root')!;
+      root.style.overflowY = 'auto';
+      root.appendChild(document.createElement('div')).style.height = '120px';
+      root.scrollTop = 90;
+    });
+    await check('outer pane scrolled');
+    await page.evaluate(() => {
+      const root = document.getElementById('root')!;
+      root.scrollTop = 0;
+      root.lastElementChild!.remove();
+      root.style.overflowY = '';
+    });
+    await check('outer pane restored');
+    // User zoom shrinks the visual viewport too. It must not collapse the transcript.
+    expect(await input.evaluate(async field => {
+      Object.defineProperty(visualViewport!, 'scale', { configurable: true, value: 1.5 });
+      visualViewport!.dispatchEvent(new Event('resize'));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      Reflect.deleteProperty(visualViewport!, 'scale');
+      return field.closest('.zero-messaging-main')!.getBoundingClientRect().height;
+    })).toBeGreaterThan(800);
+    await overlay(180);
+    await check('short pane');
+    // Isolate the changing height of a typing indicator from the lifetime of a peer's activity.
+    await input.evaluate(field => {
+      const typing = document.createElement('div');
+      typing.className = 'zero-messaging-typing';
+      typing.textContent = 'Someone is typing…';
+      field.closest('form')!.before(typing);
+    });
+    await check('typing indicator appeared');
+    await input.evaluate(field => field.closest('form')!.previousElementSibling!.remove());
+    await check('typing indicator cleared');
+    await page.evaluate(() => {
+      Reflect.deleteProperty(visualViewport!, 'height');
+      Reflect.deleteProperty(visualViewport!, 'offsetTop');
+      visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await check('dismissed with focus');
+    await page.setViewportSize({ width: 740, height: 170 });
+    await check('landscape with resizing keyboard');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await check('portrait restored');
+    await input.fill('Sent from the keyboard');
+    await input.press('Enter');
+    await page.locator('.zero-messaging-transcript').getByText('Sent from the keyboard', { exact: true }).waitFor();
+    expect(await input.evaluate(field => document.activeElement === field)).toBe(true);
+    expect(issues).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); await f.close(); }
+}, 90_000);
 
 browserTest('phone jump counts incoming rows, yields to touch and preserves the reader through keyboard reflow', async () => {
   const f = await fixture();

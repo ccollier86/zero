@@ -200,6 +200,24 @@ uncertain. The jump uses the existing `use-stick-to-bottom` spring and yields
 to user input. Reduced motion uses an immediate jump. Changes to the visible
 viewport and media dimensions preserve the current message anchor.
 
+### Mobile keyboard
+
+Opening a conversation leaves the keyboard closed until the reader taps
+the message field. Give the workspace a bounded height and let the shell
+handle safe areas. Avoid adding a second keyboard spacer or scrolling the
+document to reveal the composer.
+
+While the field is focused, the workspace measures how much of the chat
+extends below the visual viewport. A host that already fits receives no
+extra inset. The workspace follows browser panning and changes to its
+container, and leaves pinch zoom under the reader's control. In short
+landscape panes, multiline drafts scroll inside the field. If a typing
+indicator or notice would cover the controls, only the footer scrolls.
+
+Tapping **Send** from the field or pressing Enter keeps the caret in the
+composer. During the request the pending draft stays locked against edits
+and duplicate sends. An unconfirmed result still requires reconciliation.
+
 ### Sharing and voice notes
 
 Use **Attach files** (the plus button) to choose photos and videos or other
@@ -546,9 +564,14 @@ bun --no-env-file test --timeout 120000 \
 
 On Linux, the managed browser tests remove their synthetic screenshots with
 the run unless `MESSAGING_SCREENSHOTS` points to a dedicated evidence directory.
-The touch test covers a reduced viewport, a paused reader, avatar and timestamp
-activation, cancelled holds, narrow text and a delayed send. Check native
-keyboard transitions separately on a phone. To include both native-window
+The touch tests cover a paused reader, avatar and timestamp activation,
+cancelled holds, narrow text and a delayed send. The keyboard regression
+simulates a shrinking visual viewport, a second host resize, panning,
+pinch zoom, a typing indicator, dismissal and rotation. It measures the
+actual field and Send button inside the footer. On a physical phone,
+repeat with the native keyboard, type several lines and send twice,
+then dismiss the keyboard and check that the pane fills the space again.
+To include both native-window
 checks, set `ZERO_MESSAGING_HEADED=1` with Chromium and a working display
 and window manager. The tests use real minimize and focus transitions.
 
