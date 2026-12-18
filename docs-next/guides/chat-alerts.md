@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: presence-and-alerts
 maturity: supported
-applies_to: ["2.16.0"]
+applies_to: ["2.16.0", "2.16.1"]
 ---
 
 # Enable presence, mentions and chat alerts
@@ -36,6 +36,20 @@ steps add no new app components, data tables, polling or package dependencies.
    same-origin media and authenticated Sync routes work. Avoid mixed server
    versions writing to one private store. Rehearse restoring the matching
    backup and application build together before rollout.
+
+## Mixed client versions
+
+Use **2.16.1 or later** on the server to preserve active-chat suppression
+in 2.15.2 tabs during a rolling browser upgrade. The 2.15.2 client reads
+selected names as ordinary message text and treats a selected notice as
+a chat notice. Its existing chat sound setting still applies. A 2.16.1
+client against 2.15.2 omits the picker and sends ordinary text. Both
+directions support ordinary sends and live arrivals. Serve matching
+2.16.1 assets for mention-specific audio and highlighting.
+
+A server already on 2.16.0 uses the same private schema as 2.16.1.
+No further migration is needed. This client compatibility does not permit
+running old and new database writers together.
 
 ## Turn on the features you want
 

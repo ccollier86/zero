@@ -18,9 +18,12 @@ export function isNotificationChatPresentation(value: unknown): value is Notific
 export function notificationChatPresentation(metadata: string | null): NotificationChatPresentation | null {
   if (!metadata || metadata.length > 2048) return null;
   try {
-    const r = JSON.parse(metadata)?.zero;
+    const decoded = JSON.parse(metadata);
+    const r = decoded?.zero;
     if (!r || r.version !== 1) return null;
     const { version: _, ...presentation } = r;
-    return isNotificationChatPresentation(presentation) ? presentation : null;
+    if (!isNotificationChatPresentation(presentation)) return null;
+    // 2.16.0 put the flag in the tuple. Keep reading those retained notices.
+    return decoded.zeroMention === true ? { ...presentation, mention: true } : presentation;
   } catch { return null; }
 }

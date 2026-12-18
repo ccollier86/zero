@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: native-notifications
 maturity: experimental
-applies_to: ["2.11.1", "2.16.0"]
+applies_to: ["2.11.1", "2.16.0", "2.16.1"]
 ---
 
 # Native Messaging Notifications
@@ -102,7 +102,11 @@ what the browser shows and plays.
 
 The notice contains `New message` and an opaque conversation link. Its
 `metadata.zero` contains `{ version: 1, kind: 'chat', conversationId, messageId }`.
-Only the selected audience gets the additional `mention: true` flag.
+From 2.16.1 only a selected recipient gets `metadata.zeroMention: true`.
+Keeping this outside the v1 tuple lets older tabs recognize a chat and
+suppress a toast in a focused transcript. The internal presentation still
+uses `mention: true`. The reader also accepts the earlier 2.16.0 nested
+flag. The HTTP manager route reserves both representations.
 New human direct and group notices also use the native `sender_id` field
 for per-person preferences. Message text, display names, selection ranges
 and file names stay out of the notice. Opening the conversation always

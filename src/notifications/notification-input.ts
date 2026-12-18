@@ -16,7 +16,7 @@ export function parseNotificationMetadata(value: string | undefined): Record<str
   // decoded value before storage normalizes whitespace or escaped keys.
   const zero = (parsed as Record<string, unknown>).zero;
   if (zero && typeof zero === 'object' && 'kind' in zero && zero.kind === 'chat'
-    && 'mention' in zero && zero.mention === true) {
+    && (('mention' in zero && zero.mention === true) || ('zeroMention' in parsed && parsed.zeroMention === true))) {
     throw invalidInput('Chat mention metadata is reserved for Messaging');
   }
   return parsed as Record<string, unknown>;

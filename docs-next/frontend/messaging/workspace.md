@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: managed-workspace
 maturity: experimental
-applies_to: ["2.15.0", "2.15.1", "2.15.2", "2.16.0"]
+applies_to: ["2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1"]
 ---
 
 # Native Messaging Workspace
@@ -84,7 +84,7 @@ pass a tenant ID from a URL, selector, participant record or search field.
 
 ## Upgrading an existing chat app
 
-**Upgrading to 2.16.0** requires [private migration 015](../../backend/messaging/configuration.md#messaging-realm-upgrade-after-2141).
+**Upgrading from 2.15.x to 2.16.x** requires [private migration 015](../../backend/messaging/configuration.md#messaging-realm-upgrade-after-2141).
 Follow the [presence, mentions and alerts checklist](../../guides/chat-alerts.md)
 to enable sounds, toasts, synced preferences and the footer status menu.
 

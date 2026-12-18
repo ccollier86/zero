@@ -8,7 +8,7 @@ visibility: internal
 system: cross-system
 feature: upgrade
 maturity: supported
-applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2", "2.16.0"]
+applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1"]
 modes: [single, multi, simple-RBAC, advanced-RBAC, single-topology, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -26,6 +26,13 @@ reviewed_against:
 An installed package update and an application migration are different
 operations. The normal updater does not rewrite app source, move data, change
 secrets or migrate tenants.
+
+## Zero 2.16.1 mixed browser versions
+
+The [mixed client checklist](./chat-alerts.md#mixed-client-versions)
+covers 2.15.2 tabs and newer servers. Version 2.16.1 keeps the legacy
+chat routing fields intact and reads both mention encodings. It uses
+the same private messaging schema as 2.16.0.
 
 ## Zero 2.16.0 chat alerts and presence
 

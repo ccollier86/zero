@@ -8,7 +8,7 @@ visibility: internal
 system: notifications
 feature: sound-and-interruption-policy
 maturity: supported
-applies_to: ["2.16.0"]
+applies_to: ["2.16.0", "2.16.1"]
 ---
 
 # Sounds and quiet conversations
@@ -35,7 +35,8 @@ up to read earlier messages leaves the pane active. The workspace registers
 this automatically. A custom transcript can pair `useNotificationConversation`
 with `isConversationSurfaceActive` from `@zero/framework/react`.
 
-A mention requires a [server-accepted selection](../../backend/messaging/configuration.md#participant-mentions).
+Use the [mixed client checklist](../../guides/chat-alerts.md#mixed-client-versions)
+for older open tabs. A mention requires a [server-accepted selection](../../backend/messaging/configuration.md#participant-mentions).
 Typing a name alone never triggers Duet. The recipient gets a single cue,
 even if the message includes several selections. Notices already read
 before publication can be skipped. Selected mentions have a short

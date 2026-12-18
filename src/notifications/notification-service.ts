@@ -172,7 +172,12 @@ export class NotificationService {
           return result;
         }) : users;
         return admitted.length ? this.notifyUsers(admitted, { ...notice,
-          ...(presentation ? { metadata: { zero: { version: 1, ...presentation } } } : {}),
+          // Keep the v1 chat tuple exact. Older clients discard the entire
+          // chat identity on extra keys and could toast in a focused chat.
+          ...(presentation ? { metadata: {
+            zero: { version: 1, kind: presentation.kind, conversationId: presentation.conversationId, messageId: presentation.messageId },
+            ...(presentation.mention ? { zeroMention: true } : {}),
+          } } : {}),
         }, senderId, boundary, fence) : null;
       });
   }

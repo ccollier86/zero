@@ -79,8 +79,8 @@ test('mixed group alerts commit together, stay recipient-specific and never repl
     const common = { version: 1, kind: 'chat', conversationId: 'conversation', messageId: 'message' };
     expect(first.map(row => [JSON.parse(row.target_value), row.sender_id, JSON.parse(row.metadata)])).toEqual([
       [['peer'], 'author', { zero: common }], [['peer2'], 'author', { zero: common }],
-      [['selected'], 'author', { zero: { ...common, mention: true } }],
-      [['selected2'], 'author', { zero: { ...common, mention: true } }],
+      [['selected'], 'author', { zero: common, zeroMention: true }],
+      [['selected2'], 'author', { zero: common, zeroMention: true }],
     ]);
     expect(deliveries).toEqual(['peer', 'peer2', 'selected', 'selected2'].map(id => ({ ids: [id], admitted: [id] })));
     notifications.deleteNotification(first[2]!.notification_id);

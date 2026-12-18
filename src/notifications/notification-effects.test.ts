@@ -117,6 +117,11 @@ test('mention cues bind both sender and mention flag without accepting arbitrary
     const row = service.getById(first.notificationId!)!;
     expect(row.sender_id).toBe('author');
     expect(notificationChatPresentation(row.metadata)).toEqual(presentation);
+    // 2.15.x only recognizes this exact envelope inside metadata.zero.
+    expect(JSON.parse(row.metadata!)).toEqual({ zero: { version: 1, ...chat }, zeroMention: true });
+    expect(notificationChatPresentation(JSON.stringify({ zero: { version: 1, ...presentation } }))).toEqual(presentation);
+    expect(notificationChatPresentation(JSON.stringify({ zeroMention: true }))).toBeNull();
+    expect(notificationChatPresentation(JSON.stringify({ zero: { version: 1, ...chat }, zeroMention: 'true' }))).toEqual(chat);
     expect(service.notifyUsersOnce('mention', ['recipient'], notice, 'author').duplicate).toBe(true);
     expect(() => service.notifyUsersOnce('mention', ['recipient'], notice, 'different')).toThrow('different input');
     expect(() => service.notifyUsersOnce('mention', ['recipient'], { ...notice, presentation: chat }, 'author')).toThrow('different input');

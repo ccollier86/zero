@@ -109,6 +109,9 @@ describe('notification receipt routes', () => {
     const spoof = await send(' '.repeat(2049) + JSON.stringify({ zero: { ...chat, mention: true } }));
     expect(spoof.status).toBe(400);
     await spoof.body?.cancel();
+    const sibling = await send(JSON.stringify({ zero: chat, zeroMention: true }));
+    expect(sibling.status).toBe(400);
+    await sibling.body?.cancel();
     expect(db.query('notifications').length).toBe(before);
     const ordinary = { zero: chat, mention: true, custom: { mention: true } };
     const accepted = await send(JSON.stringify(ordinary));

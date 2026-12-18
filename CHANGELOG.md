@@ -2,6 +2,12 @@
 
 All notable Zero Platform changes are tracked here.
 
+## 2.16.1 - 2026-12-18
+
+- Keep active-chat alerts quiet in older browser tabs during a [mixed
+  version rollout](docs-next/guides/chat-alerts.md#mixed-client-versions).
+  Read the original 2.16.0 mention format too. No new migration.
+
 ## 2.16.0 - 2026-12-18
 
 - [Mention current participants](docs-next/frontend/messaging/workspace.md#mention-someone)
