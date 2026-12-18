@@ -68,7 +68,29 @@ export interface MessagingHistoryPeriod {
 export type MessagingHistoryMessage = Omit<DurableMessage, 'reactions' | 'mentions'>;
 export interface MessagingHistoryPeriodQuery { readonly after?: string; readonly limit?: number }
 export type MessagingHistoryMessageQuery = Pick<MessageHistoryQuery, 'before' | 'limit' | 'search'>;
-export interface ConversationQuery { readonly after?: string; readonly limit?: number; readonly archived?: boolean }
+export interface ConversationQuery {
+  readonly after?: string;
+  readonly limit?: number;
+  readonly archived?: boolean;
+  /** Requires floatingInbox. Omit for the ordinary inbox. Start a fresh cursor when changing filters. */
+  readonly filter?: 'unread' | 'groups';
+}
+/** Summary-only identity. Membership, photo admission and read authority must be checked again on open. */
+export interface MessagingInboxHead {
+  readonly id: string;
+  readonly kind: ConversationKind;
+  readonly label: string;
+  readonly unread: boolean;
+  readonly peer?: MessagingDirectoryEntry;
+}
+export interface MessagingInboxSummary {
+  /** Active admitted conversations with unread messages, saturated at 100 (display 99+). */
+  readonly unreadCount: number;
+  /** Requested active shortcuts in input order. An omitted ID is no longer displayable. */
+  readonly heads: readonly MessagingInboxHead[];
+  /** Still authorized but archived. Remove these shortcuts without treating local drafts as revoked. */
+  readonly archivedIds?: readonly string[];
+}
 /** Content-free staff discovery. A queue row is not permission to fetch a transcript. */
 export interface MessagingSupportQueueQuery { readonly after?: string; readonly limit?: number; readonly owner?: ConversationOwner; readonly inboxId?: string }
 export interface MessagingSupportQueueItem { readonly id: string; readonly owner: ConversationOwner; readonly ownerEpoch: number; readonly createdAt: number; readonly inboxId?: string | null }
@@ -85,6 +107,8 @@ export interface MessagingCapabilities { readonly enabled: boolean; readonly dir
   readonly reuseMatchingDirect?: boolean;
   /** The authorized active timeline supports indexed shared-item filters. */
   readonly sharedItems?: boolean;
+  /** Supports scoped inbox filters and the compact summary projection. */
+  readonly floatingInbox?: boolean;
   /** Configuration/capability, not a provider-delivery or current network-health claim. */
   readonly assistant?: boolean; readonly notifications?: boolean; readonly support?: boolean; readonly supportAssistant?: boolean;
   /** Server-derived member restriction, not a client-selected role. Old servers may omit it. */
@@ -106,6 +130,8 @@ export interface MessagingApi {
   readonly review: import('./review-contracts').MessagingReviewApi;
   readonly attachments: MessagingAttachmentsApi;
   capabilities(): Promise<MessagingCapabilities>;
+  /** Native only. Supply at most eight distinct candidate IDs, or [] for the count alone. */
+  inboxSummary?(ids: readonly string[], options?: MessagingReadOptions): Promise<MessagingInboxSummary>;
   directory(query?: { readonly after?: string; readonly limit?: number; readonly search?: string }, options?: MessagingReadOptions): Promise<MessagingPage<MessagingDirectoryEntry>>;
   receipt(requestId: string, options?: MessagingReadOptions): Promise<MessagingReceipt | null>;
   readonly historyPeriods: {

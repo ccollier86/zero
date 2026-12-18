@@ -26,6 +26,7 @@ import { selectMessagingConversationAssistant, type MessagingAssistantRoute } fr
 import { cloneDatabaseSerializableValue } from '../databases/database-operations';
 import type { MessagingRelationshipNotice, MessagingRelationshipReader } from './relationship-policy';
 import { captureGroupReuse, groupRoster } from './matching-group';
+import { assertInboxActor, captureInboxIds, type InboxProjection } from './inbox-queries';
 import { captureDirectReuse } from './matching-direct';
 import { captureMessagingMentions } from './message-mentions';
 import { mentionLabel } from './mention-boundaries';
@@ -239,7 +240,7 @@ export class MessagingService {
       capabilities: async () => {
         const captured = actor();
         return { enabled: true, directory: this.deps.config.directory, canSupport: captured.staff, maxMessageLength: this.deps.config.maxMessageLength, maxParticipants: this.deps.config.maxParticipants, maxUploadBytes: this.deps.config.maxUploadBytes,
-          ...(!captured.portal && captured.kind === 'user' ? { readSharing: true, sharedItems: true } : {}),
+          ...(!captured.portal && captured.kind === 'user' ? { readSharing: true, sharedItems: true, floatingInbox: true } : {}),
           ...(!captured.portal && captured.kind === 'user' && mentionScope ? { mentions: true } : {}),
           ...(!captured.portal && captured.kind === 'user' && writeScope ? { reuseMatchingDirect: true } : {}),
           ...(!captured.portal && captured.directEpochs === undefined ? { historyPeriods: true } : {}),
@@ -262,6 +263,23 @@ export class MessagingService {
         messages: (periodId, query = {}, options) => audit('history', null, () =>
           read('messaging.history.messages', { periodId: messagingId(periodId), query: messagingRecord(query, ['before', 'limit', 'search']) }, options?.signal)),
       },
+      inboxSummary: (ids, options) => audit('conversations', null, async () => {
+        const captured = actor(), check = final(captured);
+        assertInboxActor(captured);
+        const page = await read<InboxProjection>('messaging.conversations', { summaryIds: captureInboxIds(ids) }, options?.signal);
+        check(); options?.signal?.throwIfAborted();
+        const peers = [...new Set(page.heads.flatMap(row => row.peerId ? [row.peerId] : []))];
+        const displays = new Map((peers.length ? people(peers) : []).map(display => [display.id, display]));
+        const heads = page.heads.map(({ id, kind, title, unread, peerId }) => {
+          const display = peerId && displays.get(peerId);
+          const label = kind === 'direct' ? (display && display.name.trim() ? display.name : 'Member')
+            : title.trim() || (kind === 'group' ? 'Group conversation' : kind === 'assistant' ? 'Assistant' : 'Support');
+          if (!display || !display.name.trim()) return { id, kind, unread, label };
+          const { name, avatarUrl, privateAvatar } = display;
+          return { id, kind, unread, label, peer: { id: display.id, name, avatarUrl, ...(privateAvatar === undefined ? {} : { privateAvatar }) } };
+        });
+        check(); return { unreadCount: page.unreadCount, heads, ...(page.archivedIds ? { archivedIds: page.archivedIds } : {}) };
+      }),
       conversations: {
         list: (query = {}, options) => audit('conversations', null, async () => {
           const captured = actor(), check = final(captured), page = await read<MessagingPage<ConversationRecord>>('messaging.conversations', { query }, options?.signal);

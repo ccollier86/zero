@@ -18,6 +18,7 @@ import { prePortalMessagingRealm } from './test-support/pre-portal-realm';
 import { preInboxMessagingRealm } from './test-support/pre-inbox-realm';
 import { ACTIVE_GROUP_MEMBERS_SQL, MATCHING_GROUP_SQL } from './matching-group';
 import { MATCHING_DIRECT_SQL } from './matching-direct';
+import { inboxSummaryFrom } from './inbox-queries';
 import { SHARED_MESSAGE_FILTERS } from './realm-queries';
 
 async function fixture(legacy: boolean | '9' | '15' = false) {
@@ -49,6 +50,73 @@ const bob = { ...alice, id: 'user-bob' }, carol = { ...alice, id: 'user-carol' }
 const staff = { ...alice, id: 'staff-one', staff: true }, customer = { ...alice, id: 'external-one', kind: 'external' };
 const create = (actor = alice, contactsOnly = false) => ({ actor, id: 'conversation-one', requestId: 'create-one', kind: 'group', title: 'Synthetic discussion', userIds: [bob.id], contactsOnly, maxParticipants: 100 });
 const send = (n: number, actor = alice) => ({ actor, conversationId: 'conversation-one', id: 'message-' + n, requestId: 'send-' + n, text: 'Synthetic message ' + n, maxMessageLength: 20000 });
+
+test('inbox filters precede keyset pagination and compact unread counts saturate on indexed file-backed reads', async () => {
+  const f = await fixture(), ids = Array.from({ length: 132 }, (_, i) => 'room-' + i);
+  const inbox = (query: object) => f.query('messaging.conversations', { actor: bob, query });
+  const summary = (actor = bob, summaryIds: string[] = []) => f.query('messaging.conversations', { actor, summaryIds });
+  try {
+    // All groups are older than a full page of direct chats. All unread chats precede 30 newer, empty chats.
+    for (const [i, id] of ids.entries()) {
+      const kind = i < 2 ? 'group' : 'direct';
+      expect((await f.command('messaging.conversation.create', { ...create(), id, requestId: id, kind })).ok).toBe(true);
+      if (i < 102) expect((await f.command('messaging.message.send', { ...send(i), conversationId: id })).ok).toBe(true);
+    }
+    await f.fault(db => {
+      // Make timestamp ties deterministic for both keyset pages, independent of wall-clock granularity.
+      db.run("UPDATE messaging_conversations SET public_updated_at=CAST(substr(id,6) AS INTEGER)/2");
+      const { count, values } = inboxSummaryFrom({ ...bob, kind: 'user' });
+      const plan = db.query<{ detail: string }, (string | number)[]>('EXPLAIN QUERY PLAN ' + count).all(...values)
+        .map(row => row.detail).join(' ');
+      expect(plan).toContain('INDEX messaging_member_directory');
+      expect(plan).toContain('COVERING INDEX messaging_unread_public');
+      expect(plan).toContain('COVERING INDEX messaging_unread_staff');
+      expect(plan).not.toMatch(/SCAN (?:m|c|msg)\b|TEMP B-TREE/);
+    });
+    expect((await inbox({ limit: 25 })).value.items.every((row: any) => row.unreadCount === 0)).toBe(true);
+    const groups = (await inbox({ filter: 'groups', limit: 1 })).value;
+    expect(groups.items.map((row: any) => row.id)).toEqual(['room-0']);
+    const after = groups.nextCursor;
+    expect((await inbox({ filter: 'groups', after })).value.items.map((row: any) => row.id)).toEqual(['room-1']);
+    for (const query of [{ after }, { after, filter: 'unread' }, { after, filter: 'groups', archived: true }]) {
+      expect((await inbox(query)).code).toBe('MESSAGING_INPUT_INVALID');
+    }
+    expect((await inbox({ filter: 'unread', limit: 1 })).value.items[0].id).toBe('room-100');
+    const requested = ['room-0', 'room-131', 'absent', 'room-100'];
+    const page = (await summary(bob, requested)).value;
+    expect(page.unreadCount).toBe(100);
+    expect(page.heads.map((row: any) => [row.id, row.unread])).toEqual([['room-0', true], ['room-131', false], ['room-100', true]]);
+    expect((await summary(alice)).value.unreadCount).toBe(0);
+    expect((await summary(carol, requested)).value).toEqual({ unreadCount: 0, heads: [] });
+    expect((await summary({ ...bob, scopeId: 'tenant:other' }, requested)).value).toEqual({ unreadCount: 0, heads: [] });
+    expect((await summary(customer, requested)).code).toBe('MESSAGING_FORBIDDEN');
+    for (const invalid of [ids.slice(0, 9), ['a', 'a'], ['invalid id']]) {
+      expect((await summary(bob, invalid)).code).toBe('MESSAGING_INPUT_INVALID');
+    }
+    for (const id of ids.slice(0, 3)) {
+      expect((await f.command('messaging.conversation.read', { actor: bob, id, throughSequence: 1, requestId: 'read-' + id })).ok).toBe(true);
+    }
+    expect((await summary()).value.unreadCount).toBe(99);
+  } finally { await f.close(); }
+}, 60000);
+
+test('private staff notes never affect signed-in customer shortcuts or unread filtering', async () => {
+  const f = await fixture(), id = 'conversation-one';
+  const summary = (actor: typeof alice) => f.query('messaging.conversations', { actor, summaryIds: [id] });
+  try {
+    expect((await f.command('messaging.support.open', { actor: alice, id, requestId: 'open', title: 'Question', owner: 'triage', channelId: null })).ok).toBe(true);
+    expect((await f.command('messaging.support.claim', { actor: staff, id, requestId: 'claim', expectedEpoch: 1, maxParticipants: 100 })).ok).toBe(true);
+    const before = (await summary(alice)).value;
+    expect(before).toEqual({ unreadCount: 0, heads: [{ id, kind: 'support', title: 'Question', unread: false }] });
+    expect((await f.command('messaging.message.send', { ...send(1, staff), visibility: 'staff', text: 'Private note' })).ok).toBe(true);
+    expect((await summary(alice)).value).toEqual(before);
+    expect((await f.query('messaging.conversations', { actor: alice, query: { filter: 'unread' } })).value.items).toEqual([]);
+    expect((await f.command('messaging.message.send', send(2))).ok).toBe(true);
+    expect((await summary(staff)).value.unreadCount).toBe(1);
+    expect((await summary({ ...staff, staff: false })).value).toEqual({ unreadCount: 0, heads: [] });
+    expect((await summary(alice)).value).toEqual(before);
+  } finally { await f.close(); }
+}, 30000);
 
 test('populated v15 preserves ordinary direct receipts, indexes both creation orders and finds retained shared messages', async () => {
   const f = await fixture('15'), command = 'messaging.conversation.create';

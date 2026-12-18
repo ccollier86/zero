@@ -2,7 +2,7 @@
 import { MESSAGING_API, type MessagingMutationOptions } from '../../messaging/contracts';
 import type { MessagingClient } from '../../messaging/client-contracts';
 import type { FetchInit } from './sdk';
-import { assertMessagingConversation, assertMessagingMessage, assertMessagingPage, assertMessagingCapabilities, assertMessagingDirectoryEntry, assertMessagingReceipt,
+import { assertMessagingConversation, assertMessagingInboxSummary, assertMessagingMessage, assertMessagingPage, assertMessagingCapabilities, assertMessagingDirectoryEntry, assertMessagingReceipt,
   assertMessagingContact, assertMessagingReadPosition, assertMessagingRemoved, assertMessagingUnblocked, assertMessagingSupportQueueItem, assertMessagingAssistant, assertMessagingPerson, assertMessagingSupportInbox } from './messaging-response';
 import { watchMessagingProjection } from './messaging-watch';
 import { assertMessagingReadSharing, assertMessagingReadTime } from './messaging-response';
@@ -10,8 +10,18 @@ import { assertMessagingHistoryPeriods, assertMessagingHistoryMessages } from '.
 import { createMessagingAttachmentClient, type MessagingBinaryTransport } from './messaging-attachment-client';
 import { assertMessagingReviewItem, assertMessagingReviewDetail, assertMessagingReviewResolution } from './messaging-review-response';
 export function messagingQueryString(input: object = {}): string {
-  const query = new URLSearchParams(); for (const key of ['before', 'after', 'limit', 'search', 'shared', 'archived', 'owner', 'inboxId']) { const value = (input as Record<string, unknown>)[key]; if (value !== undefined) query.set(key, String(value)); }
+  const query = new URLSearchParams(); for (const key of ['before', 'after', 'limit', 'search', 'shared', 'archived', 'filter', 'owner', 'inboxId']) { const value = (input as Record<string, unknown>)[key]; if (value !== undefined) query.set(key, String(value)); }
   return query.size ? '?' + query : '';
+}
+function inboxRequest(input: readonly string[]) {
+  if (!Array.isArray(input) || input.length > 8) throw new Error('Invalid messaging shortcuts.');
+  // Snapshot both the wire request and the response allowlist. The caller may replace shortcuts during a watch.
+  const ids = [...input];
+  if (new Set(ids).size !== ids.length || ids.some(id => typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(id))) {
+    throw new Error('Invalid messaging shortcuts.');
+  }
+  const query = ids.length ? '?' + new URLSearchParams({ ids: ids.join(',') }) : '';
+  return { query, validate: (value: unknown) => assertMessagingInboxSummary(value, ids) };
 }
 export function createMessagingClient(fetch: <T>(path: string, init?: FetchInit) => Promise<T>, raw?: MessagingBinaryTransport): MessagingClient {
   let epoch = 0, boundary = new AbortController();
@@ -51,6 +61,15 @@ export function createMessagingClient(fetch: <T>(path: string, init?: FetchInit)
       periodMessages(id) + '/live' + messagingQueryString(options.query), boundary.signal, listener, assertMessagingHistoryMessages, options),
     watchReadTime: (id, messageId, listener, options = {}) => watchMessagingProjection((path, signal) => fetch<Response>(MESSAGING_API + path, { signal, json: false }),
       msg(id, messageId) + '/read-time/live', boundary.signal, listener, assertMessagingReadTime, options),
+    inboxSummary: (ids, opts) => {
+      const { query, validate } = inboxRequest(ids);
+      return call('/inbox-summary' + query, 'GET', undefined, opts?.signal, undefined, validate);
+    },
+    watchInboxSummary: (ids, listener, options = {}) => {
+      const { query, validate } = inboxRequest(ids);
+      return watchMessagingProjection((path, signal) => fetch<Response>(MESSAGING_API + path, { signal, json: false }),
+        '/inbox-summary/live' + query, boundary.signal, listener, validate, options);
+    },
     conversations: Object.freeze<MessagingClient['conversations']>({
       list: (query = {}, opts) => call('/conversations' + messagingQueryString(query), 'GET', undefined, opts?.signal, undefined, value => assertMessagingPage(value, assertMessagingConversation, 25)),
       get: (id, opts) => call(thread(id), 'GET', undefined, opts?.signal, undefined, assertMessagingConversation),

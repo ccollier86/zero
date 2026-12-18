@@ -1,12 +1,12 @@
 'use client';
 /** Let the sender listen to a local recording before it enters the existing private upload flow. */
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { Check } from '../animate-ui/icons/check';
 import { Trash } from '../animate-ui/icons/trash';
 import { Button } from '../ui/button';
 import { MessagingTooltip } from './messaging-tooltip';
 import { MessagingComposer, type MessagingComposerProps } from './messaging-composer';
-import { useVoiceRecording, VOICE_MAX_SECONDS } from './use-voice-recording';
+import { useVoiceRecording, VOICE_MAX_SECONDS, type VoiceSlot } from './use-voice-recording';
 import { VoicePlayer } from './voice-player';
 import { formatMediaTime } from '../blog/blog-media-controller';
 import './voice-composer.css';
@@ -16,6 +16,7 @@ interface Props {
   active: boolean;
   maxBytes: number;
   stage: (file: File) => boolean;
+  slot?: VoiceSlot;
 }
 
 /** Keep the meter independent of changes to the controlled text or file list. */
@@ -32,15 +33,14 @@ function RecordingMeter({ levels, elapsed }: { levels: readonly number[]; elapse
 }
 
 /** Each instance belongs to one keyed conversation and visibility lane. Only Attach stages bytes. */
-export function VoiceComposer({ composer, active, maxBytes, stage }: Props) {
-  const [draft, setDraft] = useState<File | null>(null);
+export function VoiceComposer({ composer, active, maxBytes, stage, slot }: Props) {
   const enabled = active && !!composer.onAttach && !composer.disabled && !composer.sending && maxBytes > 0 && (composer.files?.length ?? 0) < 10;
-  const voice = useVoiceRecording({ enabled, maxBytes, onRecorded: setDraft });
+  const voice = useVoiceRecording({ enabled, maxBytes, slot });
+  const draft = voice.file;
   const busy = voice.phase !== 'idle';
   const panel = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLElement | null>(null);
   const fromMenu = useRef(false);
-  useLayoutEffect(() => { if (!enabled) setDraft(null); }, [enabled]);
   useLayoutEffect(() => {
     const node = panel.current;
     if (node) {
@@ -70,7 +70,6 @@ export function VoiceComposer({ composer, active, maxBytes, stage }: Props) {
   /** Release capture or local playback without touching the text and previously staged attachments. */
   function discard() {
     voice.discard();
-    setDraft(null);
   }
 
   if (!enabled || !busy && !draft) return <>
@@ -90,7 +89,7 @@ export function VoiceComposer({ composer, active, maxBytes, stage }: Props) {
       {draft ? <>
         <VoicePlayer source={draft} name="Voice preview" />
         <MessagingTooltip label="Attach voice message">
-          <Button type="button" size="icon" aria-label="Attach voice message" onClick={() => { if (stage(draft)) setDraft(null); }}>
+          <Button type="button" size="icon" aria-label="Attach voice message" onClick={() => { if (stage(draft)) discard(); }}>
             <Check aria-hidden="true" />
           </Button>
         </MessagingTooltip>

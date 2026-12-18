@@ -9,6 +9,7 @@ import { currentMessagingRequest } from './http-authority';
 import { projectMessagingHttpError } from './http-errors';
 import { readMessagingBody, readMessagingQuery } from './http-input';
 import { messagingChoice, messagingId, messagingInteger, messagingRecord } from './validation';
+import { captureInboxIds } from './inbox-queries';
 import { messagingProjectionStream } from './stream';
 import { createMessagingAttachmentRoutes } from './attachment-routes';
 import { createMessagingReviewRoutes } from './review-routes';
@@ -42,6 +43,10 @@ export function createMessagingPlugin(config: MessagingPluginConfig) {
       () => load(projection), request.signal, { actorId: captured.authority.access.requireUser().userId, retainedMessages }),
     { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' } });
   };
+  const inboxIds = (request: Request) => {
+    const { ids } = readMessagingQuery(request, ['ids']);
+    return captureInboxIds(typeof ids === 'string' ? ids.split(',') : []);
+  };
   const noQuery = (request: Request) => { readMessagingQuery(request, []); };
   return new Elysia({ name: 'zero-messaging', prefix: MESSAGING_API })
     .use(createAuthMiddleware(config.getTokenService, config.authorization))
@@ -63,9 +68,18 @@ export function createMessagingPlugin(config: MessagingPluginConfig) {
     .get('/history-periods/live', ({ access, request }) => history(access.requireUser(), request, true))
     .get('/history-periods/:periodId/messages', ({ access, params, request }) => history(access.requireUser(), request, false, params.periodId))
     .get('/history-periods/:periodId/messages/live', ({ access, params, request }) => history(access.requireUser(), request, true, params.periodId))
-    .get('/conversations', ({ access, request }) => read(access.requireUser(), request).conversations.list(readMessagingQuery(request, ['after', 'limit', 'archived']) as ConversationQuery, { signal: request.signal }))
+    .get('/inbox-summary', ({ access, request }) => read(access.requireUser(), request).inboxSummary(inboxIds(request), { signal: request.signal }))
+    .get('/inbox-summary/live', async ({ access, request }) => {
+      const captured = context(access.requireUser(), request), ids = inboxIds(request), options = { signal: request.signal };
+      await captured.facade.inboxSummary(ids, options);
+      const projection = captured.service.projectionForAuthority(captured.authority);
+      return new Response(messagingProjectionStream(captured.service.runtime, captured.authority.scope,
+        () => projection.inboxSummary(ids, options), request.signal, { actorId: captured.authority.access.requireUser().userId }),
+      { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' } });
+    })
+    .get('/conversations', ({ access, request }) => read(access.requireUser(), request).conversations.list(readMessagingQuery(request, ['after', 'limit', 'archived', 'filter']) as ConversationQuery, { signal: request.signal }))
     .get('/conversations/live', async ({ access, request }) => {
-      const captured = context(access.requireUser(), request), query = readMessagingQuery(request, ['after', 'limit', 'archived']) as ConversationQuery;
+      const captured = context(access.requireUser(), request), query = readMessagingQuery(request, ['after', 'limit', 'archived', 'filter']) as ConversationQuery;
       await captured.facade.conversations.list({ ...query, limit: 1 }, { signal: request.signal });
       const projection = captured.service.projectionForAuthority(captured.authority);
       return new Response(messagingProjectionStream(captured.service.runtime, captured.authority.scope, () => projection.conversations.list(query, { signal: request.signal }), request.signal, { actorId: captured.authority.access.requireUser().userId }), { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' } });

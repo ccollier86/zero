@@ -5,8 +5,8 @@ import { useEffect, useState, type ReactElement } from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../tooltip';
 import { useMessageHold } from './use-message-hold';
 
-export function MessagingTooltip({ label, children, disabled = false, container }: {
-  label: string; children: ReactElement; disabled?: boolean; container?: HTMLElement | null;
+export function MessagingTooltip({ label, children, disabled = false, container, side }: {
+  label: string; children: ReactElement; disabled?: boolean; side?: 'left' | 'right'; container?: HTMLElement | null;
 }) {
   const [open, setOpen] = useState(false);
   const hold = useMessageHold(() => setOpen(true), !disabled);
@@ -16,6 +16,6 @@ export function MessagingTooltip({ label, children, disabled = false, container 
       onPointerUp={event => { if (event.pointerType === 'touch' || event.pointerType === 'pen') setOpen(false); }}>
       {children}
     </TooltipTrigger>
-    <TooltipContent container={container}>{label}</TooltipContent>
+    <TooltipContent side={side} container={container}>{label}</TooltipContent>
   </Tooltip>;
 }

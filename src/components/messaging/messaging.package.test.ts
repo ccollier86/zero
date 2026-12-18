@@ -309,6 +309,7 @@ const portal: MessagingConfig = { portal: true, support: { inboxes: { team: inbo
 const names = ['MessagingLayout', 'ConversationList', 'ConversationListHeading', 'ConversationHeader', 'ConversationSeparator',
   'ConversationTypingIndicator', 'ConversationAssistantActivity', 'MessageBubble', 'MessageDeliveryIndicator', 'MessagingComposer',
   'useConversationTyping', 'useMessagingPresence', 'conversationActivityLabel', 'conversationActivityMembers',
+  'MessagingHost', 'MessagingPage', 'useMessagingLauncher',
   'MessagingWorkspace', 'useMessagingWorkspace', 'MessagingWorkspaceController', 'MessagingLiveError', 'SupportChat', 'useSupportTyping'] as const;
 export const publicAliases = names.every(name => Parts[name] === Root[name] && Parts[name] === Frontend[name] && Parts[name] === Alias[name]);
 export const message: MessagingMessage = { id: 'fixture-message', author: { id: 'fixture-user', kind: 'user', label: 'Customer' },
@@ -317,7 +318,15 @@ const props: MessageBubbleProps = { message };
 const delivery: MessageDeliveryIndicatorProps = { state: 'accepted' };
 const assistant: ConversationAssistantActivityProps = { activity: null };
 const workspace: MessagingWorkspaceProps = { avatarShape: 'square', maxMessages: 500, readPolicy: 'visible-end' };
+export function FloatingOnly({ children }: { children: React.ReactNode }) {
+  return <Parts.MessagingHost>{children}</Parts.MessagingHost>;
+}
+export function FloatingWithPage({ openPage }: { openPage: (id?: string) => void }) {
+  return <Parts.MessagingHost onOpenPage={openPage}><Parts.MessagingPage /></Parts.MessagingHost>;
+}
 export function nativeFacadeTypes(client: MessagingClient) {
+  void client.inboxSummary?.([]);
+  void client.conversations.list({ filter: 'unread' });
   void client.support.inboxes().then(page => { const destinations: readonly MessagingSupportInbox[] = page.items; });
   void client.support.open({ inboxId: 'team', mode: 'human' }, { requestId: 'package-typecheck-only' });
   void client.support.queue({ inboxId: 'team', owner: 'triage', limit: 25 });

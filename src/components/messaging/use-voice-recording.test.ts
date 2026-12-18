@@ -1,9 +1,10 @@
 /** Exercise capture lifetimes and encoder output with synthetic browser events and no device access. */
 import { expect, test } from 'bun:test';
-import { VOICE_MAX_SECONDS, VoiceRecordingSession } from './use-voice-recording';
+import { VOICE_MAX_SECONDS, VoiceDraft, VoiceRecordingSession } from './use-voice-recording';
+import { WORKSPACE_BYTE_LIMIT, WorkspaceContinuity } from './workspace-continuity';
 
 /** Keep clocks, permission grants and media events local to this attempt. */
-function capture(maxBytes = 1000) {
+function capture(maxBytes = 1000, draft?: VoiceDraft) {
   let now = 0, tick: (() => void) | undefined;
   const deadlines = new Map<number, () => void>();
   const track = Object.assign(new EventTarget(), { readyState: 'live', stop: () => { track.readyState = 'ended'; } });
@@ -32,7 +33,8 @@ function capture(maxBytes = 1000) {
     states.push(state);
     if (file) files.push(file);
   }, browser as unknown as typeof window);
-  const request = session.start('audio/webm;codecs=opus');
+  const request = draft ? draft.start('audio/webm;codecs=opus', maxBytes, browser as unknown as typeof window)
+    : session.start('audio/webm;codecs=opus');
   return {
     session, files, track, recorder, document, context, permission, request, deadlines,
     latest: () => states.at(-1)!,
@@ -43,6 +45,92 @@ function capture(maxBytes = 1000) {
     finish: () => recorder.dispatchEvent(new Event('stop')),
   };
 }
+
+test('a minimized host stops the microphone immediately and keeps late encoder bytes for review', async () => {
+  const owner = new WorkspaceContinuity(() => true);
+  const draft = new VoiceDraft({ owner, id: 'one', key: 'one-public', visibility: 'conversation' as const });
+  const note = capture(20, draft);
+  await note.allow();
+  note.chunk('abc');
+  draft.detach();
+  expect(note.track.readyState).toBe('ended');
+  expect(note.context.state).toBe('closed');
+  expect(owner.voice('one-public')?.snapshot().phase).toBe('stopping');
+  expect(owner.voice('one-staff')).toBeUndefined();
+  expect(owner.remaining()).toEqual({ count: 31, bytes: WORKSPACE_BYTE_LIMIT - 20 });
+  note.chunk('def');
+  note.finish();
+  const file = owner.voice('one-public')!.snapshot().file!;
+  expect(await file.text()).toBe('abcdef');
+  expect(owner.hasVoice()).toBe(true);
+  expect(owner.remaining()).toEqual({ count: 31, bytes: WORKSPACE_BYTE_LIMIT - 6 });
+  expect(owner.remaining([file])).toEqual(owner.remaining());
+  expect(owner.reservedIn('one', 'conversation', [])).toBe(1);
+  expect(owner.reservedIn('one', 'staff', [])).toBe(0);
+  expect(owner.reservedIn('one', 'conversation', [file])).toBe(0);
+  draft.discard();
+  expect(owner.hasVoice()).toBe(false);
+});
+
+test('a minimized permission request cannot restart capture after the same slot is reused', async () => {
+  const owner = new WorkspaceContinuity(() => true);
+  const slot = { owner, id: 'one', key: 'one-public', visibility: 'conversation' as const };
+  const draft = new VoiceDraft(slot);
+  const note = capture(20, draft);
+  draft.detach();
+  expect(owner.hasVoice()).toBe(false);
+  const replacement = new VoiceDraft(slot), second = capture(20, replacement);
+  await note.allow();
+  expect(note.track.readyState).toBe('ended');
+  expect(owner.voice(slot.key)).toBe(replacement);
+  await second.allow();
+  replacement.detach();
+  owner.forget(slot.id);
+  second.chunk('denied');
+  second.finish();
+  expect(replacement.snapshot().file).toBeUndefined();
+  expect(owner.hasVoice()).toBe(false);
+});
+
+test('a standalone composer discards on exit and a full host never opens a microphone', async () => {
+  const draft = new VoiceDraft(), note = capture(20, draft);
+  await note.allow();
+  draft.detach();
+  note.chunk('abc');
+  note.finish();
+  expect(note.track.readyState).toBe('ended');
+  expect(draft.snapshot().file).toBeUndefined();
+  const owner = new WorkspaceContinuity(() => true);
+  owner.bindUploads(() => Array.from({ length: 32 }, () => new File(['x'], 'x.txt')));
+  const blocked = new VoiceDraft({ owner, id: 'one', key: 'one-public', visibility: 'conversation' as const });
+  const overflow = capture(20, blocked);
+  expect(blocked.snapshot().error).toContain('Finish or delete');
+  expect(overflow.deadlines.size).toBe(0);
+  expect(owner.hasVoice()).toBe(false);
+});
+
+test('a role change drops private review and an old scope cannot publish delayed audio', async () => {
+  let current = true;
+  const owner = new WorkspaceContinuity(() => current);
+  const privateNote = new VoiceDraft({ owner, id: 'one', key: 'one-staff', visibility: 'staff' });
+  const first = capture(20, privateNote);
+  await first.allow();
+  privateNote.detach();
+  first.chunk('private');
+  first.finish();
+  expect(privateNote.snapshot().file).toBeDefined();
+  owner.keepVoices('one', ['one-public']);
+  expect(privateNote.snapshot().file).toBeUndefined();
+  const reply = new VoiceDraft({ owner, id: 'one', key: 'one-public', visibility: 'conversation' });
+  const second = capture(20, reply);
+  await second.allow();
+  reply.detach();
+  current = false;
+  second.chunk('late');
+  second.finish();
+  expect(reply.snapshot().file).toBeUndefined();
+  expect(owner.voice('one-public')).toBeUndefined();
+});
 
 test('duration limit finishes a measured draft once, including encoder bytes flushed after Stop', async () => {
   const note = capture(4);

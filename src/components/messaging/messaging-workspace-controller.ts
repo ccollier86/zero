@@ -7,6 +7,7 @@ import { MessagingWorkspaceTranscript } from './workspace-transcript';
 import { MessagingWorkspaceUploads } from './workspace-uploads';
 import { MessagingWorkspaceCommands } from './workspace-command';
 import type { MessagingMutationOptions, MessagingReceipt } from '../../messaging/contracts';
+import { WorkspaceContinuity } from './workspace-continuity';
 import { initialMessagingWorkspaceState, messagingErrorStatus, type MessagingWorkspaceState, type MessagingWorkspaceControllerOptions, type WorkspaceSource } from './workspace-state';
 
 /** A transient GET can defer. Keep a concurrent refusal observable even if another read loses the network first. */
@@ -55,8 +56,10 @@ export class MessagingWorkspaceController {
   private reading: Promise<void> | null = null; private readonly readPositions = new Map<string, number>();
   private refreshing: { epoch: number; task: Promise<void>; again: boolean } | null = null;
   private deferredRefresh: number | null = null;
+  readonly continuity?: WorkspaceContinuity;
   private readonly maximum: number;
   constructor(readonly source: WorkspaceSource, readonly userId: string, private readonly options: MessagingWorkspaceControllerOptions = {}) {
+    if (options.continuity) this.continuity = new WorkspaceContinuity(this.current);
     this.inbox = new WorkspaceInbox(source, this.abort.signal, this.current, value => {
       const items = value.conversations.filter(row => !this.deniedSelections.has(row.id));
       const wasVisible = this.state.conversations.some(row => row.id === this.state.selectedId);
@@ -68,7 +71,7 @@ export class MessagingWorkspaceController {
     });
     this.maximum = options.maxMessages ?? 500;
     if (!Number.isSafeInteger(this.maximum) || this.maximum < 50 || this.maximum > 1000) throw new Error('Messaging maxMessages must be an integer between 50 and 1000.');
-    this.uploads = new MessagingWorkspaceUploads(source, this.current, this.abort.signal, () => this.draftChanged());
+    this.uploads = new MessagingWorkspaceUploads(source, this.current, this.abort.signal, () => this.draftChanged(), this.continuity);
     this.commands = new MessagingWorkspaceCommands(source, this.current, this.abort.signal, () => this.set({ command: this.commands.snapshot() }));
     this.sends = new MessagingWorkspaceSends(source, this.current, this.abort.signal, () => this.draftChanged(), (id, message) => {
       this.uploads.accepted(id, message.attachmentIds);
@@ -77,7 +80,7 @@ export class MessagingWorkspaceController {
   }
   readonly current = (): boolean => !this.abort.signal.aborted && (this.options.isCurrent?.() ?? true);
   readonly getSnapshot = (): MessagingWorkspaceState => this.current() ? this.state : initialEmpty;
-  hasUnfinished(): boolean { return this.current() && (this.sends.hasUnfinished() || this.uploads.hasUnfinished() || !!this.commands.snapshot() && this.commands.snapshot()?.phase !== 'rejected'); }
+  hasUnfinished(): boolean { return this.current() && (!!this.continuity?.hasVoice() || this.sends.hasUnfinished() || this.uploads.hasUnfinished() || !!this.commands.snapshot() && this.commands.snapshot()?.phase !== 'rejected'); }
   readonly subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   async start(): Promise<void> {
     if (this.started || !this.current()) return; this.started = true;
@@ -88,12 +91,19 @@ export class MessagingWorkspaceController {
       if (!capabilities.enabled) { this.set({ status: 'disabled' }); return; }
       this.set({ status: 'ready', capabilities });
       this.latestConversations();
-    } catch (error) { if (this.current()) this.set({ status: messagingErrorStatus(error) === 404 ? 'disabled' : 'error', error: 'Messaging could not be loaded. Please retry.' }); }
+    } catch (error) { if (this.current()) this.set({ status: (messagingErrorStatus(error) === 404 || this.continuity && [401, 403].includes(messagingErrorStatus(error) ?? 0)) ? 'disabled' : 'error', error: 'Messaging could not be loaded. Please retry.' }); }
   }
   async moreConversations(): Promise<void> { this.inbox.move('older'); }
   previousConversations(): void { this.inbox.move('newer'); }
   scrollConversations(direction: 'newer' | 'older'): void { this.inbox.move(direction, true); }
   latestConversations(archived = this.state.showArchived): void { if (this.current()) this.inbox.reset(archived); }
+  /** A minimized workspace has no reason to keep the directory or message previews live. */
+  showInbox(visible: boolean) {
+    if (this.current() && this.state.status !== 'error') this.inbox.setVisible(visible);
+  }
+  filterInbox(filter?: MessagingWorkspaceState['inboxFilter']) {
+    if (this.current() && this.state.capabilities?.floatingInbox && !this.state.showArchived) this.inbox.reset(false, filter);
+  }
   async select(id: string | null): Promise<void> {
     if (!this.current() || id === this.state.selectedId && !this.selectedAbort?.signal.aborted) return;
     const epoch = ++this.selection; ++this.peopleGeneration; this.selectedAbort?.abort(); this.stopHead?.(); this.stopPeople?.(); this.transcript?.close(); this.transcript = null; this.reading = null;
@@ -119,6 +129,8 @@ export class MessagingWorkspaceController {
         return;
       }
       const { conversation, people, page } = initial;
+      const anchor = this.continuity && await refreshRead(() => this.continuity!.restore(id, page, this.source, signal));
+      if (!current()) return;
       this.deniedSelections.delete(id);
       this.set({ conversation }); this.receivePeople(people.items);
       const onError = (error: unknown) => { if (!current()) return; if (error instanceof MessagingLiveError && !error.retryable) this.denySelection(); else this.set({ live: 'unavailable' }); };
@@ -131,6 +143,7 @@ export class MessagingWorkspaceController {
       if (!current()) { this.stopPeople?.(); return; }
       this.transcript = new MessagingWorkspaceTranscript(this.source, id, current, { signal, onError }, () => this.state.messages,
         (messages, hasOlder, hasNewer) => { if (current()) this.set({ messages, ...(hasOlder === undefined ? {} : { hasOlder }), ...(hasNewer === undefined ? {} : { hasNewer }) }); }, () => this.following, this.maximum);
+      if (anchor) { this.following = false; this.transcript.receive(anchor); }
       this.transcript.receive(page);
       this.stopHead = this.source.watchMessages(id, value => { if (!current()) return;
         this.transcript?.receive(value);
@@ -232,6 +245,7 @@ export class MessagingWorkspaceController {
     const id = conversation.id, revision = conversation.revision, epoch = conversation.ownerEpoch, selection = this.selection;
     if (action === 'remove') return this.commands.execute('Remove participant', options => this.source.conversations.removeParticipant(id, revision, value!, options),
       async receipt => { if (receipt.operation !== 'remove' || receipt.resourceId !== id) throw new Error(); return { removed: true }; }, () => {
+        if (value === this.userId) this.continuity?.forget(id);
         this.latestConversations(); if (value === this.userId && this.selection === selection) void this.select(null); else void this.refreshSelected(selection);
       });
     const run = (options: MessagingMutationOptions) => action === 'rename' ? this.source.conversations.rename(id, revision, value ?? '', options)
@@ -269,7 +283,7 @@ export class MessagingWorkspaceController {
         return detail.resolution;
       }, () => { if (selection === this.selection) void this.refreshSelected(selection); });
   }
-  dispose(): void { this.abort.abort(); this.selectedAbort?.abort(); this.inbox.close(); this.stopHead?.(); this.stopPeople?.(); this.transcript?.close(); this.uploads.clear(); this.sends.clear(); this.commands.clear(); this.listeners.clear(); this.state = initialEmpty; }
+  dispose(): void { this.abort.abort(); this.selectedAbort?.abort(); this.inbox.close(); this.stopHead?.(); this.stopPeople?.(); this.transcript?.close(); this.continuity?.clear(); this.uploads.clear(); this.sends.clear(); this.commands.clear(); this.listeners.clear(); this.state = initialEmpty; }
   private canEdit(): boolean { return this.current() && !!this.state.conversation && !['sending', 'unknown'].includes(this.state.draft.phase); }
   private receivePeople(rows: readonly MessagingPerson[]): void {
     const people: Record<string, MessagingPerson> = Object.fromEntries(rows.map(row => [row.id, row])), id = this.state.selectedId;
@@ -288,7 +302,7 @@ export class MessagingWorkspaceController {
   private denySelection(): void {
     ++this.peopleGeneration; this.selectedAbort?.abort(); this.stopHead?.(); this.stopPeople?.(); this.transcript?.close();
     const id = this.state.selectedId;
-    if (id) { if (this.deniedSelections.size >= 256) this.deniedSelections.delete(this.deniedSelections.values().next().value!); this.deniedSelections.add(id); }
+    if (id) { this.continuity?.forget(id); if (this.deniedSelections.size >= 256) this.deniedSelections.delete(this.deniedSelections.values().next().value!); this.deniedSelections.add(id); }
     this.set({ conversation: null, people: {}, messages: [], conversations: this.state.conversations.filter(row => row.id !== id), loading: false, live: 'unavailable', error: 'This conversation is unavailable. Recheck your access before retrying.', draft: initialEmpty.draft, uploads: [] });
   }
   private receiveList(items: readonly ConversationRecord[], wasVisible: boolean): void {

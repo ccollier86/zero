@@ -5,12 +5,14 @@ import { Button } from '../ui/button';
 import type { MessagingConversationSummary } from '../../messaging/presentation';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import type { MessagingWorkspaceState } from './workspace-state';
+import type { InboxPosition } from './workspace-display';
 import { WorkspaceConversationMenu } from './workspace-conversation-menu';
 import { ConversationList } from './conversation-parts';
 
 interface Props {
   controller: MessagingWorkspaceController;
   state: MessagingWorkspaceState;
+  position?: InboxPosition;
   viewport: HTMLDivElement | null;
   query: string;
   rows: MessagingConversationSummary[];
@@ -20,17 +22,26 @@ interface Props {
 }
 
 /** Save an overlapping DOM row before moving a window. Native anchoring alone varies by browser. */
-function useInboxScroll({ viewport, controller, query, state }: Props) {
-  const { conversations, conversationsCursor, conversationPage, showArchived, loadingConversations, listError } = state;
+function useInboxScroll({ viewport, controller, query, state, position }: Props) {
+  const { conversations, conversationsCursor, conversationPage, showArchived, loadingConversations, listError, inboxFilter } = state;
   const anchor = useRef<{ id: string; offset: number } | null>(null);
+  const resetKey = JSON.stringify([query, showArchived, inboxFilter]);
+  const restored = useRef(false);
   useLayoutEffect(() => {
+    restored.current = false;
     anchor.current = null;
+    if (position && position.key !== resetKey) Object.assign(position, { key: resetKey, top: 0, id: undefined, offset: undefined });
     if (viewport) viewport.scrollTop = 0;
-  }, [viewport, query, showArchived, controller]);
+  }, [viewport, resetKey, position, controller]);
 
   useLayoutEffect(() => {
     if (!viewport) return;
     const relative = (row: HTMLElement) => row.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    if (position && !restored.current && viewport.clientHeight && !loadingConversations && !listError) {
+      restored.current = true;
+      viewport.scrollTop = position.top;
+      if (position.id) anchor.current = { id: position.id, offset: position.offset ?? 0 };
+    }
     const saved = anchor.current;
     if (saved && viewport.clientHeight) {
       const row = Array.from(viewport.querySelectorAll<HTMLElement>('[data-conversation-id]'))
@@ -40,16 +51,16 @@ function useInboxScroll({ viewport, controller, query, state }: Props) {
       // Ignore the browser's automatic clamp until the overlap has returned.
       else if (loadingConversations) return;
     }
-    if (query) return;
     const capture = () => {
-      if (!viewport.clientHeight) return;
+      if (!viewport.clientHeight || position && !restored.current) return;
       const rows = viewport.querySelectorAll<HTMLElement>('[data-conversation-id]');
       const top = viewport.getBoundingClientRect().top;
       const row = Array.from(rows).find(el => el.getBoundingClientRect().bottom > top);
       anchor.current = row && (viewport.scrollTop > 0 || conversationPage > 0 || loadingConversations) ? { id: row.dataset.conversationId!, offset: relative(row) } : null;
+      if (position) Object.assign(position, { top: viewport.scrollTop, id: anchor.current?.id, offset: anchor.current?.offset });
     };
     const nearEdge = () => {
-      if (!viewport.clientHeight || loadingConversations || listError || !controller.current()) return;
+      if (query || !viewport.clientHeight || loadingConversations || listError || !controller.current()) return;
       const gap = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
       if (conversationPage && viewport.scrollTop < 120 && gap > 120) controller.scrollConversations('newer');
       else if (conversationsCursor && gap < 160 && (viewport.scrollTop > 120 || !conversationPage)) controller.scrollConversations('older');
@@ -60,7 +71,7 @@ function useInboxScroll({ viewport, controller, query, state }: Props) {
     const resize = new ResizeObserver(nearEdge);
     resize.observe(viewport);
     return () => { resize.disconnect(); viewport.removeEventListener('scroll', scroll); };
-  }, [controller, viewport, query, conversations, conversationsCursor, conversationPage, loadingConversations, listError]);
+  }, [controller, viewport, query, position, inboxFilter, conversations, conversationsCursor, conversationPage, loadingConversations, listError]);
 }
 
 export function WorkspaceInboxList(props: Props) {
@@ -74,7 +85,7 @@ export function WorkspaceInboxList(props: Props) {
       <ConversationList livePresence={props.livePresence} loading={loadingConversations || !!listError} activeId={state.selectedId}
         onSelect={props.onSelect} conversations={matches}
         actions={row => <WorkspaceConversationMenu controller={controller} row={row} connected={props.livePresence} onOpen={() => props.onSelect(row.id)} />}
-        emptyLabel={query ? 'No matching chats in view' : showArchived ? 'No archived conversations' : undefined} />
+        emptyLabel={query ? 'No matching chats in view' : showArchived ? 'No archived conversations' : state.inboxFilter === 'unread' ? 'You’re all caught up' : state.inboxFilter === 'groups' ? 'No group conversations' : undefined} />
     </>}
     {!listError && !loadingConversations && query && (conversationPage || conversationsCursor) ? <div className="zero-inbox-hint">
         <span>Filtering loaded chats</span>

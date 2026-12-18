@@ -1,4 +1,5 @@
 /** Browser-safe messaging workspace, composable parts and native typing/presence integration. */
+export { MessagingHost, MessagingPage, useMessagingLauncher, type MessagingLauncher, type MessagingHostProps } from './messaging-host';
 export { MessagingLayout, type MessagingLayoutProps } from './messaging-layout';
 export { ConversationList, ConversationListHeading, ConversationHeader, ConversationSeparator, type ConversationListProps, type ConversationListHeadingProps, type ConversationHeaderProps } from './conversation-parts';
 export { MessageBubble, NativeMessageBubble, MessageDeliveryIndicator, type MessageBubbleProps, type NativeMessageBubbleProps, type MessageDeliveryIndicatorProps } from './message-bubble';

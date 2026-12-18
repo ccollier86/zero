@@ -6,9 +6,10 @@ import type { PopoverContentProps } from '../popover';
 export const ConversationBoundary = createContext<HTMLElement | null>(null);
 
 /** Let Radix flip and shift the surface, then scroll its body when there is no room left. */
-export function useChatPopover(): PopoverContentProps {
+export function useChatPopover(): PopoverContentProps & { 'data-chat-overlay'?: string } {
   const panel = useContext(ConversationBoundary);
   return {
+    'data-chat-overlay': panel?.closest('[data-floating-root]')?.id,
     collisionBoundary: panel ?? undefined,
     collisionPadding: 10,
     sideOffset: 7,

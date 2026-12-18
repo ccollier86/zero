@@ -13,6 +13,7 @@ const FALLBACKS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'messaging/messaging-composer.tsx': { Mic: 'mic' },
   'messaging/workspace-calls.tsx': { Phone: 'phone', Video: 'video' },
   'messaging/workspace-inbox-tools.tsx': { Archive: 'archive' },
+  'messaging/workspace-manage.tsx': { Archive: 'archive' },
   'messaging/workspace-message-actions.tsx': { Ellipsis: 'ellipsis', Pencil: 'pencil' },
   'messaging/workspace-conversation-menu.tsx': { Ellipsis: 'ellipsis' },
   'blog/blog-search.tsx': { FileText: 'file-text', Tag: 'tag', Folder: 'folder' },

@@ -414,6 +414,8 @@ test('application relationship policy enforces house moves, direct recipients, a
     expect((await firstStaff.messaging.conversations.create({ userIds: [residentId], reuseMatchingDirect: true }, { requestId: 'same-placement' })).id).toBe(direct.id);
     await resident.messaging.messages.send(direct.id, { text: 'Synthetic private conversation' }, { requestId: 'direct-message' });
     expect((await firstStaff.messaging.messages.list(direct.id)).items).toHaveLength(1);
+    expect(await firstStaff.messaging.inboxSummary!([direct.id])).toMatchObject({ unreadCount: 1,
+      heads: [{ id: direct.id, unread: true, peer: { id: residentId } }] });
     const noticeDeadline = Date.now() + 8000;
     while (!acceptedAudiences.length && Date.now() < noticeDeadline) await Bun.sleep(25);
     expect(acceptedAudiences).toEqual([[firstStaffId]]);
@@ -436,6 +438,9 @@ test('application relationship policy enforces house moves, direct recipients, a
     await expect(resident.messaging.attachments.download(firstHouse.id, file.id)).rejects.toMatchObject({ status: 404 });
     await expect(resident.messaging.messages.list(direct.id)).rejects.toMatchObject({ status: 404 });
     expect((await resident.messaging.conversations.list()).items.some(item => item.id === direct.id)).toBe(false);
+    expect(await resident.messaging.inboxSummary!([direct.id, firstHouse.id])).toMatchObject({ unreadCount: 0,
+      heads: [{ id: firstHouse.id, unread: false }] });
+    expect((await resident.messaging.conversations.list({ filter: 'unread' })).items).toEqual([]);
     const replacement = await resident.messaging.conversations.create({ userIds: [firstStaffId], reuseMatchingDirect: true }, { requestId: 'return-direct' });
     expect(replacement.id).not.toBe(direct.id);
     expect((await resident.messaging.messages.list(replacement.id)).items).toEqual([]);

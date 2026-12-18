@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: managed-workspace
 maturity: experimental
-applies_to: ["2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1", "2.17.0"]
+applies_to: ["2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1", "2.17.0", "2.18.0"]
 ---
 
 # Native Messaging Workspace
@@ -81,6 +81,91 @@ belongs to `@zero/framework/messaging/server`, not a browser bundle.
 Single tenancy selects the app's private messaging Fabric database. Multi
 tenancy selects the current Guardian organization's private database. Do not
 pass a tenant ID from a URL, selector, participant record or search field.
+
+## Floating chat
+
+Since Zero 2.18.0 a signed-in app can put one `MessagingHost` inside the
+existing authenticated AppProvider, above the changing route content.
+Keep it mounted while navigating. The standalone workspace remains a
+page-only option. The launcher is opt-in and stays out of anonymous support
+and the restricted member portal.
+
+**Without a Messages route**, wrap the current shell once.
+
+```tsx
+import type { ReactNode } from 'react';
+import { MessagingHost } from '@zero/framework/messaging';
+
+export function WithChat({ children }: { children: ReactNode }) {
+  return <MessagingHost>{children}</MessagingHost>;
+}
+```
+
+The round button opens Chats. Expand uses a managed full-screen workspace
+when there is no route. On phones chat already occupies the screen.
+Use `bottomOffset="4rem"` to clear a persistent bottom bar. The host adds
+the safe-area inset. Keep the host outside clipping and transformed
+containers and use a theme ancestor shared by the shell and the dialog host.
+
+**With a Messages route**, render one outlet in that route in place of
+`MessagingWorkspace`. The router still owns navigation and form guards.
+
+```tsx
+import type { ReactNode } from 'react';
+import { MessagingHost, MessagingPage } from '@zero/framework/messaging';
+
+export function ChatShell({ children, navigate, target }: {
+  children: ReactNode;
+  navigate: (path: string) => unknown;
+  target?: string;
+}) {
+  return <MessagingHost conversationId={target} onOpenPage={id =>
+    navigate(id ? '/messages?conversation=' + encodeURIComponent(id) : '/messages')}>
+    {children}
+  </MessagingHost>;
+}
+
+export function MessagesRoute() {
+  return <MessagingPage />;
+}
+```
+
+Use your app's path and a height-bounded outlet. The launcher withdraws
+when the outlet mounts. A declined navigation leaves the current panel
+and draft intact. Pass the current conversation query parameter as
+`target` and clear it when the URL changes. The host consumes a changed
+hint once. Inside the host, `useMessagingLauncher()` exposes `openInbox()`
+and `openConversation(id)` for app commands. Every target goes through a
+fresh native admission. Supply the existing `calls`, `participantActions`
+and `headerActions` to the host to keep them across views. Keep call
+transport and outcomes in the app's calling integration.
+
+### What survives switching views
+
+- Minimize keeps a shortcut. Close removes it. Back returns to the previous
+  inbox filter and scroll position. None of these actions leaves or archives
+  the chat. Eight shortcuts fit in memory. Overflow lists the ones that
+  do not fit on screen. Right-click, hold or press Shift+F10 for actions.
+- The current host retains drafts, private stages and pending send receipts.
+  It remembers up to 32 reading positions, with a bounded range read on
+  return to older messages. Losing a shortcut leaves the draft intact.
+  Minimizing releases the microphone. Review or delete the clip before
+  sending. Clips and uploads share the workspace's file and byte limits.
+- Work is memory-only. Signing out, replacing authority, disabling the host
+  or unloading it retires that state. A document unload can warn about
+  unfinished work. Keep the host mounted across router navigation and guard
+  any app action that intentionally destroys it. Resolve an uncertain send
+  with **Check send result** before retrying.
+- The badge counts unread chats, including muted ones. A preview, minimized
+  chat or covered panel does not acknowledge new messages. The existing
+  [alert policy](../../guides/chat-alerts.md) applies. Set
+  `auth.presence.enabled` to true and pass the signed-in `userId` with the
+  AppShell user for native status rings and switching.
+- [Server filters](../../backend/messaging/configuration.md#floating-inbox)
+  cover the full admitted inbox. The search field still filters loaded
+  chats and eligible people. Use conversation search for message history.
+  On older servers only currently admitted list rows can supply shortcuts.
+  Counts and the filter strip stay hidden.
 
 ## Browse the inbox
 

@@ -8,10 +8,14 @@ visibility: internal
 system: messaging
 feature: presentation-and-typing
 maturity: experimental
-applies_to: ["2.15.0", "2.15.1", "2.15.2"]
+applies_to: ["2.15.0", "2.15.1", "2.15.2", "2.18.0"]
 ---
 
 # Messaging Components, Workspace And Typing
+
+[Floating chat in 2.18.0](./workspace.md#floating-chat) adds a shell launcher,
+a compact inbox and an optional full-page outlet. The existing standalone
+workspace continues to work.
 
 For an existing deployment, read [Upgrading an existing chat app](./workspace.md#upgrading-an-existing-chat-app)
 before serving the new client.

@@ -2,6 +2,7 @@
 /** Consent and acknowledged times are read on demand and scoped to the open direct conversation. */
 import { useEffect, useId, useRef, useState } from 'react';
 import type { MessagingReadSharing } from '../../messaging/contracts';
+import { Clock } from '../animate-ui/icons/clock';
 import { Button } from '../ui/button';
 import { Switch } from '../ui/switch';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
@@ -47,7 +48,7 @@ export function WorkspaceReadSharing(scope: Scope) {
   }
 
   return <div className="zero-messaging-read-sharing">
-    <label htmlFor={id}>Share read times
+    <label htmlFor={id}><Clock aria-hidden="true" /><span>Share read times</span>
       {choice && <Switch id={id} checked={choice.enabled} aria-describedby={description}
         disabled={phase !== 'ready'} onCheckedChange={value => { void change(value); }} />}
     </label>

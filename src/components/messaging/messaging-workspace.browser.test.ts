@@ -1,4 +1,6 @@
 /** Native browser acceptance: actual Guardian, public SDK, AppProvider, Fabric, private bytes and live streams. No external provider or app data. */
+import { checkFloatingSettings } from './floating-settings-check';
+import { checkFloatingContinuity } from './floating-continuity-check';
 import { beforeAll, afterAll, expect, test } from 'bun:test';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -37,7 +39,7 @@ afterAll(async () => {
   browserAssets.clear();
   if (scratch) await rm(scratch, { recursive: true });
 }, 30000);
-async function fixture(support: boolean | 'website' | 'review' | 'notice-review' | 'notices' | 'portal' = false, maxParticipants = 100, stateSync = false) {
+async function fixture(support: boolean | 'website' | 'review' | 'notice-review' | 'notices' | 'portal' = false, maxParticipants = 100, stateSync = false, managed = false) {
   const root = await mkdtemp(join(scratch, 'messaging-workspace-native-')); await mkdir(join(root, 'app'));
   const reservation = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('Synthetic port reservation') });
   const port = reservation.port!; await reservation.stop(true); const base = 'http://127.0.0.1:' + port;
@@ -51,7 +53,7 @@ async function fixture(support: boolean | 'website' | 'review' | 'notice-review'
   const app = await createApp({ projectRoot: root, appDir: join(root, 'app'), outDir: join(root, 'out'), generatedDir: join(root, 'generated'), storageDir: join(root, 'storage'),
     app: { publicUrl: base },
     db: { mode: 'file', path: join(root, 'app.db') }, systemDb: { mode: 'file', path: join(root, 'system.db') }, tables: {},
-    auth: { bootstrap: 'public', presence: { enabled: true } }, messaging: { maxParticipants, ...(support === 'portal' ? { portal: true } : {}),
+    auth: { bootstrap: 'public', presence: { enabled: true } }, messaging: { maxParticipants, ...(managed ? { groups: { team: { name: 'Administrators' } } } : {}), ...(support === 'portal' ? { portal: true } : {}),
       support: support === 'website' ? { entries: { website: { origin: base, assistant: false } } } : support === 'portal' ? { inboxes: { frontdesk: { title: 'Front desk' }, billing: { title: 'Billing' } }, defaultInbox: 'frontdesk' } : hasSupport ? {} : false,
       ...(provider ? { assistant: { model: 'synthetic/chat' } } : {}), ...(noticeReview || notices ? { notifications: true } : {}) }, logging: false,
     ai: provider ? { autoDetect: false, providers: { synthetic: { type: 'openai-compatible', apiKey: 'synthetic-test-key', baseURL: 'http://127.0.0.1:' + provider.port + '/v1' } } } : false,
@@ -1935,6 +1937,7 @@ browserTest('inbox previews stay unread, mute follows the chat, and People opens
     const options = page.getByRole('dialog', { name: 'Conversation settings' });
     const setting = options.getByRole('switch', { name: 'Mute conversation' });
     await setting.waitFor();
+    await checkFloatingSettings(options, { toggleMute:true, variants:true });
     expect(await setting.getAttribute('aria-checked')).toBe('true');
     await setting.click();
     await page.keyboard.press('Escape');
@@ -2064,3 +2067,376 @@ browserTest('quiet streams renew and recover missed commits silently without res
     expect(starts.get(live)).toBe(3);
   } finally { await page.close(); await f.close(); }
 }, 90000);
+
+browserTest('floating chat preserves a draft through minimize, close, page entry and route exit', async () => {
+  const f = await fixture('notices');
+  const page = await lease!.browser.newPage({ viewport: { width: 1250, height: 790 } });
+  const errors: string[] = [];
+  page.on('pageerror', error => { errors.push(error.message); });
+  page.setDefaultTimeout(7500);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const field = page.getByRole('textbox', { name: 'Message', exact: true });
+  const fab = page.locator('.zero-chat-launcher');
+  const head = page.locator('.zero-head-photo').first();
+  const notes = page.getByLabel('Project notes');
+  const row = page.locator('[data-conversation-id]').filter({ hasText: 'workspace-peer' });
+  const text = 'See you there!\nI’ll bring the pastries.';
+  try {
+    await f.send('Breakfast at the garden café on Saturday?');
+    await page.goto(f.base + '/workspace?floating&sounds&page&manual');
+    await notes.fill('Unrelated project work');
+    await fab.click();
+    await row.waitFor();
+    await page.locator('.zero-floating-inbox').screenshot({ path: join(evidence, 'floating-inbox.png'), animations:'disabled' });
+    await row.click();
+    await field.fill(text);
+    await notes.click();
+    await page.locator('.zero-chat-window').screenshot({ path: join(evidence, 'floating-chat.png'), animations:'disabled' });
+    expect(await field.inputValue()).toBe(text);
+    await button('Conversation options').click();
+    const panel = page.getByRole('dialog', { name: 'Conversation settings' });
+    await panel.waitFor();
+    await checkFloatingSettings(panel, { variants:true });
+    await panel.screenshot({ path: join(evidence, 'floating-settings.png'), animations:'disabled' });
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state:'hidden' });
+    await button('Minimize conversation').click();
+    await head.waitFor();
+    await head.hover();
+    await page.getByRole('tooltip').filter({ hasText: 'workspace-peer' }).first().waitFor();
+    expect(await field.count()).toBe(0);
+    await fab.click();
+    await row.waitFor();
+    expect(await head.count()).toBe(0);
+    await page.keyboard.press('Escape');
+    await head.click();
+    expect(await field.inputValue()).toBe(text);
+    await button('Expand messages').click();
+    await page.locator('[data-slot=messaging-page] textarea').waitFor();
+    expect(await fab.count()).toBe(0);
+    expect(await field.inputValue()).toBe(text);
+    await button('Toggle page').click();
+    await head.click();
+    await button('Close conversation').click();
+    expect(await head.count()).toBe(0);
+    await button('Open inbox').click();
+    await row.click();
+    expect(await field.inputValue()).toBe(text);
+    expect(await notes.inputValue()).toBe('Unrelated project work');
+    await button('Toggle messaging').click();
+    expect(await field.count()).toBe(0);
+    await button('Toggle messaging').click();
+    await fab.click();
+    await row.click();
+    expect(await field.inputValue()).toBe('');
+    await button('Minimize conversation').click();
+    await head.waitFor();
+    await button('End session').click();
+    await fab.waitFor({ state:'detached' });
+    expect(await head.count()).toBe(0);
+    expect(await page.locator('[data-floating-root]').count()).toBe(0);
+    expect(errors).toEqual([]);
+  } catch (error) {
+    await page.screenshot({ path: join(evidence, 'floating-error.png') });
+    console.error(errors, (await page.locator('body').innerText()).slice(0, 420));
+    throw error;
+  } finally { await page.close(); await f.close(); }
+}, 90000);
+
+browserTest('floating phone dialog fits narrow, dark and landscape screens without summoning a keyboard', async () => {
+  const f = await fixture('notices');
+  const page = await lease!.browser.newPage({ viewport: { width: 320, height: 568 }, hasTouch:true, isMobile:true, reducedMotion:'reduce' });
+  page.setDefaultTimeout(7500);
+  const errors: string[] = [];
+  page.on('pageerror', error => { errors.push(error.message); });
+  const button = (name: string) => page.getByRole('button', { name, exact:true });
+  const field = page.getByRole('textbox', { name:'Message', exact:true });
+  const pane = page.locator('[data-floating-root]');
+  try {
+    await f.send('See you at seven.');
+    await page.goto(f.base + '/workspace?floating&calls&sounds&disabled');
+    await button('Toggle messaging').waitFor();
+    expect(await page.locator('.zero-chat-launcher').count()).toBe(0);
+    await button('Toggle messaging').tap();
+    await button('Messages, 1 unread chat').tap();
+    const row = page.locator('[data-conversation-id]').first();
+    await row.waitFor();
+    await page.screenshot({ path: join(evidence, 'floating-phone-list.png'), animations:'disabled' });
+    await row.tap();
+    await field.waitFor();
+    expect(await field.evaluate(el => document.activeElement === el)).toBe(false);
+    for (const [width, height] of [[320,568],[670,345],[390,740]]) {
+      await page.setViewportSize({ width: width!, height: height! });
+      if (width === 390) await page.evaluate(() => {
+        document.documentElement.setAttribute('data-zero-theme','next');
+        document.documentElement.setAttribute('data-zero-mode','dark');
+      });
+      await page.screenshot({ path: join(evidence, 'floating-phone-' + width + '.png'), animations:'disabled' });
+      const clipped = await pane.evaluate(root => Array.from(root.querySelectorAll<HTMLElement>('header button,textarea'))
+        .filter(el => {
+          const b = el.getBoundingClientRect();
+          return b.width && (b.left < -1 || b.right > innerWidth + 1 || b.top < -1 || b.bottom > innerHeight + 1);
+        }).map(el => el.getAttribute('aria-label')));
+      expect(clipped).toEqual([]);
+    }
+    await button('Conversation options').tap();
+    const panel = page.getByRole('dialog', { name: 'Conversation settings' });
+    await panel.waitFor();
+    await checkFloatingSettings(panel);
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state:'hidden' });
+    await field.fill('One\nTwo');
+    await button('Back to conversations').tap();
+    await row.tap();
+    expect(await field.inputValue()).toBe('One\nTwo');
+    await button('Minimize conversation').tap();
+    await page.waitForFunction(() => document.activeElement?.classList.contains('zero-chat-launcher'));
+    await page.locator('[data-head-id]').tap();
+    expect(await field.inputValue()).toBe('One\nTwo');
+    await button('Close conversation').tap();
+    await pane.waitFor({ state:'hidden' });
+    expect(errors).toEqual([]);
+  } catch (error) {
+    await page.screenshot({ path: join(evidence, 'floating-phone-error.png') });
+    console.error(errors, (await page.locator('body').innerText()).slice(0, 320));
+    throw error;
+  } finally { await page.close(); await f.close(); }
+}, 90000);
+
+browserTest('floating launcher counts off-page unreads, keeps eight shortcuts and restores overflow without opening hidden streams', async () => {
+  const f = await fixture('notices');
+  const page = await lease!.browser.newPage({ viewport: { width: 1140, height: 535 }, reducedMotion:'reduce' });
+  const button = (name: string) => page.getByRole('button', { name, exact:true });
+  const field = page.getByRole('textbox', { name:'Message', exact:true });
+  const fab = page.locator('.zero-chat-launcher');
+  const ids: string[] = [], errors: string[] = [];
+  const requests: string[] = [];
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', error => { errors.push(error.message); });
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.includes('/api/messaging/')) requests.push(path);
+  });
+  try {
+    const path = '/api/messaging/conversations';
+    const group = (title: string) => f.call('POST', path, { kind:'group', title, userIds:[f.admin.user.userId, f.other.user.userId] }, f.peer.accessToken, crypto.randomUUID());
+    const rare = await group('Book club');
+    await f.call('POST', path + '/' + rare.id + '/messages', { text:'Still on for Thursday?' }, f.peer.accessToken, 'off-page');
+    for (let i = 0; i < 51; i++) ids.unshift((await group('Trail ' + i)).id);
+    await page.goto(f.base + '/workspace?floating&manual');
+    await button('Messages, 1 unread chat').waitFor();
+    expect(requests.filter(url => url === path + '/live')).toHaveLength(0);
+    await fab.click();
+    await page.locator('[data-conversation-id]').first().waitFor();
+    expect(await page.locator('[data-conversation-id="' + rare.id + '"]').count()).toBe(0);
+    await button('Unread').click();
+    await page.locator('[data-conversation-id="' + rare.id + '"]').waitFor();
+    expect(await page.locator('[data-conversation-id]').count()).toBe(1);
+    await button('Groups').click();
+    const open = async (index: number) => {
+      await page.locator('[data-conversation-id="' + ids[index] + '"]').click();
+      await field.waitFor();
+    };
+    for (let i = 0; i < 9; i++) {
+      if (i) await fab.click();
+      await open(i);
+      if (i === 0) await field.fill('Retained after eviction');
+      if (i === 1) {
+        await button('Conversation options').click();
+        const settings = page.getByRole('dialog', { name:'Conversation settings' });
+        await checkFloatingSettings(settings);
+        await page.keyboard.press('Escape');
+        await settings.waitFor({ state:'hidden' });
+      }
+      await button('Minimize conversation').click();
+      await page.locator('[data-head-id="' + ids[i] + '"]').waitFor();
+    }
+    const heads = page.locator('[data-head-id]');
+    expect(await heads.count()).toBeLessThan(8);
+    const overflow = page.getByRole('button', { name:/More minimized chats,/ });
+    await overflow.press('Enter');
+    const extra = page.getByRole('dialog', { name:'More minimized chats' });
+    await extra.waitFor();
+    expect(await heads.count() + await extra.getByRole('button', { name:/Restore / }).count()).toBe(8);
+    expect(await button('Restore Trail 50').count()).toBe(0);
+    await button('Restore Trail 49').click();
+    await field.waitFor();
+    await page.screenshot({ path: join(evidence, 'floating-rail.png'), animations:'disabled' });
+    await fab.click();
+    await open(0);
+    expect(await field.inputValue()).toBe('Retained after eviction');
+    await button('Expand messages').click();
+    const expanded = page.locator('[data-slot=floating-chat]');
+    await expanded.getByRole('button', { name:'Return to floating chat' }).click();
+    await expanded.waitFor({ state:'hidden' });
+    expect(await field.inputValue()).toBe('Retained after eviction');
+    await button('Close conversation').click();
+    await heads.first().waitFor();
+    const count = requests.filter(url => url.endsWith('/messages/live')).length;
+    await f.call('POST', path + '/' + ids[8] + '/messages', { text:'At the trailhead' }, f.peer.accessToken, 'incoming');
+    await button('Messages, 2 unread chats').waitFor();
+    await button('Restore Trail 42, unread').waitFor();
+    expect(requests.filter(url => url.endsWith('/messages/live')).length).toBe(count);
+    const { revision } = await f.call('GET', path + '/' + ids[8], undefined, f.peer.accessToken);
+    await f.call('POST', path + '/' + ids[8] + '/remove', { userId:f.admin.user.userId, expectedRevision:revision }, f.peer.accessToken, 'revoke');
+    await button('Messages, 1 unread chat').waitFor();
+    expect(await button('Restore Trail 42, unread').count()).toBe(0);
+    expect(errors).toEqual([]);
+  } catch (error) {
+    await page.screenshot({ path: join(evidence, 'floating-rail-error.png') });
+    console.error(errors, (await page.locator('body').innerText()).slice(0, 300));
+    throw error;
+  } finally { await page.close(); await f.close(); }
+}, 180000);
+
+browserTest('floating chat uses ordinary admitted rows on a previous server and keeps its window if route admission fails', async () => {
+  const f = await fixture('notices');
+  const page = await lease!.browser.newPage();
+  let unsupported = 0;
+  page.setDefaultTimeout(7500);
+  try {
+    await page.route('**/api/messaging/config', async route => {
+      const response = await route.fetch(), json = await response.json();
+      delete json.floatingInbox;
+      await route.fulfill({ response, json });
+    });
+    page.on('request', r => { if (/inbox-summary|filter=/.test(r.url())) unsupported++; });
+    await page.goto(f.base + '/workspace?floating&blocked&conversation=' + f.conversation.id);
+    const field = page.getByRole('textbox', { name:'Message', exact:true });
+    await field.fill('Stay on this page');
+    await page.getByLabel('Expand messages', { exact:true }).click();
+    expect(await field.inputValue()).toBe('Stay on this page');
+    await page.getByLabel('Minimize conversation', { exact:true }).click();
+    await page.locator('[data-head-id]').waitFor();
+    await page.locator('.zero-chat-launcher').click();
+    await page.locator('[data-conversation-id]').waitFor();
+    expect(await page.getByRole('button', { name:'Groups', exact:true }).count()).toBe(0);
+    expect(unsupported).toBe(0);
+  } finally { await page.close(); await f.close(); }
+}, 90000);
+
+browserTest('floating continuity restores deep reading position and stops capture for a private reviewed clip', async () => {
+  const f = await fixture();
+  const page = await lease!.browser.newPage({ viewport: { width: 1180, height: 760 } });
+  page.setDefaultTimeout(25000);
+  try {
+    await checkFloatingContinuity(page, f.base, evidence);
+  } catch (error) {
+    await page.screenshot({ path: join(evidence, 'floating-continuity-error.png') });
+    throw error;
+  } finally { await page.close(); await f.close(); }
+}, 180000);
+
+browserTest('floating attention follows real chat overlays, background work, focus, and an uncertain send', async () => {
+  const f = await fixture('notices');
+  const page = await lease!.browser.newPage({ viewport:{ width:1180, height:760 }, reducedMotion:'reduce' });
+  page.setDefaultTimeout(12000);
+  const action = (name: string) => page.getByRole('button', { name, exact:true });
+  const field = page.getByRole('textbox', { name:'Message', exact:true });
+  const row = page.locator('[data-conversation-id]');
+  const head = page.locator('[data-head-id]');
+  const path = '/api/messaging/conversations/' + f.conversation.id;
+  const current = () => f.call('GET', path, undefined, f.admin.accessToken);
+  let writes = 0;
+  try {
+    await page.goto(f.base + '/workspace?floating');
+    await action('Messages').click();
+    await row.click();
+    await action('Attach files').click();
+    const menu = page.getByRole('dialog', { name:'Attachments' });
+    await menu.getByText('Record voice message').waitFor();
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state:'hidden' });
+    await field.fill('@work');
+    await page.getByRole('option').filter({ hasText:'workspace-peer' }).click();
+    expect(await field.inputValue()).toBe('@workspace-peer ');
+    await page.getByLabel('Project notes').click();
+    await f.send('While you were writing');
+    await page.getByText('While you were writing', { exact:true }).waitFor();
+    await page.waitForTimeout(1050);
+    expect((await current()).unreadCount).toBe(1);
+    await action('Cover chat').click();
+    const confirm = page.getByRole('alertdialog');
+    await confirm.waitFor();
+    await f.send('Behind a confirmation');
+    await page.waitForTimeout(1050);
+    expect((await current()).unreadCount).toBe(2);
+    await page.keyboard.press('Escape');
+    await confirm.waitFor({ state:'hidden' });
+    await field.focus();
+    await action('Minimize conversation').click();
+    await head.waitFor();
+    await page.waitForTimeout(1050);
+    expect((await current()).unreadCount).toBe(2);
+    await head.press('Shift+F10');
+    await page.getByRole('button', { name:'Close shortcut' }).waitFor();
+    await page.keyboard.press('Escape');
+    await head.click();
+    await field.focus();
+    await action('Messages').waitFor();
+    expect((await current()).unreadCount).toBe(0);
+    await field.fill('One accepted send');
+    await page.route('**' + path + '/messages', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      writes++;
+      await route.fetch();
+      await route.abort();
+    });
+    await action('Send message').click();
+    await action('Check send result').waitFor();
+    await action('Minimize conversation').click();
+    await head.click();
+    await action('Check send result').click();
+    await page.waitForFunction(() => document.querySelector('textarea')?.value === '');
+    expect(writes).toBe(1);
+    const result = await f.call('GET', path + '/messages', undefined, f.admin.accessToken);
+    expect(result.items.filter((m: { text: string }) => m.text === 'One accepted send')).toHaveLength(1);
+  } catch (error) {
+    await page.screenshot({ path: join(evidence, 'floating-attention-error.png') });
+    throw error;
+  } finally { await page.close(); await f.close(); }
+}, 120000);
+
+browserTest('floating managed group settings align in dark mode and the full sheet follows the visual keyboard', async () => {
+  const f = await fixture('notices', 100, false, true);
+  const page = await lease!.browser.newPage({ viewport:{ width:390, height:760 }, reducedMotion:'reduce', isMobile:true, hasTouch:true });
+  page.setDefaultTimeout(15000);
+  try {
+    const api = '/api/messaging/conversations';
+    const team = (await f.call('GET', api, undefined, f.admin.accessToken)).items.find((row: { managedGroupId?: string }) => row.managedGroupId === 'team');
+    await f.call('POST', api + '/' + team.id + '/messages', { text:'Hello everyone' }, f.admin.accessToken, 'welcome');
+    await page.goto(f.base + '/workspace?floating&sounds');
+    await page.evaluate(() => {
+      document.documentElement.setAttribute('data-zero-theme','next');
+      document.documentElement.setAttribute('data-zero-mode','dark');
+      document.documentElement.style.setProperty('--zero-theme-radius-surface','22px');
+    });
+    await page.locator('.zero-chat-launcher').tap();
+    await page.locator('[data-conversation-id]').filter({ hasText:'Administrators' }).tap();
+    await page.getByRole('button', { name:'Conversation options' }).tap();
+    const settings = page.getByRole('dialog', { name:'Conversation settings' });
+    await settings.getByText(/organization policy/).waitFor();
+    await checkFloatingSettings(settings, { toggleMute:true, variants:true });
+    await page.screenshot({ path:join(evidence,'floating-managed.png'), animations:'disabled' });
+    await page.keyboard.press('Escape');
+    await settings.waitFor({ state:'hidden' });
+    const field = page.getByRole('textbox', { name:'Message', exact:true });
+    await field.tap();
+    await field.fill('A multiline draft\nwith three lines\nabove the keyboard');
+    for (const [height, pan, scale] of [[435,0,1],[402,42,1],[385,20,1.5],[760,0,1]] as const) {
+      const result = await field.evaluate(async (el, values) => {
+        const v = visualViewport!;
+        for (const [property, value] of Object.entries(values)) Object.defineProperty(v, property, { configurable:true, value });
+        v.dispatchEvent(new Event('resize'));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const footer = el.closest('footer')!.getBoundingClientRect(), rect = el.getBoundingClientRect();
+        return { bottom:footer.bottom, scale:v.scale, spacer:el.closest<HTMLElement>('.zero-messaging-main')!.style.getPropertyValue('--zero-messaging-keyboard'),
+          visible:rect.top >= Math.max(footer.top, v.offsetTop) && rect.bottom <= footer.bottom, focused:document.activeElement === el };
+      }, { height, offsetTop:pan, scale });
+      expect(result.visible && result.focused).toBe(true);
+      expect(result.spacer).toBe('');
+      expect(result.scale).toBe(scale);
+      expect(Math.abs(result.bottom - (height + pan))).toBeLessThanOrEqual(2);
+    }
+  } finally { await page.close(); await f.close(); }
+}, 120000);

@@ -9,7 +9,10 @@ import type { MessagingWorkspaceState } from './workspace-state';
 export function useMessagingTranscript(controller: MessagingWorkspaceController, state: MessagingWorkspaceState, readPolicy: 'visible-end' | 'manual') {
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null), end = useRef<HTMLDivElement>(null);
   const scope = useMemo(() => ({ controller, id: state.selectedId }), [controller, state.selectedId]);
-  const position = useRef({ scope, following: true, anchorId: null as string | null, anchorTop: 0, height: 0, content: 0 });
+  const position = useRef({ scope: null as typeof scope | null, following: true, anchorId: null as string | null,
+    anchorTop: 0, height: 0, content: 0, through: 0 });
+  // A lost anchor can leave a short newly admitted view at its end. Require an explicit return to latest.
+  const held = useRef<typeof scope | null>(null);
   const [away, setAway] = useState<{ scope: typeof scope; through: number } | null>(null);
   const [readAttempt, setReadAttempt] = useState(0);
   const following = away?.scope !== scope;
@@ -33,16 +36,24 @@ export function useMessagingTranscript(controller: MessagingWorkspaceController,
   const capture = useCallback(() => {
     if (!viewport?.clientHeight || jump.current) return;
     const snapshot = controller.getSnapshot();
-    if (snapshot.selectedId !== scope.id) return;
-    const nearEnd = !snapshot.hasNewer && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 48;
+    if (!scope.id || snapshot.selectedId !== scope.id || !snapshot.conversation || snapshot.loading) return;
+    const nearEnd = held.current !== scope && !snapshot.hasNewer && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 48;
     const top = viewport.getBoundingClientRect().top;
     const anchor = visibleAnchor(viewport, top);
-    if (position.current.scope !== scope || position.current.following !== nearEnd) {
-      setAway(nearEnd ? null : { scope, through: snapshot.messages.at(-1)?.sequence ?? 0 });
+    const prior = position.current;
+    const returning = prior.scope !== scope ? controller.continuity?.anchor(scope.id) : undefined;
+    const through = prior.scope === scope && !prior.following
+      ? prior.through : returning?.through ?? snapshot.messages.at(-1)?.sequence ?? 0;
+    if (prior.scope !== scope || prior.following !== nearEnd) {
+      setAway(nearEnd ? null : { scope, through });
     }
-    position.current = { scope, following: nearEnd, height: viewport.clientHeight, content: viewport.scrollHeight,
+    position.current = { scope, following: nearEnd, through, height: viewport.clientHeight, content: viewport.scrollHeight,
       anchorId: anchor?.dataset.messageId ?? null,
       anchorTop: anchor ? anchor.getBoundingClientRect().top - top : 0 };
+    if (nearEnd) controller.continuity?.remember(scope.id);
+    else if (anchor?.dataset.messageId) controller.continuity?.remember(scope.id, {
+      id: anchor.dataset.messageId, sequence: Number(anchor.dataset.messageSequence), offset: position.current.anchorTop, through,
+    });
     controller.setFollowing(nearEnd, scope.id);
     if (anchor) controller.observeVisible(Number(anchor.dataset.messageSequence), scope.id);
   }, [viewport, controller, scope]);
@@ -58,14 +69,22 @@ export function useMessagingTranscript(controller: MessagingWorkspaceController,
     if (!viewport?.clientHeight) { interrupt(); return; }
     if (jump.current) return;
     const old = position.current;
-    if (old.scope !== scope || old.following) viewport.scrollTop = viewport.scrollHeight;
-    else if (old.anchorId) {
-      const anchor = [...viewport.querySelectorAll<HTMLElement>('[data-message-id]')].find(element => element.dataset.messageId === old.anchorId);
-      if (anchor) viewport.scrollTop += anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top - old.anchorTop;
+    const returning = old.scope !== scope && scope.id ? controller.continuity?.anchor(scope.id) : undefined;
+    const id = returning?.id ?? (old.scope === scope && !old.following ? old.anchorId : null);
+    if (!id && (old.scope !== scope || old.following)) viewport.scrollTop = viewport.scrollHeight;
+    else if (id) {
+      const anchor = [...viewport.querySelectorAll<HTMLElement>('[data-message-id]')].find(element => element.dataset.messageId === id);
+      if (anchor) {
+        const offset = returning?.offset ?? old.anchorTop;
+        viewport.scrollTop += anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top - offset;
+      } else if (returning && !controller.getSnapshot().loading) {
+        viewport.scrollTop = 0;
+        held.current = scope;
+      }
     }
     capture();
   }, [viewport, scope, capture, interrupt]);
-  useLayoutEffect(restore, [restore, state.messages, state.hasNewer]);
+  useLayoutEffect(restore, [restore, state.messages, state.hasNewer, state.loading]);
   useLayoutEffect(() => {
     const content = end.current?.parentElement;
     if (!viewport || !content) return;
@@ -98,7 +117,7 @@ export function useMessagingTranscript(controller: MessagingWorkspaceController,
     if (panel) return watchComposerViewport(panel);
   }, [viewport, scope]);
   useEffect(() => {
-    if (!viewport || !end.current || !last || readPolicy !== 'visible-end' || state.loading || !state.conversation) return;
+    if (!viewport || !end.current || !last || !following || readPolicy !== 'visible-end' || state.loading || !state.conversation) return;
     if (focusFence.current === null) focusFence.current = document.hasFocus();
     let visible = false, timer: ReturnType<typeof setTimeout> | undefined, focusFrame: number | undefined;
     const onScreen = () => {
@@ -107,7 +126,7 @@ export function useMessagingTranscript(controller: MessagingWorkspaceController,
       const visual = window.visualViewport, top = visual?.offsetTop ?? 0;
       return rect.top >= Math.max(top, root.top) && rect.bottom <= Math.min(top + (visual?.height ?? window.innerHeight), root.bottom);
     };
-    const eligible = () => visible && !jump.current && !state.hasNewer && focusFence.current === true && onScreen() && document.visibilityState === 'visible' && document.hasFocus() && viewport.clientHeight > 0
+    const eligible = () => visible && !jump.current && held.current !== scope && !state.hasNewer && focusFence.current === true && onScreen() && document.visibilityState === 'visible' && document.hasFocus() && viewport.clientHeight > 0
       && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 48;
     const check = () => {
       clearTimeout(timer);
@@ -133,13 +152,14 @@ export function useMessagingTranscript(controller: MessagingWorkspaceController,
       document.removeEventListener('pointerdown', activity); document.removeEventListener('keydown', activity);
       window.removeEventListener('scroll', check, true); window.removeEventListener('resize', check);
       window.visualViewport?.removeEventListener('resize', check); window.visualViewport?.removeEventListener('scroll', check); };
-  }, [viewport, controller, state.selectedId, state.conversation?.unreadCount, state.loading, state.hasNewer, following, last, readPolicy, readAttempt]);
+  }, [viewport, controller, scope, state.selectedId, state.conversation?.unreadCount, state.loading, state.hasNewer, following, last, readPolicy, readAttempt]);
 
   /** Animate within retained history. Rejoin the bounded head only when newer rows are held off-screen. */
   const latest = () => {
     const snapshot = controller.getSnapshot();
     if (!viewport?.clientHeight || !scope.id || snapshot.selectedId !== scope.id || jump.current) return;
     const ticket = jump.current = Symbol();
+    held.current = null;
     controller.setFollowing(true, scope.id);
     if (snapshot.hasNewer) controller.latest(scope.id);
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches

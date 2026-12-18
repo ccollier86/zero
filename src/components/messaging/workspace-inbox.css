@@ -112,7 +112,72 @@
 }
 .zero-inbox-mute > span { margin-inline-end:auto }
 .zero-inbox-mute small { display:block }
+/* Share a leading icon and text gutter across buttons and switches in Conversation settings only. */
+.zero-messaging-settings-title { padding-inline:var(--zero-theme-space-1,.25rem) }
+.zero-messaging-settings-actions {
+  --action-inset:var(--zero-theme-space-2,.5rem);
+  --action-icon:1.125rem;
+  --action-gap:var(--zero-theme-space-3,.75rem);
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:var(--zero-theme-space-1,.25rem);
+}
+.zero-messaging-settings-actions .zero-messaging-read-sharing { padding-inline:0 }
+.zero-messaging-settings-actions > button.zero-messaging-new-group,
+.zero-messaging-settings-actions > .zero-inbox-mute,
+.zero-messaging-settings-actions .zero-messaging-read-sharing > label {
+  display:grid;
+  grid-template-columns:var(--action-icon) minmax(0,1fr) auto;
+  align-items:center;
+  gap:var(--action-gap);
+  height:auto;
+  min-height:max(44px,var(--zero-theme-hit-target-min,0px));
+  padding:var(--action-inset);
+  border-width:0;
+  border-radius:var(--zero-theme-radius-surface,.625rem);
+  text-align:start;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  font-size:var(--zero-type-control-size,.875rem);
+  font-weight:var(--zero-type-control-weight,500);
+  line-height:var(--zero-type-control-leading,1.4);
+  letter-spacing:var(--zero-type-control-tracking,normal);
+}
+.zero-messaging-settings-actions :is(label, .zero-messaging-new-group) > svg {
+  width:var(--action-icon);
+  height:var(--action-icon);
+  justify-self:center;
+}
+.zero-messaging-settings-actions label:has([role=switch]:enabled) { cursor:pointer }
+.zero-messaging-settings-actions :is(.zero-messaging-workspace-hint,.zero-messaging-read-sharing p) {
+  margin:0;
+  padding-inline:calc(var(--action-inset) + var(--action-icon) + var(--action-gap)) var(--action-inset);
+}
+.zero-messaging-settings-actions > .zero-inbox-mute > small {
+  grid-column:2 / -1;
+  color:var(--muted-foreground);
+  font-size:var(--zero-type-caption-size,.75rem);
+}
+.zero-messaging-settings-name,
+.zero-messaging-settings-actions ~ h4 {
+  border-block-start:1px solid var(--border);
+  padding-block-start:var(--zero-theme-space-3,.75rem);
+}
+.zero-messaging-settings-name {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:var(--zero-theme-space-2,.5rem);
+  margin-block-start:var(--zero-theme-space-2,.5rem);
+}
+.zero-messaging-settings-name > label {
+  grid-column:1 / -1;
+  font-size:var(--zero-type-support-size,.8125rem);
+  font-weight:var(--zero-theme-weight-semibold,600);
+}
+.zero-messaging-settings-name > button { height:100% }
 @media(max-width:48rem), (any-pointer:coarse) {
+  .zero-messaging-settings-name :is(input,button) { min-height:max(44px,var(--zero-theme-hit-target-min,0px)) }
   .zero-messaging-conversations .zero-inbox-options {
     inset-block:0; margin-block:auto; inset-inline-end:0;
     min-width:max(44px,var(--zero-theme-hit-target-min,0px)); min-height:max(44px,var(--zero-theme-hit-target-min,0px));

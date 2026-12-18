@@ -1,6 +1,8 @@
 'use client';
 /** Present membership controls and open a separate group from a private conversation. */
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
+// Match the inbox fallback while Zero's icon catalog lacks Archive.
+import { Archive } from 'lucide-react';
 import { WorkspaceReadSharing } from './workspace-read-times';
 import { WorkspaceSearch } from './workspace-search';
 import { Search } from '../animate-ui/icons/search';
@@ -34,6 +36,7 @@ export function WorkspaceManage({ controller, state, shape, peerLabel, connected
   onPanel: (id: string | null) => void;
 }) {
   const contentProps = useChatPopover();
+  const nameId = useId();
   const [panel, setPanel] = useState<'settings' | 'group' | 'search' | 'shared'>('settings');
   const starting = panel === 'group', searching = panel === 'search';
   const conversation = state.conversation!;
@@ -92,27 +95,42 @@ export function WorkspaceManage({ controller, state, shape, peerLabel, connected
           <Button size="icon-sm" variant="ghost" aria-label="Back to conversation settings" onClick={() => setPanel('settings')}><ArrowLeft aria-hidden="true" /></Button>
         </MessagingTooltip>
         <h3>Start a group</h3>
-      </div> : <h3>Conversation settings</h3>}
+      </div> : <h3 className="zero-messaging-settings-title">Conversation settings</h3>}
       {sharing ? <WorkspaceShared controller={controller} state={state} onBack={() => setPanel('settings')} />
         : searching ? <WorkspaceSearch controller={controller} state={state} onBack={() => setPanel('settings')} /> : <PopoverViewport className="zero-messaging-start-body" style={{ maxHeight: 'min(36rem, calc(var(--radix-popover-content-available-height, 100dvh) - 4rem))' }}>
       {starting && peer ? <WorkspacePeerStart controller={controller} state={state} shape={shape} onStarted={() => setOpen(false)}
         direct={{ id: conversation.id, peerId: peer.id, name: peerLabel ?? state.people[peer.id]?.name ?? peer.name ?? 'your contact' }} /> : <>
-      <Button type="button" className="zero-messaging-new-group" variant="ghost" onClick={() => setPanel('search')}>
-        <Search aria-hidden="true" />Search messages
-      </Button>
-      {connected && <WorkspaceMute controller={controller} conversationId={conversation.id} />}
-      {state.capabilities?.sharedItems && <Button type="button" className="zero-messaging-new-group" variant="ghost" onClick={() => setPanel('shared')}>
-        <Paperclip aria-hidden="true" />Shared items
-      </Button>}
-      {peer && <Button type="button" className="zero-messaging-new-group" variant="secondary" disabled={busy} onClick={() => setPanel('group')}>
-        <Users aria-hidden="true" />Start a group
-      </Button>}
-      {open && conversation.kind === 'direct' && state.live === 'connected' && state.capabilities?.readSharing &&
-        <WorkspaceReadSharing key={conversation.revision} controller={controller} conversationId={conversation.id} revision={conversation.revision} />}
-      {configured && <p className="zero-messaging-workspace-hint">Membership and name are managed by organization policy.</p>}
-      {owner && !configured && <><Input aria-label="Conversation name" value={title} maxLength={200} disabled={busy} onChange={event => setEdit({ id: conversation.id, value: event.target.value })} />
-        <Button size="sm" variant="outline" disabled={busy || title === conversation.title} onClick={() => { void controller.manage('rename', title).then(() => { if (controller.current() && !controller.getSnapshot().command) setEdit(null); }); }}>Save conversation name</Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={event => { void destructive('archive', undefined, conversation.archived ? 'Restore conversation' : 'Archive conversation', event.currentTarget); }}>{conversation.archived ? 'Restore conversation' : 'Archive conversation'}</Button></>}
+      <div className="zero-messaging-settings-actions">
+        <Button type="button" className="zero-messaging-new-group" variant="ghost" onClick={() => setPanel('search')}>
+          <Search aria-hidden="true" /><span>Search messages</span>
+        </Button>
+        {connected && <WorkspaceMute controller={controller} conversationId={conversation.id} />}
+        {state.capabilities?.sharedItems && <Button type="button" className="zero-messaging-new-group" variant="ghost" onClick={() => setPanel('shared')}>
+          <Paperclip aria-hidden="true" /><span>Shared items</span>
+        </Button>}
+        {peer && <Button type="button" className="zero-messaging-new-group" variant="secondary" disabled={busy} onClick={() => setPanel('group')}>
+          <Users aria-hidden="true" /><span>Start a group</span>
+        </Button>}
+        {open && conversation.kind === 'direct' && state.live === 'connected' && state.capabilities?.readSharing &&
+          <WorkspaceReadSharing key={conversation.revision} controller={controller} conversationId={conversation.id} revision={conversation.revision} />}
+        {configured && <p className="zero-messaging-workspace-hint">Membership and name are managed by organization policy.</p>}
+        {owner && !configured && <>
+          <div className="zero-messaging-settings-name">
+            <label htmlFor={nameId}>Conversation name</label>
+            <Input id={nameId} value={title} placeholder={peerLabel} maxLength={200} disabled={busy}
+              onChange={event => setEdit({ id: conversation.id, value: event.target.value })} />
+            <Button type="button" size="sm" variant="outline" aria-label="Save conversation name"
+              disabled={busy || title === conversation.title} onClick={() => { void controller.manage('rename', title).then(() => {
+                if (controller.current() && !controller.getSnapshot().command) setEdit(null);
+              }); }}>Save</Button>
+          </div>
+          <Button type="button" className="zero-messaging-new-group" variant="ghost" disabled={busy}
+            onClick={event => { void destructive('archive', undefined, conversation.archived ? 'Restore conversation' : 'Archive conversation', event.currentTarget); }}>
+            {conversation.archived ? <ArrowLeft aria-hidden="true" /> : <Archive aria-hidden="true" />}
+            <span>{conversation.archived ? 'Restore conversation' : 'Archive conversation'}</span>
+          </Button>
+        </>}
+      </div>
       {staff && <div className="zero-messaging-start-section"><Button size="sm" variant="outline" disabled={busy || conversation.archived || conversation.owner === 'human' && conversation.ownerId === controller.userId} onClick={event => { void takeover(event.currentTarget); }}>Take ownership</Button>
         {conversation.owner === 'human' && conversation.ownerId === controller.userId && <Button size="sm" variant="ghost" disabled={busy} onClick={event => { void destructive('archive', undefined, conversation.archived ? 'Reopen support request' : 'Resolve support request', event.currentTarget); }}>{conversation.archived ? 'Reopen support request' : 'Resolve support request'}</Button>}
         <Button size="sm" variant="ghost" disabled={busy || conversation.archived || conversation.owner !== 'human' || conversation.ownerId !== controller.userId} onClick={() => { void controller.manage('hand-back', 'triage'); }}>Return to triage</Button>

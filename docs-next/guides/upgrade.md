@@ -8,7 +8,7 @@ visibility: internal
 system: cross-system
 feature: upgrade
 maturity: supported
-applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1", "2.17.0"]
+applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1", "2.17.0", "2.18.0"]
 modes: [single, multi, simple-RBAC, advanced-RBAC, single-topology, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -26,6 +26,26 @@ reviewed_against:
 An installed package update and an application migration are different
 operations. The normal updater does not rewrite app source, move data, change
 secrets or migrate tenants.
+
+## Zero 2.18.0 floating chat
+
+1. Save and test the usual backup. Use `zero-update . --dry-run` and
+   `zero-update . --check` in a clean app checkout. Verify the selected
+   source commit and archive checksum. The private messaging schema stays
+   at 017 for a 2.17.0 installation. Earlier installations still need the
+   [retained chat data rollout](../backend/messaging/configuration.md#rollout-for-retained-chat-data).
+2. Upgrade the server before the matching browser bundle and styles.
+   Sign in and verify the [summary capability](../backend/messaging/configuration.md#floating-inbox)
+   with a normal member and an account with restricted access. Older clients
+   keep their existing query shape. Older servers omit counts and filters.
+3. The existing workspace gets the settings fixes automatically. To add
+   [floating chat](../frontend/messaging/workspace.md#floating-chat), mount
+   one persistent host and replace any standalone workspace on the route
+   with its outlet. Check dirty-form navigation, background alerts, keyboard
+   fit, access loss, sign-out and a real reconnect before rollout.
+4. To turn the feature off, revert to the existing page-only workspace.
+   Give people a chance to finish pending sends and save drafts before
+   removing the host. A client rollback to 2.17.0 needs no schema reversal.
 
 ## Zero 2.17.0 chat inbox
 

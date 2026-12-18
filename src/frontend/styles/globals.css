@@ -14,6 +14,7 @@
 @import "../../components/messaging/workspace-jump.css";
 @import "../../components/messaging/workspace-media.css";
 @import "../../components/messaging/workspace-search.css";
+@import "../../components/messaging/floating-chat.css";
 @import "./code-block-tokens.css";
 @import "../../components/code-block/code-block.styles.css";
 @import "../../components/avatar-group/avatar-group.styles.css";

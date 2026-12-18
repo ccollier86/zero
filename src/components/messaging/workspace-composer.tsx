@@ -1,6 +1,6 @@
 'use client';
 /** Adapt public and staff drafts to the composer without sharing activity or private uploads. */
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import { useClientMaybe } from '../../frontend/client/client-context';
 import type { InternalClient } from '../../frontend/client/sdk';
 import { useMessagingTyping } from './use-messaging-typing';
@@ -44,6 +44,16 @@ function NativeComposer(props: Props) {
 }
 /** Bind commands to the current conversation and visibility, even if a picker returns late. */
 function ComposerBody({ controller, state, visibility, disabled, active, typing, participantFor }: Props & { typing?: Pick<MessagingWorkspaceTyping, 'onTextChange' | 'clearTyping' | 'onCompositionStart' | 'onCompositionEnd'> }) {
+  const owner = controller.continuity, id = state.conversation?.id;
+  const self = owner && state.conversation?.participants.find(member => member.id === controller.userId);
+  const admission = id && self ? JSON.stringify([id, self.joinedAt, self.role]) : undefined;
+  const voiceSlot = owner && id && admission ? { owner, id, key: admission + visibility, visibility } : undefined;
+  useLayoutEffect(() => {
+    if (!owner || !id) return;
+    const allowed = admission ? [admission + 'conversation'] : [];
+    if (admission && self?.role === 'staff') allowed.push(admission + 'staff');
+    owner.keepVoices(id, allowed);
+  }, [owner, id, admission, self?.role]);
   const pending = state.draft.phase === 'sending' || state.draft.phase === 'unknown';
   const safe = (work: Promise<unknown>) => { void work.catch(() => {}); };
   const { text, mentions } = state.draft;
@@ -69,7 +79,7 @@ function ComposerBody({ controller, state, visibility, disabled, active, typing,
       <Button size="sm" variant="ghost" onClick={() => safe(controller.send(true, visibility, state.selectedId))}>Retry same message</Button></div>}
     {state.uploads.some(file => file.state === 'failed') && <div className="zero-messaging-workspace-tools">{state.uploads.filter(file => file.state === 'failed').map(file =>
       <Button key={file.id} size="xs" variant="outline" disabled={pending} onClick={() => safe(controller.retryFile(file.id))}>Retry {file.name}</Button>)}</div>}
-    <VoiceComposer composer={composer} active={active} maxBytes={state.capabilities?.maxUploadBytes ?? 0}
+    <VoiceComposer composer={composer} slot={voiceSlot} active={active} maxBytes={state.capabilities?.maxUploadBytes ?? 0}
       stage={file => {
         const before = controller.getSnapshot().uploads.length;
         controller.addFiles([file], visibility, state.selectedId);

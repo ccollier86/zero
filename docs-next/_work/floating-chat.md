@@ -9,7 +9,7 @@ visibility: internal
 
 # Answer messages without leaving the current task
 
-**Proposed extension to Zero 2.17.0.** A signed-in person working elsewhere
+**Zero 2.18.0 implementation record.** A signed-in person working elsewhere
 in an app can open Messages, answer a chat and return to the same field or
 document. The app can offer this experience without a Messages route. Apps
 that keep the current workspace alone see no change.
@@ -20,7 +20,35 @@ product references establish the interaction. Use Zero's own icons, controls,
 identity rules and theme. Use synthetic accounts for internal visual checks.
 No owner screenshot review is part of the workflow.
 
-## First fix the existing settings menu
+## Source and verification
+
+Use the [integration examples](../frontend/messaging/workspace.md#floating-chat)
+and [upgrade instructions](../guides/upgrade.md#zero-2180-floating-chat)
+for adoption. The original requirements below describe the intended checks.
+
+The implementation shares one controller across the floating window,
+managed phone dialog and optional route. The summary carries up to eight
+requested shortcuts and a capped unread count. Archived, admitted IDs
+preserve a reviewed voice clip without retaining an active shortcut.
+The private realm stays at migration 017. The existing app controls
+navigation and whether messaging, presence, calls and sounds are enabled.
+
+- [Workspace browser tests](../../src/components/messaging/messaging-workspace.browser.test.ts)
+  cover real providers, a synthetic native service, narrow and landscape
+  layouts, keyboard overlap, focus, dirty form state, an off-page unread,
+  nine minimized chats, revocation and a lost send acknowledgment.
+- [Voice and reading position](../../src/components/messaging/floating-continuity-check.ts)
+  exercise a synthetic microphone and a restore beyond the latest page.
+  [Settings checks](../../src/components/messaging/floating-settings-check.ts)
+  compare artwork and label coordinates within one CSS pixel, including the
+  managed Administrators example, an ordinary group and direct chat.
+- [Native summary tests](../../src/messaging/inbox.integration.test.ts)
+  exercise blocks, archive and live changes. File-backed realm tests cover
+  cursor filtering and count saturation. Treat real device keyboards in
+  iOS and Android browsers and installed apps as pending device checks.
+  Chromium viewport simulation does not verify physical keyboards.
+
+## Original settings requirement
 
 **float-settings** applies to the full workspace, inbox settings and compact
 conversation wherever the same actions appear. It can ship independently.
@@ -56,7 +84,7 @@ panel once available.
 
 ## What the person sees
 
-The proposed default is **one open chat and up to eight minimized shortcuts**
+The default is **one open chat and up to eight minimized shortcuts**
 per signed-in shell. This preserves the workspace's single active transcript
 and avoids starting a live conversation for every avatar.
 
@@ -124,8 +152,7 @@ and avoids starting a live conversation for every avatar.
 
 ### 1. One shell owner
 
-Proposed public names are illustrative. Export the chosen components through
-the existing messaging facades only after the installed package checks pass.
+Use the public messaging facade for the components below.
 
 - A persistent `MessagingHost` under the existing authenticated AppProvider
   owns one `useMessagingWorkspace` call. In the simplest app it renders
@@ -257,9 +284,9 @@ guides. Qualify release and app adoption separately.
 
 ## Planning record
 
-This plan follows the committed [Pilot continuity feature](../../pilot/features/chat-continuity.md)
-and [chat research](../../pilot/research/chat-foundations.md). The Pilot
-`floating-chat` feature draft covers the first seven requirements. The
-settings alignment request arrived during review and is recorded here
-as an additional requirement. The repository plan does not grant Pilot
-approval or claim an implementation, package or deployment.
+This work follows the committed [Pilot continuity feature](../../pilot/features/chat-continuity.md)
+and [chat research](../../pilot/research/chat-foundations.md). Pilot tracks the
+`floating-chat` feature, work item B-floating-chat and its test references.
+The settings alignment request is an additional acceptance requirement
+from the owner. The owner opted out of screenshot approval. Release and
+consumer deployment are separate operations.

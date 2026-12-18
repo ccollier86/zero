@@ -1,0 +1,195 @@
+/* The dock participates in the app theme. Only actual controls intercept the host page. */
+[data-slot=messaging-page] { block-size:100%; min-block-size:0; min-inline-size:0; flex:1 }
+.zero-floating-messages {
+  --chat-size:max(3.5rem, var(--zero-theme-hit-target-min, 44px));
+  --chat-head:max(3rem, var(--zero-theme-hit-target-min, 44px));
+  --chat-gap:var(--zero-theme-space-3, .75rem);
+  --chat-floor:calc(env(safe-area-inset-bottom, 0px) + var(--zero-chat-offset, 0px) + var(--zero-theme-space-4, 1rem));
+  --chat-side:env(safe-area-inset-right, 0px);
+  --chat-room:calc(100dvh - var(--chat-floor) - env(safe-area-inset-top, 0px) - 1rem);
+  position:fixed;
+  inset-inline-end:calc(var(--chat-side) + var(--zero-theme-space-4, 1rem));
+  inset-block-end:var(--chat-floor);
+  z-index:var(--zero-chat-layer, 40);
+}
+.zero-floating-messages:dir(rtl) { --chat-side:env(safe-area-inset-left, 0px) }
+.zero-floating-messages button.zero-chat-launcher,
+.zero-floating-messages button.zero-head-photo {
+  position:relative;
+  display:flex;
+  padding:0;
+  border-radius:var(--zero-theme-radius-pill, 999px);
+  box-shadow:var(--shadow-lg);
+  touch-action:manipulation;
+  overflow:visible;
+}
+.zero-floating-messages button.zero-chat-launcher { width:var(--chat-size); height:var(--chat-size) }
+.zero-chat-launcher svg { min-width:1.5rem; min-height:1.5rem }
+.zero-chat-count, .zero-head-dot {
+  position:absolute;
+  inset-block-start:-.125rem;
+  inset-inline-end:-.125rem;
+  border-radius:var(--zero-theme-radius-pill, 999px);
+  background:var(--destructive);
+  color:var(--destructive-foreground, var(--primary-foreground));
+  box-shadow:0 0 0 2px var(--background);
+  pointer-events:none;
+}
+.zero-chat-count {
+  display:grid;
+  place-items:center;
+  min-width:1.375rem;
+  min-height:1.375rem;
+  padding-inline:.3rem;
+  font-size:var(--zero-type-caption-size, .75rem);
+  font-weight:var(--zero-theme-font-weight-semibold, 600);
+  line-height:1.2;
+}
+.zero-head-dot { width:.75rem; height:.75rem; inset-block-start:.125rem; inset-inline-end:.125rem; background:var(--primary) }
+.zero-chat-heads {
+  display:flex;
+  flex-direction:column-reverse;
+  position:absolute;
+  inset-block-end:calc(100% + var(--chat-gap));
+  inset-inline-end:calc((var(--chat-size) - var(--chat-head)) / 2);
+  gap:var(--chat-gap);
+  width:var(--chat-head);
+  height:max(0px, calc(var(--chat-room) - var(--chat-size) - var(--chat-gap)));
+  pointer-events:none;
+}
+.zero-chat-heads > * { pointer-events:auto; flex:none }
+.zero-chat-head { position:relative }
+.zero-floating-messages button.zero-head-photo {
+  --zero-messaging-avatar-size:var(--chat-head);
+  width:var(--chat-head);
+  height:var(--chat-head);
+  outline-offset:3px;
+  background:var(--popover);
+}
+.zero-chat-head .zero-head-close {
+  position:absolute;
+  inset-block-start:-.5rem;
+  inset-inline-start:-.5rem;
+  min-height:1.5rem;
+  min-width:1.5rem;
+  border:1px solid var(--border);
+  border-radius:var(--zero-theme-radius-pill, 999px);
+}
+.zero-chat-head:not(:hover,:focus-within) .zero-head-close { opacity:0; pointer-events:none }
+@media (hover:none) { .zero-chat-head .zero-head-close:not(:focus-visible) { display:none } }
+.zero-head-overflow, .zero-floating-options {
+  display:flex;
+  flex-direction:column;
+  padding:var(--zero-theme-space-1, .25rem);
+  overflow:auto;
+  max-height:min(70dvh,var(--radix-popover-content-available-height,70dvh));
+  max-width:calc(100vw - 1.5rem);
+}
+.zero-head-overflow > div { display:flex; align-items:center }
+.zero-head-overflow button:first-child, .zero-floating-options button[data-size] {
+  flex:1;
+  min-width:0;
+  justify-content:flex-start;
+  padding-inline:var(--zero-theme-space-3, .75rem);
+  min-height:max(44px,var(--zero-theme-hit-target-min, 0px));
+}
+.zero-floating-options button[data-size] { width:100%; flex:none }
+.zero-head-overflow button:first-child { position:relative; --zero-messaging-avatar-size:2rem }
+.zero-head-overflow button span[dir] { overflow:hidden; text-overflow:ellipsis }
+.zero-chat-window, [role=dialog].zero-floating-inbox {
+  color:var(--foreground);
+  background:var(--popover);
+  border-radius:var(--zero-theme-radius-surface, var(--radius-xl, 1rem));
+  box-shadow:var(--shadow-xl, var(--shadow-lg));
+  border:1px solid var(--border);
+  padding:0;
+  overflow:hidden;
+}
+.zero-chat-window {
+  position:absolute;
+  inset-block-end:0;
+  inset-inline-end:calc(100% + var(--chat-gap));
+  width:min(25rem, calc(100vw - 2rem - var(--chat-size) - var(--chat-gap) - var(--chat-side)));
+  height:min(37.5rem, var(--chat-room));
+  transform-origin:bottom;
+}
+[role=dialog].zero-floating-inbox {
+  width:min(22.5rem, calc(100vw - 1.5rem));
+  height:min(37.5rem, var(--radix-popover-content-available-height, calc(100dvh - 6rem)));
+}
+.zero-chat-panel { height:100%; min-height:0; outline:none; display:flex; flex-direction:column }
+.zero-chat-panel > .zero-messaging-layout { border:0; border-radius:0 }
+.zero-chat-panel > .zero-floating-single { grid-template-columns:minmax(0,1fr) }
+.zero-floating-single[data-mobile-view=list] > .zero-messaging-main,
+.zero-floating-single[data-mobile-view=conversation] > .zero-messaging-sidebar { display:none }
+.zero-floating-single > .zero-messaging-sidebar { border:0 }
+.zero-floating-single .zero-messaging-back { display:inline-flex!important }
+.zero-chat-window-tools, .zero-inbox-filters {
+  display:flex;
+  align-items:center;
+  gap:var(--zero-theme-space-1, .25rem);
+}
+.zero-chat-window-tools { margin-inline-start:auto; gap:0 }
+.zero-chat-window-tools button, .zero-inbox-filters button { border-radius:var(--zero-theme-radius-pill, 999px) }
+.zero-inbox-filters { padding:0 var(--zero-theme-space-3, .75rem) var(--zero-theme-space-2, .5rem); flex-wrap:wrap }
+.zero-inbox-filters button[aria-pressed=true] { background:var(--accent); color:var(--accent-foreground) }
+.zero-floating-modal .zero-modal__top {
+  position:absolute;
+  clip-path:inset(50%);
+  width:1px;
+  height:1px;
+  visibility:hidden;
+}
+.zero-floating-modal .zero-modal__title { visibility:visible }
+.zero-floating-modal .zero-modal__body { padding:0; overflow:hidden }
+@media (max-width:767px), (max-height:28rem) {
+  .zero-modal-layer:has(.zero-floating-modal) { padding:0 }
+  .zero-modal.zero-floating-modal {
+    border-radius:0;
+    border:none;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .zero-inbox-filters button { min-height:max(44px,var(--zero-theme-hit-target-min, 0px)) }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .zero-chat-window { animation:zero-open-chat var(--zero-theme-duration-fast, 150ms) var(--zero-theme-ease-out, ease-out) }
+  @keyframes zero-open-chat { from { opacity:0; transform:translateY(.5rem) } }
+}
+@media (forced-colors:active) {
+  .zero-head-dot, .zero-chat-count, .zero-inbox-filters button[aria-pressed=true] { outline:2px solid Highlight }
+}
+/* Let identity use the first row and keep actions together when the combined toolbar is too wide. */
+@container conversation (max-width: 29rem) {
+  .zero-chat-panel .zero-messaging-header:has(.zero-messaging-header-actions > :nth-child(2)) {
+    display:grid;
+    grid-template-columns:auto auto minmax(0,1fr) auto;
+    row-gap:0;
+    padding-block:.25rem;
+  }
+  .zero-chat-panel .zero-messaging-conversation-header:has(.zero-messaging-header-actions > :nth-child(2)) { display:contents }
+  .zero-chat-panel .zero-messaging-header-actions:has(> :nth-child(2)) {
+    display:flex;
+    grid-row:2;
+    grid-column:1 / -1;
+    justify-content:flex-end;
+    flex-wrap:wrap;
+    flex-basis:auto;
+    padding-inline:var(--zero-theme-space-1, .25rem);
+  }
+  .zero-chat-panel .zero-messaging-header:has(.zero-chat-window-tools) .zero-messaging-presence-label { display:none }
+  .zero-chat-panel .zero-messaging-header:has(.zero-chat-window-tools) .zero-messaging-header-identity { min-width:0; padding:0 }
+  .zero-chat-panel .zero-messaging-header .zero-messaging-conversation-header:has(.zero-messaging-call-button) h2 {
+    display:block;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+  }
+  .zero-chat-panel .zero-messaging-header-actions .zero-messaging-call-status {
+    order:-1;
+    flex:1 1 7rem;
+    text-align:start;
+  }
+}
+@media (hover:hover) and (pointer:fine) {
+  .zero-chat-window .zero-messaging-header button { min-width:max(2rem,var(--zero-theme-hit-target-min,0px)); min-height:max(2rem,var(--zero-theme-hit-target-min,0px)) }
+}

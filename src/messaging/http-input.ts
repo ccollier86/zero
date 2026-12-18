@@ -15,7 +15,7 @@ export async function readMessagingBody(request: Request): Promise<unknown> {
 export function readMessagingQuery(request: Request, allowed: readonly string[]): Record<string, string | number | boolean> {
   const params = new URL(request.url).searchParams, result: Record<string, string | number | boolean> = {};
   for (const [key, value] of params) {
-    if (!allowed.includes(key) || params.getAll(key).length !== 1 || value.length > 512) throw invalid();
+    if (!allowed.includes(key) || params.getAll(key).length !== 1 || value.length > (key === 'ids' ? 8 * 200 + 7 : 512)) throw invalid();
     if (['before', 'limit'].includes(key) || key === 'after' && allowed.includes('before')) { if (!/^\d{1,16}$/.test(value)) throw invalid(); result[key] = Number(value); }
     else if (key === 'archived') { if (!['true', 'false'].includes(value)) throw invalid(); result[key] = value === 'true'; }
     else result[key] = value;

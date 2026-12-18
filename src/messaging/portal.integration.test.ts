@@ -17,6 +17,10 @@ test('portal members cannot discover/add peers and reach the owner through their
     expect((await member.messaging.capabilities()).reuseMatchingGroup).toBeUndefined();
     expect((await member.messaging.capabilities()).reuseMatchingDirect).toBeUndefined();
     expect((await member.messaging.capabilities()).sharedItems).toBeUndefined();
+    expect((await member.messaging.capabilities()).floatingInbox).toBeUndefined();
+    await expect(member.messaging.inboxSummary!([])).rejects.toMatchObject({ status: 403 });
+    expect((await member.request('/api/messaging/inbox-summary/live')).status).toBe(403);
+    await expect(member.messaging.conversations.list({ filter: 'unread' })).rejects.toMatchObject({ status: 403 });
     await expect(member.messaging.directory()).rejects.toMatchObject({ status: 403 });
     await expect(member.messaging.contacts.list()).rejects.toMatchObject({ status: 403 });
     await expect(member.messaging.contacts.request(owner.id, { requestId: 'portal-contact' })).rejects.toMatchObject({ status: 403 });

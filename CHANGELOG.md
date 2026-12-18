@@ -2,6 +2,19 @@
 
 All notable Zero Platform changes are tracked here.
 
+## 2.18.0 - 2026-12-18
+
+- Add an opt-in [floating inbox](docs-next/frontend/messaging/workspace.md#floating-chat)
+  with private unread counts, filters and up to eight minimized chats.
+  Restore a chat without leaving a form. Share one workspace with an optional
+  Messages page. A phone uses a full-screen Zero dialog.
+- Keep draft text, staged files, pending sends, reviewed clips and reading
+  positions in the current signed-in host. Minimize to stop capture. Keep
+  read acknowledgment and alerts tied to the visible conversation.
+- Align settings icons, labels, switches and the conversation name action.
+  Use the [server-first upgrade](docs-next/guides/upgrade.md#zero-2180-floating-chat).
+  There is no schema change from 2.17.0.
+
 ## 2.17.0 - 2026-12-18
 
 - Scroll through [recent chats and People](docs-next/frontend/messaging/workspace.md#browse-the-inbox).

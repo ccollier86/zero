@@ -145,9 +145,7 @@ export function WorkspacePeerStart({ controller, state, shape, direct, onStarted
       {!direct && state.capabilities?.support && <div className="zero-messaging-start-section"><h4>Support</h4>
         <WorkspaceSupportStart controller={controller} state={state} onStarted={onStarted} />
       </div>}
-      {!direct && contacts.filter(row => row.state === 'pending' && row.direction === 'incoming').map(row => <div key={row.id} className="zero-messaging-start-section"><span>{row.name ?? 'Contact request'}</span><div>
-        <Button size="xs" variant="outline" disabled={locked} onClick={() => { void controller.respondContact(row.userId, row.revision, true); }}>Accept {row.name ?? 'contact'}</Button>
-        <Button size="xs" variant="ghost" disabled={locked} onClick={() => { void controller.respondContact(row.userId, row.revision, false); }}>Decline {row.name ?? 'contact'}</Button></div></div>)}
+      {!direct && <IncomingContacts controller={controller} contacts={contacts} locked={locked} />}
       {(contactAfter || contactCursor) && <div className="zero-messaging-workspace-tools"><Button size="xs" variant="ghost" disabled={!contactAfter || contactLoading} onClick={() => setContactAfter(undefined)}>First contact page</Button>
         <Button size="xs" variant="ghost" disabled={!contactCursor || contactLoading} onClick={() => setContactAfter(contactCursor!)}>More contacts</Button></div>}
       {showAssistants && botError && <p role="status" className="zero-messaging-workspace-hint">Assistants could not be loaded. Close and reopen to retry.</p>}
@@ -155,4 +153,13 @@ export function WorkspacePeerStart({ controller, state, shape, direct, onStarted
       {(error || state.command?.error) && <p role="alert" className="zero-messaging-workspace-notice">{error ?? state.command?.error}</p>}
       {state.command?.phase === 'unknown' && <div className="zero-messaging-workspace-tools"><Button size="xs" onClick={() => { void controller.checkCommand(); }}>Check change</Button><Button size="xs" variant="outline" onClick={() => { void controller.retryCommand(); }}>Retry same change</Button></div>}
   </>;
+}
+
+/** Respond through the same guarded command in the inbox and the full contacts flow. */
+export function IncomingContacts({ contacts, controller, locked }: {
+  contacts: readonly MessagingContact[]; controller: MessagingWorkspaceController; locked: boolean;
+}) {
+  return <>{contacts.filter(row => row.state === 'pending' && row.direction === 'incoming').map(row => <div key={row.id} className="zero-messaging-start-section"><span>{row.name ?? 'Contact request'}</span><div>
+        <Button size="xs" variant="outline" disabled={locked} onClick={() => { void controller.respondContact(row.userId, row.revision, true); }}>Accept {row.name ?? 'contact'}</Button>
+        <Button size="xs" variant="ghost" disabled={locked} onClick={() => { void controller.respondContact(row.userId, row.revision, false); }}>Decline {row.name ?? 'contact'}</Button></div></div>)}</>;
 }

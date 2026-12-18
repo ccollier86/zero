@@ -43,6 +43,7 @@
 
 - [conversation](../features/conversation.md)
 - [chat-continuity](../features/chat-continuity.md)
+- [floating-chat](../features/floating-chat.md)
 - [timeline](../ui/views/timeline.md)
 
 ## Review

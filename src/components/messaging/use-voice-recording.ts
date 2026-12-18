@@ -1,6 +1,7 @@
 'use client';
 /** Capture only a local voice note. The composer owns review, attachment admission and upload. */
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { WorkspaceContinuity } from './workspace-continuity';
 import type { MESSAGING_ATTACHMENT_MIMES } from '../../messaging/attachment-contracts';
 
 export const VOICE_MAX_SECONDS = 300;
@@ -188,37 +189,94 @@ export class VoiceRecordingSession {
   }
 }
 
-/** Bind a single capture to the current composer's enabled lifetime and byte limit. */
-export function useVoiceRecording({ enabled, maxBytes, onRecorded }: {
-  enabled: boolean; maxBytes: number; onRecorded: (file: File) => void;
+export interface VoiceSlot {
+  readonly owner: WorkspaceContinuity;
+  readonly id: string;
+  readonly key: string;
+  readonly visibility: 'conversation' | 'staff';
+}
+type Review = VoiceState & { readonly file?: File };
+
+/** One local attempt may finish encoding after a host transition. It never owns upload or send. */
+export class VoiceDraft {
+  private state: Review = IDLE;
+  private session?: VoiceRecordingSession;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(private readonly slot?: VoiceSlot) {}
+
+  /** React can subscribe again while the previous recorder flushes on a different surface. */
+  subscribe = (notify: () => void) => {
+    this.listeners.add(notify);
+    return () => { this.listeners.delete(notify); };
+  };
+  snapshot = () => this.state;
+
+  /** Publish only into this draft's original slot. */
+  private update(value: Review) {
+    this.state = value;
+    if (value.phase === 'idle' && !value.file) this.slot?.owner.release(this.slot.key, this);
+    for (const notify of this.listeners) notify();
+  }
+
+  /** Reserve the destination before opening the microphone, never after recording. */
+  start(mimeType: string, maxBytes: number, browser: typeof window = window) {
+    if (this.session || this.state.file) return;
+    const { slot } = this;
+    const reserved = slot ? slot.owner.retain(slot, this, maxBytes) : maxBytes;
+    if (!reserved) {
+      this.update({ ...IDLE, error: 'Finish or delete an existing voice note or attachment to free space.' });
+      return;
+    }
+    const session = new VoiceRecordingSession(reserved, (state, file) => {
+      if (this.session !== session) return;
+      if (slot && slot.owner.voice(slot.key) !== this) return this.discard();
+      if (state.phase === 'idle') this.session = undefined;
+      this.update(file ? { ...state, file } : state);
+    }, browser);
+    this.session = session;
+    return session.start(mimeType);
+  }
+
+  /** Stop device access on host transition, preserving only a completed or finishing clip. */
+  detach() {
+    if (!this.slot || this.state.phase === 'requesting') this.discard();
+    else this.session?.stop();
+  }
+
+  /** User-initiated stop retains a local preview. */
+  stop = () => { this.session?.stop(); };
+
+  /** Retire an attempt and every late encoder event before making this slot reusable. */
+  discard = () => {
+    this.session?.dispose();
+    this.session = undefined;
+    this.update(IDLE);
+  };
+}
+
+/** A floating workspace retains a review per authorized lane. Standalone composers stay mount-local. */
+export function useVoiceRecording({ enabled, maxBytes, slot }: {
+  enabled: boolean; maxBytes: number; slot?: VoiceSlot;
 }) {
-  const [state, setState] = useState(IDLE), [available, setAvailable] = useState(false);
-  const session = useRef<VoiceRecordingSession | null>(null);
+  const { owner, key, id, visibility } = slot ?? {};
+  const draft = useMemo(() => owner && key && id && visibility
+    ? owner.voice(key) ?? new VoiceDraft({ owner, key, id, visibility })
+    : new VoiceDraft(), [owner, key, id, visibility]);
+  const state = useSyncExternalStore(draft.subscribe, draft.snapshot, draft.snapshot);
+  const [available, setAvailable] = useState(false);
   const config = useRef<{ mimeType: string; maxBytes: number } | null>(null);
-  const recorded = useRef(onRecorded);
-  useLayoutEffect(() => { recorded.current = onRecorded; }, [onRecorded]);
   useLayoutEffect(() => {
     const mimeType = recordingFormat();
     setAvailable(!!mimeType);
-    setState(IDLE);
     if (enabled && mimeType && Number.isSafeInteger(maxBytes) && maxBytes > 0) config.current = { mimeType, maxBytes };
-    return () => { config.current = null; session.current?.dispose(); session.current = null; };
-  }, [enabled, maxBytes]);
+    return () => { config.current = null; draft.detach(); };
+  }, [enabled, maxBytes, draft]);
   return {
     ...state, available,
     /** Request a microphone only on explicit activation. */
-    start() {
-      if (!config.current || session.current) return;
-      session.current = new VoiceRecordingSession(config.current.maxBytes, (next, file) => {
-        if (next.phase === 'idle') session.current = null;
-        setState(next);
-        if (file) recorded.current(file);
-      });
-      void session.current.start(config.current.mimeType);
-    },
-    /** Finish the local draft without attaching it. */
-    stop() { session.current?.stop(); },
-    /** Throw away partial bytes and release any permission request that resolves later. */
-    discard() { session.current?.dispose(); session.current = null; setState(IDLE); },
+    start() { if (config.current) void draft.start(config.current.mimeType, config.current.maxBytes); },
+    stop: draft.stop,
+    discard: draft.discard,
   };
 }

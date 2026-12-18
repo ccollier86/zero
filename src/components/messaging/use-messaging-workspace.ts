@@ -14,12 +14,14 @@ export interface UseMessagingWorkspaceOptions {
   source?: MessagingClient; scopeKey?: string; userId?: string; maxMessages?: number;
   /** Default true under Zero's router; a custom host can own its own leave admission. */
   guardNavigation?: boolean;
+  /** Retain reading positions and reviewed voice clips within one mounted scope. */
+  continuity?: boolean;
 }
 const EMPTY = Object.freeze(initialMessagingWorkspaceState()), getEmpty = () => EMPTY, noSubscribe = () => () => {};
 export function useMessagingWorkspace(options: UseMessagingWorkspaceOptions = {}) {
   const client = useClientMaybe() as InternalClient | null, boundary = useAuthorizationScopeBoundary(client);
   const source = options.source ?? client?.messaging, userId = options.userId ?? client?.user?.userId ?? '';
-  const key = JSON.stringify([boundary.key, options.scopeKey ?? null, userId, options.maxMessages ?? 500]);
+  const key = JSON.stringify([boundary.key, options.scopeKey ?? null, userId, options.maxMessages ?? 500, !!options.continuity]);
   const latest = useRef({ key, source }); latest.current = { key, source };
   if (typeof window !== 'undefined' && (!source || !client?.auth && (!options.source || !options.scopeKey || !options.userId))) {
     throw new Error('MessagingWorkspace requires auth-enabled Zero providers, or an explicit scoped source and userId.');
@@ -42,9 +44,9 @@ export function useMessagingWorkspace(options: UseMessagingWorkspaceOptions = {}
     if (!source || !userId || !boundary.ready) return;
     // Create inside the effect: StrictMode's cleanup retires the old owner;
     // its second setup receives a fresh owner, never a disposed singleton.
-    const value = new MessagingWorkspaceController(source, userId, { maxMessages: options.maxMessages, isCurrent: () => latest.current.key === key && latest.current.source === source
+    const value = new MessagingWorkspaceController(source, userId, { maxMessages: options.maxMessages, continuity: options.continuity, isCurrent: () => latest.current.key === key && latest.current.source === source
       && (!client || readAuthorizationScopeBoundaryKey(client.auth, client._authorizationDataBoundary?.revision ?? 0) === boundary.key) });
     setOwner({ key, source, controller: value }); void value.start(); return () => value.dispose();
-  }, [source, userId, key, boundary.ready, client, boundary.key, options.maxMessages]);
+  }, [source, userId, key, boundary.ready, client, boundary.key, options.maxMessages, options.continuity]);
   return { controller, state: controller && boundary.ready ? snapshot : EMPTY };
 }

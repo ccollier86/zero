@@ -53,14 +53,17 @@ function followField(field: HTMLTextAreaElement, content: HTMLElement, footer: H
     if (row.bottom > clip.bottom) footer.scrollTop += Math.ceil(row.bottom - clip.bottom);
     else if (row.top < clip.top) footer.scrollTop -= Math.ceil(clip.top - row.top);
   };
-  const host = new ResizeObserver(fit), controls = new ResizeObserver(reveal);
+  const controls = new ResizeObserver(reveal);
+  controls.observe(footer);
+  controls.observe(content);
+  controls.observe(field);
+  // The full-screen modal tracks the visual viewport, including zoom. Never reserve that overlap twice.
+  if (layout.closest('[data-slot="floating-chat"]')) return () => controls.disconnect();
+  const host = new ResizeObserver(fit);
   host.observe(layout);
   // Removing a scroller can restore the grid's position without a final scroll or resize event.
   const exposure = new IntersectionObserver(fit, { threshold: 1 });
   exposure.observe(layout);
-  controls.observe(footer);
-  controls.observe(content);
-  controls.observe(field);
   visual?.addEventListener('resize', schedule, options);
   visual?.addEventListener('scroll', schedule, options);
   window.addEventListener('resize', schedule, options);

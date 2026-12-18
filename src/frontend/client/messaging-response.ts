@@ -1,7 +1,7 @@
 /** Bounded JSON response assertions shared by normal requests and SSE. This is display validation, never authorization. */
 import type { ConversationRecord, DurableMessage, MessagingPage } from '../../messaging/contracts';
 import type { MessagingHistoryMessage, MessagingHistoryPeriod } from '../../messaging/contracts';
-import type { MessagingCapabilities, MessagingContact, MessagingDirectoryEntry, MessagingReceipt, MessagingAssistant, MessagingSupportInbox } from '../../messaging/contracts';
+import type { MessagingInboxSummary, MessagingCapabilities, MessagingContact, MessagingDirectoryEntry, MessagingReceipt, MessagingAssistant, MessagingSupportInbox } from '../../messaging/contracts';
 import { isUserAvatarPresentation } from './auth-user-avatar-parser';
 import { MAX_MESSAGING_MENTIONS, mentionLabel, validMentionRange } from '../../messaging/mention-boundaries';
 const bad = () => { throw new Error('Invalid messaging response.'); };
@@ -82,9 +82,9 @@ export function assertMessagingHistoryMessages(value: unknown): void {
 export function assertMessagingCapabilities(value: unknown): asserts value is MessagingCapabilities {
   const r = record(value);
   if (typeof r.enabled !== 'boolean' || !['everyone', 'contacts'].includes(r.directory) || typeof r.canSupport !== 'boolean') bad();
-  for (const key of ['assistant', 'notifications', 'support', 'supportAssistant', 'portal', 'supportInboxes', 'historyPeriods', 'readSharing', 'reuseMatchingGroup', 'reuseMatchingDirect', 'sharedItems', 'mentions']) if (r[key] !== undefined && typeof r[key] !== 'boolean') bad();
+  for (const key of ['assistant', 'notifications', 'support', 'supportAssistant', 'portal', 'supportInboxes', 'historyPeriods', 'readSharing', 'reuseMatchingGroup', 'reuseMatchingDirect', 'sharedItems', 'mentions', 'floatingInbox']) if (r[key] !== undefined && typeof r[key] !== 'boolean') bad();
   if (r.historyPeriods === true && (r.portal === true || r.directOnly === true)) bad();
-  if ((r.readSharing === true || r.mentions === true || r.reuseMatchingDirect === true || r.sharedItems === true) && r.portal === true) bad();
+  if ((r.readSharing === true || r.mentions === true || r.reuseMatchingDirect === true || r.sharedItems === true || r.floatingInbox === true) && r.portal === true) bad();
   if (r.portal === true && (r.support !== true || r.canSupport !== false) || r.supportInboxes === true && r.support !== true) bad();
   for (const [key, maximum] of [['maxMessageLength', 20000], ['maxParticipants', 100], ['maxUploadBytes', 256 * 1024 * 1024]] as const) { integer(r[key]); if (r[key] < 1 || r[key] > maximum) bad(); }
 }
@@ -92,6 +92,41 @@ export function assertMessagingDirectoryEntry(value: unknown): asserts value is 
   const r = record(value); text(r.id); text(r.name, 241);
   if (r.avatarUrl !== null) { text(r.avatarUrl, 2000); if (!/^(?:\/(?!\/)|https?:\/\/)/.test(r.avatarUrl)) bad(); }
   if (r.privateAvatar !== undefined && r.privateAvatar !== null && !isUserAvatarPresentation(r.privateAvatar)) bad();
+}
+/** Never let a summary turn into an unordered directory, transcript or a false unread count. */
+export function assertMessagingInboxSummary(value: unknown, requested: readonly string[]): asserts value is MessagingInboxSummary {
+  const summary = record(value);
+  integer(summary.unreadCount);
+  const archived = summary.archivedIds === undefined ? [] : summary.archivedIds;
+  if (Object.keys(summary).some(key => !['unreadCount', 'heads', 'archivedIds'].includes(key)) ||
+    summary.unreadCount > 100 || !Array.isArray(summary.heads) || !Array.isArray(archived)
+    || summary.heads.length + archived.length > Math.min(8, requested.length)) bad();
+  const active = new Set<string>();
+  let previous = -1, unread = 0;
+  for (const item of summary.heads) {
+    const head = record(item);
+    text(head.id); text(head.label, 241);
+    const position = requested.indexOf(head.id);
+    if (position <= previous || !head.label.trim() || typeof head.unread !== 'boolean'
+      || !['direct', 'group', 'assistant', 'support'].includes(head.kind)
+      || Object.keys(head).some(key => !['id', 'kind', 'label', 'unread', 'peer'].includes(key))) bad();
+    if (head.peer !== undefined) {
+      const peer = record(head.peer);
+      assertMessagingDirectoryEntry(peer);
+      if (head.kind !== 'direct' || peer.name !== head.label || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(peer.id)
+        || Object.keys(peer).some(key => !['id', 'name', 'avatarUrl', 'privateAvatar'].includes(key))) bad();
+    }
+    if (head.unread) unread++;
+    active.add(head.id);
+    previous = position;
+  }
+  if (unread > summary.unreadCount) bad();
+  previous = -1;
+  for (const id of archived) {
+    const position = requested.indexOf(id);
+    if (position <= previous || active.has(id)) bad();
+    previous = position;
+  }
 }
 export function assertMessagingPerson(value: unknown): void {
   assertMessagingDirectoryEntry(value);

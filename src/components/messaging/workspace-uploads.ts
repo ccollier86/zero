@@ -1,19 +1,25 @@
 /** Private in-memory stages. Real SHA-256/allocation/upload results drive state; no pretend progress. */
 import type { WorkspaceSource, MessagingWorkspaceUpload } from './workspace-state';
 import { MESSAGING_ATTACHMENT_MIMES } from '../../messaging/attachment-contracts';
+import { fileCapacity, type WorkspaceContinuity } from './workspace-continuity';
 interface Stage { readonly localId: string; readonly conversationId: string; readonly file: File; readonly allocateId: string; readonly uploadId: string;
   readonly abort: AbortController; readonly visibility: 'conversation' | 'staff'; assetId: string | null; state: MessagingWorkspaceUpload['state']; task?: Promise<void> }
 export class MessagingWorkspaceUploads {
   private readonly stages = new Map<string, Stage>();
   hasUnfinished(): boolean { return this.stages.size > 0; }
-  constructor(private readonly source: WorkspaceSource, private readonly current: () => boolean, private readonly signal: AbortSignal, private readonly changed: () => void) {}
+  constructor(private readonly source: WorkspaceSource, private readonly current: () => boolean, private readonly signal: AbortSignal,
+    private readonly changed: () => void, private readonly continuity?: WorkspaceContinuity) {
+    continuity?.bindUploads(() => this.files());
+  }
+  private files() { return [...this.stages.values()].map(stage => stage.file); }
   snapshot(id: string, visibility: 'conversation' | 'staff' = 'conversation'): readonly MessagingWorkspaceUpload[] {
     return [...this.stages.values()].filter(stage => stage.conversationId === id && stage.visibility === visibility).map(stage => ({ id: stage.localId, name: stage.file.name, state: stage.state, attachmentId: stage.assetId }));
   }
   add(id: string, files: readonly File[], maximum: number, visibility: 'conversation' | 'staff'): void {
     if (!this.current()) return;
-    if (!files.length || this.snapshot(id, visibility).length + files.length > 10 || this.stages.size + files.length > 32
-      || [...this.stages.values()].reduce((sum, stage) => sum + stage.file.size, 0) + files.reduce((sum, file) => sum + file.size, 0) > 256 * 1024 * 1024
+    const capacity = files.length <= 10 && (this.continuity?.remaining(files) ?? fileCapacity(this.files(), files));
+    if (!files.length || !capacity || capacity.count < 0 || capacity.bytes < 0
+      || this.snapshot(id, visibility).length + files.length + (this.continuity?.reservedIn(id, visibility, files) ?? 0) > 10
       || files.some(file => file.size < 1 || file.size > maximum || !file.name || file.name.length > 180 || /[/\\\p{Cc}\p{Cs}]/u.test(file.name)
         || !(MESSAGING_ATTACHMENT_MIMES as readonly string[]).includes(file.type))) {
       throw new Error('Choose up to ten supported files within the configured upload limit.');

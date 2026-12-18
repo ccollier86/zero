@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: configurable-messaging
 maturity: experimental
-applies_to: ["2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.17.0"]
+applies_to: ["2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.17.0", "2.18.0"]
 ---
 
 # Configurable Messaging
@@ -59,6 +59,31 @@ Native `messages.list`/live pages include the current authorized
 snapshots; changing the lower bound or staff/public timeline invalidates the
 workspace's old cached view even if a remove/rejoin was coalesced. This is
 metadata over existing canonical membership, not a new migration or grant.
+
+### Floating inbox
+
+Zero 2.18.0 returns `floatingInbox: true` in the native messaging capabilities
+for eligible signed-in users outside the restricted portal. It needs no new
+server switch or schema migration from 2.17.0. An app opts into the
+[launcher](../../frontend/messaging/workspace.md#floating-chat) in React.
+
+- Start a fresh conversation query for each of `filter: 'groups'`,
+  `filter: 'unread'` and the unfiltered list. Filters apply before the
+  cursor and limit. Use the ordinary archived list separately.
+- `client.messaging.inboxSummary?.(ids)` and `watchInboxSummary?.(ids, listener)`
+  accept up to eight unique conversation IDs. Read the capability first.
+  `unreadCount` counts authorized active chats with unread messages, capped
+  at 100 for a **99+** badge. Muting affects interruptions only.
+- One projection returns admitted shortcuts in request order. A blocked
+  direct or withdrawn membership loses its shortcut. An authorized archived
+  shortcut can return its requested ID in `archivedIds` so archiving does
+  not discard a pending recording. No transcript or participant roster
+  travels on the summary. Opening always checks access again.
+- Counting seeks into the viewer's membership index and checks unread
+  existence from the current history and read bounds. It can visit the
+  viewer's entire active membership list when fewer than 100 qualify.
+  The projection reuses private realm authorization and commit notifications.
+  Each minimized chat needs no separate transcript stream.
 
 ### Inbox and shared items
 

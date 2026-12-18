@@ -8,6 +8,7 @@ export interface MessagingWorkspaceState {
   readonly conversations: readonly ConversationRecord[]; readonly conversationsCursor: string | null; readonly loadingConversations: boolean;
   readonly conversationPage: number;
   readonly showArchived: boolean;
+  readonly inboxFilter?: 'unread' | 'groups';
   readonly listError: string | null;
   readonly selectedId: string | null; readonly conversation: ConversationRecord | null; readonly people: Readonly<Record<string, MessagingPerson>>;
   readonly messages: readonly DurableMessage[]; readonly loading: boolean; readonly loadingOlder: boolean; readonly hasOlder: boolean;
@@ -25,6 +26,8 @@ export function initialMessagingWorkspaceState(): MessagingWorkspaceState {
     hasNewer: false, live: 'connecting', error: null, draft: EMPTY_MESSAGING_DRAFT, readError: null, uploads: [], command: null, visibility: 'conversation' };
 }
 export interface MessagingWorkspaceControllerOptions {
+  /** Keep per-conversation reading positions and unsent clips while the signed-in host lives. */
+  readonly continuity?: boolean;
   readonly isCurrent?: () => boolean;
   /** Bounded retained transcript. Older history remains server-owned; no unseen gap is merged. */
   readonly maxMessages?: number;

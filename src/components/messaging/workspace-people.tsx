@@ -2,7 +2,8 @@
 /** Offer only admitted identities. Opening a person is an explicit, receipt-backed direct-chat command. */
 import { useEffect, useState } from 'react';
 import type { AvatarGroupShape } from '../avatar-group/avatar-group-types';
-import type { MessagingDirectoryEntry } from '../../messaging/contracts';
+import { IncomingContacts } from './workspace-start';
+import type { MessagingDirectoryEntry, MessagingContact } from '../../messaging/contracts';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import type { MessagingWorkspaceState } from './workspace-state';
 import { useMessagingPresence } from './use-messaging-presence';
@@ -16,12 +17,13 @@ interface Props {
   state: MessagingWorkspaceState;
   shape?: AvatarGroupShape;
   query: string;
+  requests?: boolean;
 }
 
-export function WorkspacePeople({ controller, state, shape, query }: Props) {
+export function WorkspacePeople({ controller, state, shape, query, requests }: Props) {
   const { presenceFor } = useMessagingPresence();
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
-  const [result, setResult] = useState<{ people: readonly MessagingDirectoryEntry[]; more: boolean } | 'unavailable'>();
+  const [result, setResult] = useState<{ people: readonly MessagingDirectoryEntry[]; more: boolean; pending?: readonly MessagingContact[] } | 'unavailable'>();
   const contacts = state.capabilities?.directory === 'contacts';
   useEffect(() => {
     const abort = new AbortController();
@@ -29,8 +31,8 @@ export function WorkspacePeople({ controller, state, shape, query }: Props) {
     let stop: (() => void) | undefined;
     const current = () => !signal.aborted && controller.current();
     const onError = () => { if (current()) setResult('unavailable'); };
-    const receive = (people: readonly MessagingDirectoryEntry[], more: boolean) => {
-      if (current()) setResult({ people, more });
+    const receive = (people: readonly MessagingDirectoryEntry[], more: boolean, pending?: readonly MessagingContact[]) => {
+      if (current()) setResult({ people, more, pending });
     };
     const timer = setTimeout(() => {
       if (!current()) return;
@@ -39,7 +41,7 @@ export function WorkspacePeople({ controller, state, shape, query }: Props) {
           stop = controller.source.watchContacts(page => receive(page.items.flatMap(contact =>
             contact.state === 'accepted' && contact.name && contact.name.toLowerCase().includes(query)
               ? [{ id: contact.userId, name: contact.name, privateAvatar: contact.privateAvatar, avatarUrl: contact.avatarUrl ?? null }] : []),
-            page.hasMore), { signal, query: { limit: 50 }, onError });
+            page.hasMore, page.items.filter(row => row.state === 'pending' && row.direction === 'incoming')), { signal, query: { limit: 50 }, onError });
         } else if (controller.source.watchDirectory) {
           stop = controller.source.watchDirectory(page => receive(page.items, page.hasMore),
             { signal, query: { search: query, limit: 50 }, onError });
@@ -53,8 +55,13 @@ export function WorkspacePeople({ controller, state, shape, query }: Props) {
   const people = result && result !== 'unavailable' ? result.people.filter(p => p.id !== controller.userId && !recent.has(p.id)) : [];
   const locked = !!state.command && state.command.phase !== 'rejected';
   const empty = !state.conversations.length || query;
-  if (!result || result === 'unavailable' || !people.length && !empty && !result.more) return null;
+  const pending = requests && !query && result && result !== 'unavailable' ? result.pending : undefined;
+  if (!result || result === 'unavailable' || !people.length && !empty && !result.more && !pending?.length) return null;
   return <section aria-label="People" className="zero-inbox-people">
+    {!!pending?.length && <>
+      <h3 className="zero-inbox-label">Contact requests</h3>
+      <IncomingContacts controller={controller} contacts={pending} locked={locked} />
+    </>}
     {people.length > 0 && <h3 className="zero-inbox-label">People</h3>}
     <div ref={setContainer} className="zero-inbox-directory">
       <MenuActiveHighlight container={container} hoverSelector="[data-inbox-person]" activeSelector="[data-active]" preserveSelectionFill={false} />

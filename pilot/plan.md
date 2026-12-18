@@ -21,11 +21,12 @@ Zero 2.14.1
 
 - [conversation](features/conversation.md) · Conversation timeline and participant actions
 - [chat-continuity](features/chat-continuity.md) · Private conversations across devices and membership changes
+- [floating-chat](features/floating-chat.md) · Floating inbox and minimized chats
 
 [Current work](status.md) · [Principles](principles.md) · [Roadmap](roadmap.md)
 <details><summary>Pilot record</summary>
 
 ~~~json
-{"count":17,"hash":"50676587db7d8b2b4880cb48046d16a3eabc7a8353a013d5ebb4d43a1b22b2b2"}
+{"count":22,"hash":"f5e673b07e3ef164d359f641f38efdfb8d006085f00b2d91cda9b84eb0c1768c"}
 ~~~
 </details>

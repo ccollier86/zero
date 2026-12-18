@@ -17,6 +17,7 @@ import { useChatPopover } from './use-chat-popover';
 import './workspace-history.css';
 
 interface Props {
+  labeled?: boolean;
   controller: MessagingWorkspaceController;
   state: MessagingWorkspaceState;
   onOpenChange?: (open: boolean) => void;
@@ -26,7 +27,7 @@ type View = { selection: Selection; periods?: MessagingPage<MessagingHistoryPeri
 const PAGE_SIZE = 12;
 
 /** Only offer history on a native surface that can withdraw the current page on access loss. */
-export function WorkspaceHistory({ controller, state, onOpenChange }: Props) {
+export function WorkspaceHistory({ labeled, controller, state, onOpenChange }: Props) {
   const placement = useChatPopover();
   const [open, setOpen] = useState(false);
   const allowed = controller.current() && state.status === 'ready' && state.capabilities?.historyPeriods
@@ -39,7 +40,7 @@ export function WorkspaceHistory({ controller, state, onOpenChange }: Props) {
   return <Popover open={open} onOpenChange={setOpen}>
     <MessagingTooltip label="Past groups" disabled={open}>
       <PopoverTrigger asChild><Button type="button" variant="ghost" size="icon-sm" aria-label="Past groups">
-        <Clock aria-hidden="true" />
+        <Clock aria-hidden="true" />{labeled && 'Past groups'}
       </Button></PopoverTrigger>
     </MessagingTooltip>
     <PopoverContent {...placement} align="end" aria-label="Past groups" className="zero-messaging-history">

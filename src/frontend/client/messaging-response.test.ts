@@ -1,6 +1,7 @@
 /** Public wire-shape validation only; capabilities are not proof of current authority or worker health. */
 import { expect, test } from 'bun:test';
-import { assertMessagingCapabilities, assertMessagingContact, assertMessagingConversation, assertMessagingDirectoryEntry, assertMessagingPage, assertMessagingSupportInbox, assertMessagingSupportQueueItem } from './messaging-response';
+import { createMessagingClient } from './messaging-client';
+import { assertMessagingInboxSummary, assertMessagingCapabilities, assertMessagingContact, assertMessagingConversation, assertMessagingDirectoryEntry, assertMessagingPage, assertMessagingSupportInbox, assertMessagingSupportQueueItem } from './messaging-response';
 
 const legacy = { enabled: true, directory: 'everyone', canSupport: false,
   maxMessageLength: 20000, maxParticipants: 100, maxUploadBytes: 16 * 1024 * 1024 };
@@ -20,7 +21,7 @@ test('older capability projections remain readable and optional configured integ
   expect(() => assertMessagingCapabilities({ ...legacy, directOnly: true, reuseMatchingDirect: true })).not.toThrow();
   expect(() => assertMessagingCapabilities({ ...legacy, portal: true, support: true, reuseMatchingDirect: true })).toThrow('Invalid messaging response.');
   expect(() => assertMessagingCapabilities({ ...legacy, portal: true, support: true, sharedItems: true })).toThrow('Invalid messaging response.');
-  for (const key of ['assistant', 'notifications', 'portal', 'supportInboxes', 'historyPeriods', 'readSharing', 'reuseMatchingGroup', 'reuseMatchingDirect', 'sharedItems']) for (const value of ['true', 1, null, {}]) {
+  for (const key of ['assistant', 'notifications', 'portal', 'supportInboxes', 'historyPeriods', 'readSharing', 'reuseMatchingGroup', 'reuseMatchingDirect', 'sharedItems', 'floatingInbox']) for (const value of ['true', 1, null, {}]) {
     expect(() => assertMessagingCapabilities({ ...legacy, [key]: value })).toThrow('Invalid messaging response.');
   }
 });
@@ -69,4 +70,37 @@ test('private photo metadata is revisioned and exact-path validated on every adm
       { revision: 1, asset, providerUrl: 'https://synthetic.invalid/private' }, { revision: 1, asset: { ...asset, deliveryPath: '//synthetic.invalid/image' } },
       { revision: 1, asset: { ...asset, deliveryPath: '/auth/profile/avatar/assets/another' } }]) expect(() => validate(value)).toThrow('Invalid messaging response.');
   }
+});
+
+test('inbox summary is a strict ordered subset of requested shortcuts and cannot carry message or roster data', async () => {
+  const peer = { id: 'peer', name: 'Ava', avatarUrl: '/avatar' };
+  const direct = { id: 'first', kind: 'direct' as const, label: peer.name, unread: true, peer };
+  const group = { id: 'last', kind: 'group', label: 'Group', unread: false };
+  const ids = ['first', 'unavailable', 'last'];
+  expect(() => assertMessagingCapabilities({ ...legacy, portal: true, support: true, floatingInbox: true })).toThrow();
+  expect(() => assertMessagingInboxSummary({ unreadCount: 100, heads: [direct, group] }, ids)).not.toThrow();
+  expect(() => assertMessagingInboxSummary({ unreadCount: 0, heads: [group] }, ids)).not.toThrow();
+  expect(() => assertMessagingInboxSummary({ unreadCount: 0, heads: [group], archivedIds: ['first'] }, ids)).not.toThrow();
+  for (const archivedIds of [null, ['other'], ['last'], ['first', 'first'], ['unavailable', 'first'], [123]]) {
+    expect(() => assertMessagingInboxSummary({ unreadCount: 0, heads: [group], archivedIds }, ids)).toThrow();
+  }
+  for (const heads of [[group, direct], [direct, direct], [{ ...direct, id: 'other' }], [{ ...group, peer }],
+    [{ ...direct, label: 'Different' }], [{ ...direct, unread: null }], [{ ...direct, peer: { ...peer, avatarUrl: 'javascript:alert(1)' } }],
+    [{ ...direct, lastMessage: 'private' }], [{ ...direct, peer: { ...peer, participants: [] } }]]) {
+    expect(() => assertMessagingInboxSummary({ unreadCount: 5, heads }, ids)).toThrow();
+  }
+  for (const unreadCount of [0, -1, 101, 0.5, null]) expect(() => assertMessagingInboxSummary({ unreadCount, heads: [direct] }, ids)).toThrow();
+  const paths: string[] = [];
+  const client = createMessagingClient(async <T>(path: string) => {
+    paths.push(path);
+    return { unreadCount: 1, heads: [direct] } as T;
+  });
+  for (const invalid of [['x', 'x'], ['x,y'], [''], Array.from({ length: 9 }, (_, i) => String(i))]) {
+    expect(() => client.watchInboxSummary!(invalid, () => {})).toThrow();
+  }
+  const response = client.inboxSummary!(ids);
+  ids.splice(0);
+  expect((await response).heads).toEqual([direct]);
+  expect(paths).toEqual(['/api/messaging/inbox-summary?ids=first%2Cunavailable%2Clast']);
+  await expect(client.inboxSummary!([])).rejects.toThrow();
 });

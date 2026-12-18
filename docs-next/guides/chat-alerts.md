@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: presence-and-alerts
 maturity: supported
-applies_to: ["2.16.0", "2.16.1", "2.17.0"]
+applies_to: ["2.16.0", "2.16.1", "2.17.0", "2.18.0"]
 ---
 
 # Enable presence, mentions and chat alerts
@@ -83,6 +83,22 @@ Use the real chat page path so the bell can open the conversation.
 - `stateSync: true` is optional. Enable it for account settings shared between
   signed-in devices. Without it, settings stay on the current device.
   This switch affects the app's State Sync service as a whole.
+
+## Alerts with a floating inbox
+
+With Zero 2.18.0, keep one authenticated provider and put the
+[MessagingHost](../frontend/messaging/workspace.md#floating-chat) inside
+your existing notification provider. The host uses the same presence,
+mention, mute and sound policies as the page. No second alert listener
+or status tracker is needed. Give the bell a real app destination. If the
+app has no Messages page, use a persistent shell route and pass its
+`conversation` query parameter to the host. Clear the hint after handling
+navigation or open a target explicitly from a descendant with
+`useMessagingLauncher().openConversation(id)`.
+
+Check an ordinary message and a mention in a focused chat, then while
+minimized. Muted chats still have an unread indicator. Check that Busy,
+Do not disturb and the user's own sound settings remain effective.
 
 ## Use one client
 

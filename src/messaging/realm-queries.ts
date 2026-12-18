@@ -5,6 +5,7 @@ import type { Row } from '../sync/types';
 import { assertMessagingMember, canReviewMessagingConversation, captureMessagingActor, memberKey, projectMessage, staffTimeline, type ConversationRow, type MemberRow, type MessageRow, type MessagingActor } from './realm-model';
 import { messagingReviewAudience } from './review-model';
 import { messagingSupportStaffFilter } from './support-admission';
+import { admittedInbox, assertInboxActor, readInboxSummary, UNREAD_CHAT } from './inbox-queries';
 import { assertDirectShortcut } from './matching-direct';
 import { messagingChoice, messagingFail, messagingHash, messagingId, messagingInteger, messagingRecord, messagingText } from './validation';
 
@@ -62,38 +63,25 @@ export function readMessagingTypingMembership({ database }: DatabaseReadQueryCon
   return { active: conversation.archived === 0, staff: staffTimeline(conversation, member) };
 }
 export function listMessagingConversations({ database }: DatabaseReadQueryContext, input: unknown): unknown {
-  const r = messagingRecord(input, ['actor', 'query']), actor = captureMessagingActor(r.actor), q = messagingRecord(r.query ?? {}, ['after', 'limit', 'archived']);
+  const r = messagingRecord(input, ['actor', 'query', 'summaryIds']), actor = captureMessagingActor(r.actor);
+  if (r.summaryIds !== undefined) {
+    if (r.query !== undefined) messagingFail('MESSAGING_INPUT_INVALID', 422);
+    return readInboxSummary(database, actor, r.summaryIds);
+  }
+  const q = messagingRecord(r.query ?? {}, ['after', 'limit', 'archived', 'filter']);
   const limit = messagingInteger(q.limit ?? 20, 1, 25);
   if (q.archived !== undefined && typeof q.archived !== 'boolean') messagingFail('MESSAGING_INPUT_INVALID', 422);
   const time = "CASE WHEN m.role='staff' THEN c.updated_at ELSE c.public_updated_at END";
-  const where = ['m.scope_id=?', 'm.participant_id=?', 'm.active=1', 'c.scope_id=m.scope_id', 'c.archived=?'];
-  const values: (string | number)[] = [actor.scopeId, actor.id, q.archived ? 1 : 0];
-  if (!actor.staff) where.push("m.role!='staff'");
-  if (actor.portal) where.push("c.kind='support'");
-  const inboxes = Object.keys(actor.inboxPolicies ?? {});
-  where.push(inboxes.length ? `(m.role!='customer' OR m.kind!='user' OR c.support_entry_id IS NULL OR c.visitor_session_id IS NOT NULL OR c.support_entry_id IN (${inboxes.map(() => '?').join(',')}))`
-    : "(m.role!='customer' OR m.kind!='user' OR c.support_entry_id IS NULL OR c.visitor_session_id IS NOT NULL)"); values.push(...inboxes);
-  const support = messagingSupportStaffFilter(actor, 'c.');
-  where.push(`(m.role!='staff' OR ${support.sql})`); values.push(...support.values);
-  const assistants = Object.keys(actor.assistantPolicies ?? {});
-  where.push(assistants.length ? `(c.kind!='assistant' OR c.assistant_id IN (${assistants.map(() => '?').join(',')}))` : "c.kind!='assistant'");
-  values.push(...assistants);
-  const groups = Object.entries(actor.groupPolicies ?? {});
-  const groupFilter = actor.relationshipEpochs ? '(c.managed_group_id=? AND c.group_policy_hash=? AND m.relationship_epoch=?)'
-    : '(c.managed_group_id=? AND c.group_policy_hash=?)';
-  where.push(groups.length ? `(c.managed_group_id IS NULL OR ${groups.map(() => groupFilter).join(' OR ')})` : 'c.managed_group_id IS NULL');
-  for (const [id, hash] of groups) {
-    values.push(id, hash);
-    if (actor.relationshipEpochs) values.push(actor.relationshipEpochs[id] ?? '');
-  }
-  if (actor.directEpochs !== undefined) {
-    where.push("(c.managed_group_id IS NOT NULL OR (c.kind='direct' AND EXISTS(SELECT 1 FROM json_each(c.members_json) member JOIN json_each(?) eligible ON eligible.key=member.value WHERE member.value<>? AND eligible.value=c.relationship_epoch)))");
-    values.push(JSON.stringify(actor.directEpochs), actor.id);
-  } else where.push('c.relationship_epoch IS NULL');
+  const filter = q.filter === undefined ? undefined : messagingChoice(q.filter, ['unread', 'groups']);
+  if (filter) assertInboxActor(actor);
+  const { where, values } = admittedInbox(actor, q.archived === true);
+  if (filter) where.push(filter === 'groups' ? "c.kind='group'" : UNREAD_CHAT);
+  // Preserve old two-field cursors for unfiltered inboxes. Bind filtered pages to one viewer and mode.
+  const binding = filter && messagingHash([actor.scopeId, actor.id, filter, q.archived === true]);
   if (q.after !== undefined) {
     const cursor = messagingText(q.after, 512);
     let parsed: unknown; try { parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString()); } catch { messagingFail('MESSAGING_INPUT_INVALID', 422); }
-    if (!Array.isArray(parsed) || parsed.length !== 2) messagingFail('MESSAGING_INPUT_INVALID', 422);
+    if (!Array.isArray(parsed) || parsed.length !== (binding ? 3 : 2) || parsed[2] !== binding) messagingFail('MESSAGING_INPUT_INVALID', 422);
     const stamp = messagingInteger(parsed[0], 0), id = messagingId(parsed[1]);
     where.push(`(${time}<? OR (${time}=? AND c.id>?))`); values.push(stamp, stamp, id);
   }
@@ -106,7 +94,7 @@ export function listMessagingConversations({ database }: DatabaseReadQueryContex
     if (bytes + size > 384 * 1024) break; bytes += size; items.push(projected);
   }
   const last = items.at(-1), hasMore = rows.length > items.length;
-  return { items, hasMore, nextCursor: hasMore && last ? Buffer.from(JSON.stringify([last.updatedAt, last.id])).toString('base64url') : null };
+  return { items, hasMore, nextCursor: hasMore && last ? Buffer.from(JSON.stringify(binding ? [last.updatedAt, last.id, binding] : [last.updatedAt, last.id])).toString('base64url') : null };
 }
 /** Escape FTS syntax into bounded literal token prefixes; this is not an arbitrary SQL/search-language endpoint. */
 export function messagingSearch(value: unknown): string {
