@@ -24,7 +24,7 @@ function effectIdentity(effectId: string, userIds: readonly string[], params: No
   // Old receipts have no presentation field. A matching old payload may be
   // replayed, never rewritten/enriched/resurrected. New receipts bind the cue.
   const { presentation, ...legacy } = captured;
-  const legacyFingerprint = presentation ? digest([scopeId, users, legacy, senderId ?? null]) : fingerprint;
+  const legacyFingerprint = presentation && !presentation.mention ? digest([scopeId, users, legacy, senderId ?? null]) : fingerprint;
   return { users, captured, scopeId, id, fingerprint, legacyFingerprint, tenantId: scope.tenantId };
 }
 function existingEffect(db: ReactiveDB, identity: ReturnType<typeof effectIdentity>): NotificationEffectReceipt | null {
@@ -83,7 +83,8 @@ function capture(value: NotificationOnceParams): NotificationOnceParams {
     if (Reflect.ownKeys(properties).some(key => typeof key !== 'string' || !properties[key]!.enumerable || !('value' in properties[key]!))) throw invalid();
     const copy = Object.fromEntries(Object.entries(properties).map(([key, property]) => [key, property.value]));
     if (!isNotificationChatPresentation(copy)) throw invalid();
-    r.presentation = Object.freeze({ kind: 'chat', conversationId: copy.conversationId, messageId: copy.messageId });
+    r.presentation = Object.freeze({ kind: 'chat', conversationId: copy.conversationId, messageId: copy.messageId,
+      ...(copy.mention ? { mention: true } : {}) });
   }
   const text = (item: unknown, max: number) => typeof item === 'string' && item.length <= max && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(item);
   if (!text(r.title, 200) || !(r.title as string).trim() || r.body !== undefined && !text(r.body, 1000)

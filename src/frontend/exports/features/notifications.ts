@@ -6,6 +6,9 @@ export type { NotificationProviderProps } from '../../client/notification-provid
 export { NotificationFeedbackProvider, useNotificationSounds, useNotificationConversation, useNotificationInterruption } from '../../client/notification-feedback-provider';
 export type { NotificationFeedbackProviderProps } from '../../client/notification-feedback-provider';
 export type { NotificationSoundOptions, NotificationSoundStatus } from '../../client/notification-audio';
+export { NotificationSoundSettings, type NotificationSoundSettingsProps } from '../../../components/profile-settings/notification-sound-settings';
+export type { NotificationSoundEvent, NotificationSoundPreferences, NotificationTone } from '../../client/notification-sound-policy';
+export type { NotificationSoundKind } from '../../client/notification-feedback';
 export { isConversationSurfaceActive } from '../../client/notification-feedback';
 
 // ─── Notifications: UI Components ────────────────────────────────────────

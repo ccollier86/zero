@@ -2,6 +2,19 @@
 
 All notable Zero Platform changes are tracked here.
 
+## 2.16.0 - 2026-12-18
+
+- [Mention current participants](docs-next/frontend/messaging/workspace.md#mention-someone)
+  in direct and group chats. Selected mentions can sound without interrupting
+  an active chat with a toast. Private migration 015 preserves old messages.
+- Add [three selectable sounds](docs-next/frontend/notifications/sounds.md),
+  previews, volume, quiet hours, Do not disturb, status-based silence and
+  personal mutes for conversations and people.
+- Show Guardian status rings and a status submenu in the AppShell footer.
+  Direct chat shows elapsed Away time from confirmed presence.
+- Fix State Sync subscription with managed Guardian session checks. See
+  [setup and upgrade](docs-next/guides/chat-alerts.md) before rollout.
+
 ## 2.15.2 - 2026-12-17
 
 - Apply the [active Zero theme](docs-next/frontend/messaging/workspace.md#theming-the-workspace)

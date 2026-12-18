@@ -250,3 +250,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Notification sounds
+
+Pop, Glass and Duet combine synthesized tones with edited samples from
+Robin Lamb’s [UI Sound Effects](https://opengameart.org/content/ui-sound-effects-button-clicks-user-feedback-notifications),
+released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+The source clips in `ui_wav.zip` are `click_3.wav`, `ding_deep.wav` and
+`click_1.wav`, respectively. Zero distributes the three finished MP3s.

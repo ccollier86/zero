@@ -201,3 +201,11 @@
 .zero-messaging-read-sharing { padding-inline:6px }
 .zero-messaging-read-sharing label { display:flex; min-height:max(44px, var(--zero-theme-hit-target-min, 0px)); gap:8px; align-items:center; justify-content:space-between; cursor:pointer; font-size:var(--zero-type-body-size, .875rem) }
 .zero-messaging-read-sharing p { margin:0; color:var(--muted-foreground); font-size:var(--zero-type-support-size, .8125rem); line-height:1.4 }
+
+/* Keep elapsed availability under the name when actions need the remaining width. */
+.zero-messaging-compact-status { display:none }
+@container conversation (max-width: 34rem) or (max-height: 22rem) {
+  .zero-messaging-workspace .zero-messaging-compact-status { display:inline }
+  .zero-messaging-workspace .zero-messaging-subtitle,
+  .zero-messaging-workspace .zero-messaging-conversation-header:has(.zero-messaging-compact-status) .zero-messaging-presence-label { display:none }
+}

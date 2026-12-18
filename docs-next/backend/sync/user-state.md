@@ -8,7 +8,7 @@ visibility: internal
 system: sync
 feature: user-state
 maturity: supported
-applies_to: ["2.1.1 source baseline; package qualification pending"]
+applies_to: ["2.1.1 source baseline; package qualification pending", "2.16.0"]
 modes: [single, multi, default-plane, system-plane, tenant-database]
 reviewed_against:
   package: "@zero/framework"
@@ -38,6 +38,15 @@ The client StateClient API has local get/getAll/getByPrefix/size/ready,
 set/delete/clear, and key/global subscriptions. Writes are optimistic; their
 void return is not an exact mutation receipt promise. Read ready before treating
 the initial local default as restored durable state.
+
+## Authenticated snapshots
+
+From 2.16.0 a guarded subscription runs Guardian’s synchronous session check
+and captures the state entries and their cursor inside one SYSTEM transaction.
+The read-only portion starts after the check, so a nested session transaction
+can join the outer transaction. Denied or unavailable authority yields no
+snapshot. [Chat alert preferences](../../frontend/notifications/sounds.md)
+use this existing store when enabled.
 
 ## Limits
 

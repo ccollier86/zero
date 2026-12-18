@@ -2,6 +2,7 @@
 import { createRoot } from 'react-dom/client';
 import { useRef, useState } from 'react';
 import { AppShell } from './app-shell';
+import { accountFixture } from './app-shell-account.browser-fixture';
 import { Tooltip, TooltipContent, TooltipTrigger } from '#zero/components/tooltip';
 import { Button } from '#zero/components/ui/button';
 import {
@@ -45,7 +46,8 @@ function UnanimatedFixture() {
       </main>
     </SidebarProvider>;
 }
-const fixture = scenario === 'generic'
+const fixture = scenario.startsWith('account-') ? accountFixture(scenario)
+  : scenario === 'generic'
   ? <main className="flex gap-4 p-24">
       <Tooltip>
         <TooltipTrigger asChild><Button>Generic help</Button></TooltipTrigger>

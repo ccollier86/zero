@@ -8,7 +8,7 @@ visibility: internal
 system: guardian
 feature: adaptive-profile-settings
 maturity: supported
-applies_to: ["2.6.0"]
+applies_to: ["2.6.0", "2.16.0"]
 modes: [browser, SSR, full, compact, read-only, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -68,6 +68,18 @@ The independent exports are `UserProfileIdentitySummary`, `UserProfileFields`,
 `UserContactProofBadge`, `ContactEmailVerification` and `UserPresenceSettings`.
 `useUserProfile`, `useUserContacts`, `useGuardianPresence` and
 `useAvatarPresence` are public from the React facade.
+
+## Availability and personal alerts
+
+With `auth.presence.enabled`, the profile and
+[footer menu](../app-shell/header-and-account.md#guardian-status-in-the-footer)
+share the same availability intent. With `AppProvider notificationSounds`,
+the profile also includes [Sounds and alerts](../notifications/sounds.md).
+These choices take effect independently of profile edits. Use
+`presence={false}` or `sounds={false}` to hide a section. A separate settings
+page can import `NotificationSoundSettings` from `@zero/framework/react`.
+Do not disturb silences interruptions privately. Status-based choices mute
+sound only, and require an active Guardian presence feed.
 
 ## Edits, Acknowledgements And Leave Protection
 

@@ -8,14 +8,14 @@ visibility: internal
 system: frontend-components
 feature: app-shell-header-account
 maturity: supported
-applies_to: ["2.4.3 candidate with collapsed-sidebar tooltip corrections; package qualification pending"]
+applies_to: ["2.15.2 working source with Guardian status controls; package qualification pending"]
 modes: [browser, SSR, Guardian single, Guardian multi]
 reviewed_against:
   package: "@zero/framework"
-  version: "2.4.3"
-  commit: "8327e4498f52b12b43759bbc4618973601191039"
+  version: "2.15.2"
+  commit: "3481e78cd9dfa035ab4b8129addbaff122c041bf"
   snapshot: dirty
-  date: "2026-10-06"
+  date: "2026-12-18"
   evidence_level: source-observed
 ---
 
@@ -70,7 +70,7 @@ requires label, optionally href/icon. Empty/false returns nothing. The last or
 unlinked item is a page label; preceding linked items are ordinary anchors.
 Ancestors/separators are visually hidden below the md breakpoint.
 
-AppShellUser requires name, optionally email, avatar, fallback, accountHref,
+AppShellUser requires name, optionally userId, email, avatar, fallback, accountHref,
 notificationsHref and onLogout. Avatar fallback uses caller fallback or initials.
 Omitted/null user means no account menu; it does not sign the client out.
 
@@ -90,6 +90,41 @@ disabled Settings item. Supplying userMenu replaces that generated action list,
 including an explicit empty array. onLogout is a caller-owned command; call the
 [official authentication client](../guardian/index.md), not an invented local
 session reset. footer renders before the user menu in the generated sidebar.
+
+## Guardian status in the footer
+
+The generated sidebar observes [Guardian presence](../../backend/guardian/presence.md)
+when the app enables it. Use the signed-in account for `user`. Pass its Guardian
+`userId` when available so the shell can hide status controls if the displayed
+identity and the current session differ.
+
+```tsx
+<AppShell
+  user={{ userId: account.userId, name: account.username, accountHref: '/app/account' }}
+>
+  {children}
+</AppShell>
+```
+
+Both round avatars use the same fresh, scoped observation. The ring and the
+visible status label disappear when the observation expires or the feed loses
+its connection. A saved preference alone cannot turn the ring green. A
+read-only session can see a fresh status without an edit action. Standalone
+shells and apps with presence disabled keep their ordinary account actions.
+The menu shares the SDK's existing tracker and creates no activity lease.
+
+Open **Status** to see the current manual selection. On desktop the choices
+open beside the account menu. On mobile they replace the actions inside the
+same panel. **Back** or Escape returns to the account actions. A custom
+`userMenu` still replaces the generated actions, independently of Status.
+
+The choices come from Guardian's selectable catalog. Automatic Idle and
+Offline never become choices. A change uses the last confirmed revision and
+remains in effect until changed. Selecting Available resumes automatic
+activity tracking. The menu reloads time-limited preferences at expiry.
+If a change cannot be confirmed, **Reload status** retrieves the server value
+before another change. Closing the picker or replacing the session cancels
+pending requests. Reopening reads the current server value.
 
 ## Related Guides And Next Steps
 

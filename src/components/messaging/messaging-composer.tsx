@@ -5,6 +5,9 @@ import * as React from 'react';
 // No microphone glyph is available in the Zero catalog.
 import { Mic } from 'lucide-react';
 import { ComposerAttachments } from './composer-attachments';
+import { useComposerMentions } from './composer-mentions';
+import type { MessagingMention } from '../../messaging/contracts';
+import type { MessagingParticipant } from '../../messaging/presentation';
 import { Send } from '../animate-ui/icons/send';
 import { Clock } from '../animate-ui/icons/clock';
 import { X } from '../animate-ui/icons/x';
@@ -15,7 +18,12 @@ import './messaging.css';
 
 export interface MessagingComposerFile { id: string; name: string; state: 'uploading' | 'ready' | 'failed'; progress?: number }
 export interface MessagingComposerProps {
-  value: string; onChange: (value: string) => void; onSubmit: () => void;
+  value: string; onChange: (value: string, mentions?: readonly MessagingMention[]) => void; onSubmit: () => void;
+  /** Caller-admitted people in this conversation, and the explicit choices bound to the controlled value. */
+  mentionTargets?: readonly MessagingParticipant[];
+  mentions?: readonly MessagingMention[];
+  /** Keep a draft editable while the user resolves an unavailable selection. */
+  submitDisabled?: boolean;
   disabled?: boolean; sending?: boolean; placeholder?: string; className?: string;
   maxLength?: number;
   files?: readonly MessagingComposerFile[]; onAttach?: (files: readonly File[]) => void; onRemoveFile?: (id: string) => void;
@@ -25,10 +33,12 @@ export interface MessagingComposerProps {
   onCompositionStart?: () => void; onCompositionEnd?: (text: string) => void;
 }
 /** Controlled composer. Upload/acceptance is supplied by the real service owner, never faked by a timer. */
-export function MessagingComposer({ value, onChange, onSubmit, disabled, sending, placeholder = 'Message…', maxLength, files = [], onAttach, onRemoveFile, onRecord, onTyping, onStopTyping, onCompositionStart, onCompositionEnd, className }: MessagingComposerProps) {
+export function MessagingComposer(props: MessagingComposerProps) {
+  const { value, onSubmit, disabled, sending, placeholder = 'Message…', maxLength, files = [], onAttach, onRemoveFile, onRecord, onTyping, onStopTyping, onCompositionStart, onCompositionEnd, className } = props;
+  const picker = useComposerMentions(props);
   const composing = React.useRef(false);
   React.useEffect(() => { if (disabled || sending) onStopTyping?.(); }, [disabled, sending, onStopTyping]);
-  const blocked = disabled || sending || files.some(file => file.state !== 'ready') || !value.trim() && !files.length;
+  const blocked = disabled || sending || props.submitDisabled || files.some(file => file.state !== 'ready') || !value.trim() && !files.length;
   const submit = () => { if (!blocked) { onStopTyping?.(); onSubmit(); } };
   /** A tap on Send should not move an existing caret. Keyboard navigation still focuses the button normally. */
   const preserveCaret = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -36,13 +46,19 @@ export function MessagingComposer({ value, onChange, onSubmit, disabled, sending
   };
   return <form data-slot="messaging-composer" className={cn('zero-messaging-composer', className)} onSubmit={event => { event.preventDefault(); submit(); }}>
     {/* Disabling a focused field dismisses the keyboard. Keep the controlled draft locked until acknowledgment. */}
-    <Textarea aria-label="Message" enterKeyHint="send" placeholder={placeholder} maxLength={maxLength} value={value} disabled={disabled} rows={3}
+    {picker.wrap(<Textarea {...picker.fieldProps} aria-label="Message" enterKeyHint="send" placeholder={placeholder} maxLength={maxLength} value={value} disabled={disabled} rows={3}
       aria-readonly={sending || undefined} aria-busy={sending || undefined}
       onBeforeInput={event => { if (sending) event.preventDefault(); }}
-      onChange={event => { if (!sending) { onChange(event.target.value); onTyping?.(event.target.value); } }} onBlur={() => onStopTyping?.()}
-      onCompositionStart={() => { if (!sending) { composing.current = true; onCompositionStart?.(); } }}
-      onCompositionEnd={event => { composing.current = false; if (!sending) { onTyping?.(event.currentTarget.value); onCompositionEnd?.(event.currentTarget.value); } }}
-      onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && !composing.current) { event.preventDefault(); submit(); } }} />
+      onChange={event => { if (!sending) picker.edit(event.currentTarget, composing.current); }}
+      onSelect={event => { if (!sending && !composing.current) picker.select(event.currentTarget); }}
+      onBlur={() => { picker.dismiss(); onStopTyping?.(); }}
+      onCompositionStart={() => { if (!sending) { composing.current = true; picker.dismiss(); onCompositionStart?.(); } }}
+      onCompositionEnd={event => { composing.current = false; if (!sending) { picker.select(event.currentTarget); onTyping?.(event.currentTarget.value); onCompositionEnd?.(event.currentTarget.value); } }}
+      onKeyDown={event => {
+        if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || composing.current) return;
+        if (picker.keyDown(event)) return;
+        if (event.key === 'Enter') { event.preventDefault(); submit(); }
+      }} />)}
     {!!files.length && <ul className="zero-messaging-composer-files" aria-label="Attachments">{files.map(file => <li key={file.id}><span>{file.name}</span><small>{file.state === 'ready' ? 'Ready' : file.state === 'failed' ? 'Upload failed' : file.progress !== undefined && Number.isFinite(file.progress) ? `${Math.round(Math.min(100, Math.max(0, file.progress)))}%` : 'Uploading…'}</small>{onRemoveFile && <Button type="button" size="icon-xs" variant="ghost" disabled={disabled || sending} aria-label={`Remove ${file.name}`} onClick={() => onRemoveFile(file.id)}><X className="size-3" /></Button>}</li>)}</ul>}
     <div className="zero-messaging-composer-controls">
       {onAttach && <ComposerAttachments onAttach={onAttach} disabled={!!disabled || !!sending} onRecord={onRecord} />}

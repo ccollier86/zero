@@ -11,6 +11,14 @@ export function parseNotificationMetadata(value: string | undefined): Record<str
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw invalidInput('metadata must encode an object');
   }
+  // A manager can send a notice, but only Messaging can attest to a selected
+  // recipient and permit mention audio in an active conversation. Check the
+  // decoded value before storage normalizes whitespace or escaped keys.
+  const zero = (parsed as Record<string, unknown>).zero;
+  if (zero && typeof zero === 'object' && 'kind' in zero && zero.kind === 'chat'
+    && 'mention' in zero && zero.mention === true) {
+    throw invalidInput('Chat mention metadata is reserved for Messaging');
+  }
   return parsed as Record<string, unknown>;
 }
 

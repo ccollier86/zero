@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: managed-workspace
 maturity: experimental
-applies_to: ["2.15.0", "2.15.1", "2.15.2"]
+applies_to: ["2.15.0", "2.15.1", "2.15.2", "2.16.0"]
 ---
 
 # Native Messaging Workspace
@@ -28,6 +28,23 @@ Optional [notification sounds and quiet active conversations](../notifications/s
 are owned by AppProvider's shared feedback policy. The native workspace registers
 its real visible transcript, not a per-row audio player or a second Sync client.
 This does not change the chosen read policy or native unread/notification receipts.
+
+## Mention someone
+
+Type `@` at a word boundary in a direct conversation or group. The picker
+filters the current authorized participants by display name. Choose with
+touch, click or arrow keys and Enter. Escape dismisses the picker. Selecting
+a name inserts a highlighted mention when sent. Pasted names remain plain
+text. The picker requires a current, eligible participant list, a writable
+conversation and the server's [mention capability](../../backend/messaging/configuration.md#participant-mentions).
+It stays out of staff notes, support, assistant and historical surfaces.
+
+With [personal alerts](../notifications/sounds.md) enabled, open
+**Conversation options** to mute this conversation or another participant
+across chats. A direct header can show how long a contact has been Away
+when a fresh Guardian observation is available. It measures confirmed time
+in that status and updates with the server’s checkpoints. No last-activity
+timestamp or inferred read time is shown.
 
 ## Ordinary Integration
 
@@ -66,6 +83,10 @@ tenancy selects the current Guardian organization's private database. Do not
 pass a tenant ID from a URL, selector, participant record or search field.
 
 ## Upgrading an existing chat app
+
+**Upgrading to 2.16.0** requires [private migration 015](../../backend/messaging/configuration.md#messaging-realm-upgrade-after-2141).
+Follow the [presence, mentions and alerts checklist](../../guides/chat-alerts.md)
+to enable sounds, toasts, synced preferences and the footer status menu.
 
 **Required for 2.14.1 → 2.15.x.** Follow the [server rollout and recovery
 steps](../../backend/messaging/configuration.md#messaging-realm-upgrade-after-2141)

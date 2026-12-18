@@ -97,6 +97,26 @@ afterAll(async () => {
 });
 
 describe('notification receipt routes', () => {
+  test('manager metadata cannot manufacture a recipient-specific chat mention', async () => {
+    const { user, token } = await createUser('admin');
+    const chat = { version: 1, kind: 'chat', conversationId: 'conversation', messageId: 'message' };
+    const send = (metadata: string) => fetch(`${baseUrl}/notifications`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Synthetic update', targetType: 'user', targetValue: user.userId, metadata }),
+    });
+    const before = db.query('notifications').length;
+    const spoof = await send(' '.repeat(2049) + JSON.stringify({ zero: { ...chat, mention: true } }));
+    expect(spoof.status).toBe(400);
+    await spoof.body?.cancel();
+    expect(db.query('notifications').length).toBe(before);
+    const ordinary = { zero: chat, mention: true, custom: { mention: true } };
+    const accepted = await send(JSON.stringify(ordinary));
+    expect(accepted.status).toBe(200);
+    const body = await accepted.json() as { notification: NotificationRecord };
+    expect(JSON.parse(body.notification.metadata!)).toEqual(ordinary);
+  });
+
   test('rejects malformed targeting, metadata and display enums without creating a notice', async () => {
     const { token } = await createUser('admin');
     const invalidBodies = [

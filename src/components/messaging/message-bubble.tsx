@@ -14,8 +14,11 @@ import { useMessageHold } from './use-message-hold';
 import { useChatPopover } from './use-chat-popover';
 import type { WorkspaceTimelineEntry } from './workspace-timeline';
 import { cn } from '../../lib/utils';
+import type { MessagingMention } from '../../messaging/contracts';
+import { MAX_MESSAGING_MENTIONS, validMentionRange } from '../../messaging/mention-boundaries';
 import type { MessageDeliveryState, MessagingAttachment, MessagingAttachmentDisplay, MessagingMessageDisplay, NativeMessagingAttachmentDisplay } from '../../messaging/presentation';
 import './messaging.css';
+import './composer-mentions.css';
 
 const DELIVERY_LABELS: Record<MessageDeliveryState, string> = { queued: 'Queued', sending: 'Sending', accepted: 'Saved by server', delivered: 'Delivered', read: 'Read', failed: 'Failed', unknown: 'Delivery not confirmed' };
 export interface MessageDeliveryIndicatorProps { state: MessageDeliveryState }
@@ -26,6 +29,8 @@ export function MessageDeliveryIndicator({ state }: MessageDeliveryIndicatorProp
 }
 interface MessageBubbleDisplayProps<Attachment extends MessagingAttachmentDisplay> {
   message: MessagingMessageDisplay<Attachment>; own?: boolean; onAttachment?: (attachment: Attachment) => void;
+  /** Server-confirmed UTF-16 ranges. Unstructured @text is always plain text. */
+  mentions?: readonly MessagingMention[];
   onReaction?: (emoji: string) => void;
   /** Composable native actions; the controller owns permissions and mutation receipts. */
   actions?: React.ReactNode;
@@ -50,7 +55,7 @@ export interface NativeMessageBubbleProps extends MessageBubbleDisplayProps<Nati
 export function MessageBubble(props: MessageBubbleProps) { return <MessageBubbleDisplay {...props} />; }
 export function NativeMessageBubble(props: NativeMessageBubbleProps) { return <MessageBubbleDisplay {...props} />; }
 /** Preserve one observable article per message even when adjacent authors are grouped. */
-function MessageBubbleDisplay<Attachment extends MessagingAttachmentDisplay>({ message, own = false, onAttachment, renderAttachment, onReaction, actions, avatarActions, detailsContent, timeline, sequence, formatTime, className }: MessageBubbleDisplayProps<Attachment>) {
+function MessageBubbleDisplay<Attachment extends MessagingAttachmentDisplay>({ message, mentions, own = false, onAttachment, renderAttachment, onReaction, actions, avatarActions, detailsContent, timeline, sequence, formatTime, className }: MessageBubbleDisplayProps<Attachment>) {
   const placement = useChatPopover();
   const date = new Date(message.createdAt), validDate = Number.isFinite(date.getTime());
   const [details, setDetails] = React.useState(false);
@@ -63,7 +68,7 @@ function MessageBubbleDisplay<Attachment extends MessagingAttachmentDisplay>({ m
     {!own && !timeline?.continuation && <MessagingAvatar participant={message.author} actions={avatarActions} className="zero-messaging-message-avatar" />}
     <div className="zero-messaging-message-content">
       {(!timeline || (!own && !timeline.continuation)) && <div className="zero-messaging-message-meta">{author}{!timeline && timestamp}</div>}
-      {message.text && <div className="zero-messaging-message-text" dir="auto" {...hold}>{message.text}</div>}
+      {message.text && <div className="zero-messaging-message-text" dir="auto" {...hold}>{mentionText(message.text, mentions)}</div>}
       {!!message.attachments?.length && <div className="zero-messaging-message-files">{message.attachments.map(file =>
         <React.Fragment key={file.id}>{renderAttachment?.(file) ?? (
           <button type="button" className="zero-messaging-message-file" disabled={!onAttachment} onClick={() => onAttachment?.(file)}>
@@ -87,4 +92,19 @@ function MessageBubbleDisplay<Attachment extends MessagingAttachmentDisplay>({ m
       </div>
     </div>
   </article>;
+}
+
+/** Preserve every original character and copy/paste behavior, including emoji before a name. */
+function mentionText(text: string, mentions?: readonly MessagingMention[]) {
+  if (!mentions?.length || mentions.length > MAX_MESSAGING_MENTIONS) return text;
+  const fragments: React.ReactNode[] = [];
+  let end = 0;
+  for (const m of mentions) {
+    if (!validMentionRange(text, m, end)) return text;
+    fragments.push(text.slice(end, m.start));
+    end = m.start + m.length;
+    fragments.push(<span key={m.start} className="zero-messaging-mention">{text.slice(m.start, end)}</span>);
+  }
+  fragments.push(text.slice(end));
+  return fragments;
 }

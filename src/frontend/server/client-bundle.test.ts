@@ -16,7 +16,7 @@ import { createRouterPlugin } from './router-plugin';
 
 describe('client bundle generated artifacts', () => {
   test('optional native sound assets keep their bytes and are served by the normal public build route', async () => {
-    const root = await mkdtemp('/Volumes/code-bank/tmp/scratch/zero-platform/notification-public-assets-');
+    const root = await mkdtemp(join(tmpdir(), 'notification-public-assets-'));
     const appDir = join(root, 'app'), outDir = join(root, 'build');
     try {
       await mkdir(appDir);
@@ -24,13 +24,13 @@ describe('client bundle generated artifacts', () => {
         target: 'browser', format: 'esm', splitting: true, naming: 'client.[hash].js', outdir: outDir });
       expect(result.success).toBe(true);
       const assets = result.outputs.filter(output => output.path.endsWith('.mp3'));
-      expect(assets).toHaveLength(2);
+      expect(assets).toHaveLength(3);
       const app = new Elysia().use(createRouterPlugin({ appDir, outDir }));
       for (const output of assets) {
         const response = await app.handle(new Request('http://localhost/_build/' + basename(output.path)));
         expect(response.status).toBe(200); expect(response.headers.get('Content-Type')).toBe('audio/mpeg');
         expect(response.headers.get('Cache-Control')).toContain('immutable');
-        const source = output.path.includes('chat-message-') ? 'chat-message.mp3' : 'notification.mp3';
+        const source = basename(output.path).startsWith('chat-message-') ? 'chat-message.mp3' : basename(output.path).startsWith('mention-') ? 'mention.mp3' : 'notification.mp3';
         const hash = (value: ArrayBuffer) => new Bun.CryptoHasher('sha256').update(value).digest('hex');
         expect(hash(await response.arrayBuffer())).toBe(hash(await Bun.file(join(import.meta.dir, '../client/sounds', source)).arrayBuffer()));
       }

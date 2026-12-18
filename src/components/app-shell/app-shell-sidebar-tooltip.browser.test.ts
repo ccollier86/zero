@@ -212,7 +212,9 @@ browserTest('public tooltips retain ordinary focus, hover and Escape behavior wi
 }, 30_000);
 
 async function mount(scenario: string, width = 1100, dark = false): Promise<Page> {
-  const page = await browser!.newPage({ viewport: { width, height: 720 } });
+  const mobileAccount = scenario.startsWith('account-') && width < 768;
+  const page = await browser!.newPage({ viewport: { width, height: mobileAccount ? 490 : 720 },
+    ...(mobileAccount && { hasTouch: true, reducedMotion: 'reduce' as const }) });
   page.setDefaultTimeout(3500);
   const errors: string[] = [];
   pageErrors.set(page, errors);
@@ -240,7 +242,7 @@ async function mount(scenario: string, width = 1100, dark = false): Promise<Page
 }
 
 async function close(page: Page): Promise<void> {
-  await page.close();
+  try { await page.evaluate(() => window.__shellAccount?.dispose()); } finally { await page.close(); }
   expect(pageErrors.get(page)).toEqual([]);
 }
 
@@ -286,3 +288,113 @@ async function waitTooltipPaint(page: Page): Promise<void> {
 function settleFrames(page: Page): Promise<void> {
   return page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
+
+browserTest('account Status uses the current Guardian revision and both rings wait for a fresh projection', async () => {
+  const page = await mount('account-live');
+  try {
+    const trigger = page.getByRole('button', { name: 'Synthetic User' });
+    const ring = '[data-slot=avatar-presence-indicator][data-variant=ring]';
+    await trigger.locator(ring).waitFor();
+    expect(await trigger.locator(ring).getAttribute('data-tone')).toBe('warning');
+    await trigger.click();
+    await page.locator('[data-slot=dropdown-menu-label]').locator(ring).waitFor();
+    expect(await page.evaluate(() => window.__shellAccount.reads())).toBe(0);
+    const status = page.getByRole('menuitem', { name: /Status.*Idle/ });
+    await status.focus(); await page.keyboard.press('ArrowRight');
+    const busy = page.getByRole('menuitemradio', { name: 'Busy', checked: true });
+    await busy.waitFor();
+    expect(await page.getByRole('menuitemradio').allTextContents()).toEqual(['Available', 'Busy', 'Focus time']);
+    const focus = page.getByRole('menuitemradio', { name: 'Focus time' });
+    await focus.click(); await page.getByText('Saving status…').waitFor();
+    expect(await focus.getAttribute('aria-disabled')).toBe('true');
+    expect(await page.evaluate(() => window.__shellAccount.calls.map(call => call.input)))
+      .toEqual([{ status: 'focus', expectedRevision: 7, expiresAfterMs: null }]);
+    await page.evaluate(() => window.__shellAccount.resolve(0));
+    await page.getByRole('menuitemradio', { name: 'Focus time', checked: true }).waitFor();
+    expect(await page.locator(ring + '[data-tone=warning]').count()).toBe(2);
+    await page.evaluate(() => window.__shellAccount.publish());
+    await page.waitForFunction(() => document.querySelectorAll('[data-slot=avatar-presence-indicator][data-tone=primary]').length === 2);
+    await page.evaluate(() => window.__shellAccount.expire());
+    await page.locator(ring).first().waitFor({ state: 'detached' });
+    expect(await page.getByRole('menuitem', { name: /Status.*Focus time/ }).count()).toBe(0);
+    await page.getByRole('menuitemradio', { name: 'Available' }).click();
+    await page.waitForFunction(() => window.__shellAccount.calls.length === 2);
+    expect(await page.evaluate(() => window.__shellAccount.calls[1]!.input.expectedRevision)).toBe(8);
+    await page.evaluate(() => window.__shellAccount.replace());
+    await page.waitForFunction(() => window.__shellAccount.calls[1]!.signal?.aborted);
+    await page.evaluate(() => window.__shellAccount.reject(1));
+    await page.getByRole('menu').first().waitFor({ state: 'hidden' });
+    expect(await page.getByRole('alert').count()).toBe(0);
+    expect(await page.locator(ring).count()).toBe(0);
+  } finally { await close(page); }
+}, 20_000);
+
+browserTest('mobile Status stays in one panel, cancels on Back and restores custom account actions', async () => {
+  const page = await mount('account-custom', 320, true);
+  try {
+    await page.getByRole('button', { name: 'Toggle Sidebar' }).tap();
+    await page.getByRole('button', { name: 'Synthetic User' }).tap();
+    const status = page.getByRole('menuitem', { name: /Status.*Idle/ });
+    await status.tap();
+    const back = page.getByRole('menuitem', { name: /^Back/ });
+    await back.waitFor();
+    expect(await page.getByRole('menu').count()).toBe(1);
+    expect(await page.locator('[data-account-slide=forward]').evaluate(el => getComputedStyle(el).animationName)).toBe('none');
+    const box = (await page.getByRole('menu').boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(320);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(490);
+    const focus = page.getByRole('menuitemradio', { name: 'Focus time' });
+    expect((await focus.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await focus.tap(); await page.getByText('Saving status…').waitFor();
+    await back.tap();
+    await page.waitForFunction(() => window.__shellAccount.calls[0]!.signal?.aborted);
+    expect(await status.evaluate(el => el === document.activeElement)).toBe(true);
+    await page.evaluate(() => window.__shellAccount.reject(0));
+    await status.tap(); await page.getByRole('menuitemradio', { name: 'Busy', checked: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await status.waitFor();
+    expect(await page.getByRole('menuitem', { name: 'Log out' }).count()).toBe(0);
+    await page.getByRole('menuitem', { name: 'Custom action' }).tap();
+    expect(await page.evaluate(() => [window.__shellAccount.starts(), window.__shellAccount.actions()])).toEqual([1, 1]);
+  } finally { await close(page); }
+}, 20_000);
+
+browserTest('Status reloads expired intent and requires review after a rejected write', async () => {
+  const page = await mount('account-expiry');
+  try {
+    await page.getByRole('button', { name: 'Synthetic User' }).click();
+    await page.getByRole('menuitem', { name: /Status/ }).click();
+    await page.getByRole('menuitemradio', { name: 'Busy', checked: true }).waitFor();
+    await page.getByRole('menuitemradio', { name: 'Available', checked: true }).waitFor();
+    expect(await page.evaluate(() => window.__shellAccount.calls.length)).toBe(0);
+    await page.getByRole('menuitemradio', { name: 'Busy' }).click();
+    await page.waitForFunction(() => window.__shellAccount.calls.length === 1);
+    await page.evaluate(() => window.__shellAccount.reject(0));
+    await page.getByRole('alert').waitFor();
+    expect(await page.locator('body').innerText()).not.toContain('RAW_RESPONSE');
+    expect(await page.getByRole('menuitemradio').count()).toBe(0);
+    const reads = await page.evaluate(() => window.__shellAccount.reads());
+    await page.getByRole('menuitem', { name: 'Reload status' }).click();
+    await page.getByRole('menuitemradio', { name: 'Available', checked: true }).waitFor();
+    expect(await page.evaluate(() => window.__shellAccount.reads())).toBe(reads + 1);
+    expect(await page.evaluate(() => window.__shellAccount.starts())).toBe(1);
+  } finally { await close(page); }
+}, 20_000);
+
+browserTest('standalone, disabled, mismatched and read-only accounts keep ordinary actions with no status writes', async () => {
+  for (const scenario of ['app-shell', 'account-disabled', 'account-mismatch', 'account-readonly']) {
+    const page = await mount(scenario);
+    try {
+      await page.getByRole('button', { name: 'Synthetic User' }).click();
+      await page.getByRole('menu').waitFor();
+      expect(await page.getByRole('menuitem', { name: /Status/ }).count()).toBe(0);
+      expect(await page.locator('[data-slot=avatar-presence-indicator]').count()).toBe(scenario === 'account-readonly' ? 2 : 0);
+      if (scenario !== 'app-shell') {
+        await page.getByRole('menuitem', { name: 'Log out' }).click();
+        expect(await page.evaluate(() => [window.__shellAccount.reads(), window.__shellAccount.actions()])).toEqual([0, 1]);
+      }
+    } finally { await close(page); }
+  }
+}, 30_000);

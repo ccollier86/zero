@@ -8,7 +8,7 @@ visibility: internal
 system: cross-system
 feature: upgrade
 maturity: supported
-applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2"]
+applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2", "2.16.0"]
 modes: [single, multi, simple-RBAC, advanced-RBAC, single-topology, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -26,6 +26,19 @@ reviewed_against:
 An installed package update and an application migration are different
 operations. The normal updater does not rewrite app source, move data, change
 secrets or migrate tenants.
+
+## Zero 2.16.0 chat alerts and presence
+
+Follow the [existing messenger checklist](./chat-alerts.md). Upgrade the
+private messaging realm through [015](../backend/messaging/configuration.md#messaging-realm-upgrade-after-2141)
+before enabling the new browser. No manual app or SYSTEM schema change is
+needed. Connected chat uses selected mentions when the server advertises
+them. Existing `notificationSounds={true}` also enables the mention cue
+in a focused chat. Set `mentions: false` in the object form to opt out.
+Sound settings, Do not disturb, quiet hours and mutes appear for enabled
+apps. Existing Guardian presence supplies the status menu and elapsed Away
+label. The [State Sync](../backend/sync/user-state.md) fix keeps Guardian
+session validation and the initial scoped snapshot in one transaction.
 
 ## Zero 2.15.0 chat and mobile update
 

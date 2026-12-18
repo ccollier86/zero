@@ -108,7 +108,7 @@ function ReadyWorkspace({ controller, state, avatarShape, participantFor, partic
       {state.capabilities?.canSupport && <Button size="icon-sm" variant={queue ? 'secondary' : 'ghost'} aria-label={queue ? 'Back to messages' : 'Open support queue'} aria-pressed={queue} onClick={() => setSupportQueue(value => !value)}>{queue ? <MessageSquare aria-hidden="true" /> : <MessageCircle aria-hidden="true" />}</Button>}
       {!queue && state.capabilities?.historyPeriods && <WorkspaceHistory controller={controller} state={state} onOpenChange={setHistoryOpen} />}
       {!queue && (sidebarAction ?? <WorkspaceStart controller={controller} state={state} shape={avatarShape} />)}</span>} query={queue ? undefined : query} onQueryChange={queue ? undefined : setQuery} />}
-    sidebar={queue ? <WorkspaceSupportQueue controller={controller} state={state} onOpen={() => setMobileView('conversation')} /> : <><ConversationList loading={state.loadingConversations} activeId={state.selectedId} onSelect={id => { setMobileView('conversation'); void controller.select(id); }}
+    sidebar={queue ? <WorkspaceSupportQueue controller={controller} state={state} onOpen={() => setMobileView('conversation')} /> : <><ConversationList livePresence={!source} loading={state.loadingConversations} activeId={state.selectedId} onSelect={id => { setMobileView('conversation'); void controller.select(id); }}
       emptyLabel={query ? 'No matching conversations on this page' : undefined}
       conversations={state.conversations.map((conversation, index) => ({ id: conversation.id, participant: title(conversation), unreadCount: conversation.unreadCount,
         preview: messagePreview(conversation.lastMessage),
@@ -118,7 +118,8 @@ function ReadyWorkspace({ controller, state, avatarShape, participantFor, partic
       {query && <p className="zero-messaging-workspace-hint">Filters the current conversation page.</p>}</>}
     sidebarFooter={queue ? undefined : <>{state.listError && <p role="status" className="zero-messaging-workspace-hint">{state.listError}<Button size="xs" variant="ghost" onClick={() => controller.latestConversations()}>Retry conversation list</Button></p>}<Button size="xs" variant="ghost" onClick={() => controller.latestConversations(!state.showArchived)}>{state.showArchived ? 'Active conversations' : 'Archived conversations'}</Button><div className="zero-messaging-workspace-tools"><Button size="xs" variant="ghost" disabled={!state.conversationPage || state.loadingConversations} onClick={() => controller.previousConversations()}>Previous</Button>
       <span className="zero-messaging-workspace-hint">Page {state.conversationPage + 1}</span><Button size="xs" variant="ghost" disabled={!state.conversationsCursor || state.loadingConversations} onClick={() => { void controller.moreConversations(); }}>Next</Button></div></>}
-    header={selected && identity ? <ConversationHeader key={selected.id} participant={identity}
+    header={selected && identity ? <ConversationHeader key={selected.id} participant={identity} livePresence={!source}
+      compactStatus={selected.kind === 'direct' && !selected.archived && state.live === 'connected'}
       avatarActions={selected.kind === 'direct' && actionTargets?.has(identity.id)
         ? participantActions?.(identity, selected.id) : undefined}
       subtitle={selected.archived ? 'Archived conversation' : state.live === 'connected' ? callActions ? 'Private chat' : 'Private conversation' : state.live === 'unavailable' ? 'Live updates unavailable' : 'Connecting live updates…'}
@@ -127,7 +128,7 @@ function ReadyWorkspace({ controller, state, avatarShape, participantFor, partic
         <WorkspaceSupportActions controller={controller} state={state} />
         {conversationOptions && !state.capabilities?.portal && <>
           <WorkspaceReview key={selected.id} controller={controller} state={state} />
-          <WorkspaceManage controller={controller} state={state} shape={avatarShape} peerLabel={identity.label} onPanel={setSettingsId} />
+          <WorkspaceManage controller={controller} state={state} shape={avatarShape} peerLabel={identity.label} onPanel={setSettingsId} connected={!source} />
         </>}
         {headerActions?.(selected, controller)}
       </>} /> : <span>{state.loading ? 'Loading conversation…' : 'Messages'}</span>}

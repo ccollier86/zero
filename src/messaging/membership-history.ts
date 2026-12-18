@@ -110,7 +110,8 @@ export function listMessagingHistoryMessages({ database }: DatabaseReadQueryCont
   const items: MessagingHistoryMessage[] = [];
   let bytes = 0;
   for (const row of rows.slice(0, limit)) {
-    const { reactions: _, ...item } = projectMessage(retainedContent(period, row) ? row : { ...row, deleted: 1, edited_at: null, revision: 1 }, false);
+    // Closed visits retain the readable @name without recipient data or interactive metadata.
+    const { reactions: _, mentions: _mentions, ...item } = projectMessage(retainedContent(period, row) ? row : { ...row, deleted: 1, edited_at: null, revision: 1 }, false);
     bytes += Buffer.byteLength(JSON.stringify(item));
     if (bytes > 384 * 1024) break;
     items.push(item);

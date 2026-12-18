@@ -411,7 +411,7 @@ describe('createClient auth configuration', () => {
     expect(todos.getAll()).toEqual({});
   });
 
-  for (const signed of [true, false]) for (const failure of ['server', 'network'] as const) {
+  for (const signed of [true, false]) for (const failure of ['server', 'network', 'unmarked 401'] as const) {
     test(`live Sync ${failure} masks cached rows and ${signed ? 'recovers with signed proof' : 'never replays an unsigned refresh'}`, async () => {
       const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
       const values = new Map<string, string>();
@@ -439,7 +439,7 @@ describe('createClient auth configuration', () => {
             if (url.endsWith('/v2')) attempts.add(JSON.parse(String(init?.body)).attemptId);
             if (outage) return failure === 'network'
               ? Promise.reject(new Error('PRIVATE_TRANSPORT_DETAIL'))
-              : Promise.resolve(Response.json({ error: 'PRIVATE_TRANSPORT_DETAIL' }, { status: 503 }));
+              : Promise.resolve(Response.json({ error: 'PRIVATE_TRANSPORT_DETAIL' }, { status: failure === 'server' ? 503 : 401 }));
             return Promise.resolve(Response.json({ accessToken: 'access-2', refreshToken: 'refresh-2' }));
           }
           if (url.endsWith('/auth/me')) return Promise.resolve(Response.json(SDK_AUTH_TEST_USER));
@@ -506,7 +506,7 @@ describe('createClient auth configuration', () => {
     const healthyFetch = globalThis.fetch;
     let rejected = false;
     globalThis.fetch = ((input, init) => String(input).endsWith('/auth/refresh') && rejected
-      ? Promise.resolve(Response.json({}, { status: 401 }))
+      ? Promise.resolve(Response.json({ code: 'INVALID_REFRESH_TOKEN' }, { status: 401 }))
       : healthyFetch(input, init)) as typeof fetch;
     const client = createClient({ url: 'http://localhost:3000', tables, auth: true }) as InternalClient;
     await flushMicrotasks();
@@ -599,6 +599,26 @@ describe('createClient auth configuration', () => {
     ).rejects.toMatchObject({ code: 'AUTH_REQUEST_ORIGIN_MISMATCH' });
 
     expect(requests).toEqual(['http://localhost:3000/platform/auth/login']);
+  });
+
+  test('a rejected preference write notifies the subscribed key when it rolls back', async () => {
+    mockAuthFetch();
+    const client = createClient({ url: 'http://localhost:3000', tables, auth: true, stateSync: true, autoConnect: false });
+    await client.login('alice', 'password');
+    MockWebSocket.stateEntries = { alerts: { muted: true } };
+    client.connect(); await flushMicrotasks();
+    const state = (client as InternalClient).state!;
+    const seen: unknown[] = [];
+    const unsubscribe = state.subscribe('alerts', value => seen.push(value));
+    state.set('alerts', { muted: false });
+    const socket = MockWebSocket.latest();
+    const write = socket.sent.map(data => JSON.parse(data)).find(item => item.type === 'state.set');
+    socket.onmessage?.(new MessageEvent('message', {
+      data: JSON.stringify({ type: 'state.ack', ref: write.ref, ok: false, error: 'TOTAL_SIZE_EXCEEDED' }),
+    }));
+    await flushMicrotasks();
+    expect(seen).toEqual([{ muted: false }, { muted: true }]);
+    unsubscribe();
   });
 
   test('state sync hydrates a fresh snapshot on connect and reconnect', async () => {

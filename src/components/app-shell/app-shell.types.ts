@@ -119,6 +119,8 @@ export interface AppShellNavGroup {
 
 export interface AppShellUser {
   name: string;
+  /** Optional Guardian identity check for the signed-in user's live status. */
+  userId?: string;
   email?: string;
   avatar?: string;
   fallback?: string;

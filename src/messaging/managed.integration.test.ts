@@ -62,6 +62,58 @@ async function enroll(client: TestClient, name: string) {
   const policy = await client.logging.collectionPolicy(); if (policy.delivery) await client.logging.observe([], { policyVersion: policy.delivery.policyVersion });
 }
 
+test('selected mentions require exact current names and membership across HTTP, Guardian and the SDK', async () => {
+  const f = await fixture(), alice = f.client(), bob = f.peer(), carol = f.peer();
+  try {
+    await enroll(alice, 'mention-alice'); await enroll(bob, 'mention-bob'); await enroll(carol, 'mention-carol');
+    const { conversations, messages } = alice.messaging, userId = bob.user!.userId;
+    const { id } = await conversations.create({ kind: 'direct', userIds: [userId] }, { requestId: 'direct' });
+    const eligible = async () => (await conversations.people(id)).items.filter(row => row.mentionable).map(row => row.id);
+    expect((await alice.messaging.capabilities()).mentions).toBe(true);
+    expect(await eligible()).toEqual([userId]);
+    await expect(carol.messaging.conversations.people(id)).rejects.toMatchObject({ status: 404 });
+    const label = '@mention-bob', text = '🚲 ' + label + '!';
+    const mention = { userId, start: text.indexOf('@'), length: label.length }, mentions = [mention];
+    const plain = await messages.send(id, { text }, { requestId: 'text-only' });
+    expect(plain.mentions).toBeUndefined();
+    expect((await messages.send(id, { text, mentions: [] }, { requestId: 'text-only' })).id).toBe(plain.id);
+    const selected = () => messages.send(id, { text, mentions }, { requestId: 'selected' });
+    const sent = await selected();
+    expect(sent.mentions).toEqual(mentions);
+    expect((await selected()).id).toBe(sent.id);
+    await expect(messages.send(id, { text }, { requestId: 'selected' })).rejects.toMatchObject({ status: 409 });
+    expect((await bob.messaging.messages.get(id, sent.id)).mentions).toEqual(mentions);
+    expect((await bob.messaging.messages.list(id)).items.find(row => row.id === sent.id)?.mentions).toEqual(mentions);
+    expect((await bob.messaging.messages.list(id, { search: 'bob' })).items.find(row => row.id === sent.id)?.mentions).toEqual(mentions);
+    expect((await conversations.get(id)).lastMessage?.mentions).toBeUndefined();
+    for (const [index, input] of [
+      { text: text.replace('bob', 'rob'), mentions }, { text, mentions: [{ ...mention, userId: alice.user!.userId }] },
+      { text, mentions: [{ ...mention, userId: carol.user!.userId }] }, { text, mentions: [mention, mention] },
+      { text, mentions: [{ ...mention, start: mention.start - 1 }] }, { text, mentions, visibility: 'staff' as const },
+    ].entries()) await expect(messages.send(id, input, { requestId: 'invalid-' + index })).rejects.toMatchObject({ status: 422 });
+    expect((await messages.edit(id, sent.id, sent.revision, text + ' edited', { requestId: 'edit' })).mentions).toBeUndefined();
+    expect((await bob.messaging.messages.get(id, sent.id)).mentions).toBeUndefined();
+    const second = await messages.send(id, { text, mentions }, { requestId: 'second' });
+    expect((await messages.remove(id, second.id, second.revision, { requestId: 'remove' })).mentions).toBeUndefined();
+    const help = await bob.messaging.support.open({}, { requestId: 'support' });
+    expect((await bob.messaging.conversations.people(help.id)).items.some(row => row.mentionable)).toBe(false);
+    await expect(bob.messaging.messages.send(help.id, { text: '@mention-alice',
+      mentions: [{ userId: alice.user!.userId, start: 0, length: '@mention-alice'.length }] }, { requestId: 'unsupported' }))
+      .rejects.toMatchObject({ status: 422 });
+    await bob.messaging.contacts.block(alice.user!.userId, { requestId: 'block' });
+    expect(await eligible()).toEqual([]);
+    await expect(messages.send(id, { text, mentions }, { requestId: 'blocked' })).rejects.toMatchObject({ status: 422 });
+    await bob.messaging.contacts.unblock(alice.user!.userId, { requestId: 'unblock' });
+    expect(await eligible()).toEqual([userId]);
+    f.zero.auth.store!.updateUser(userId, { status: 'suspended' });
+    expect(await eligible()).toEqual([]);
+    await expect(messages.send(id, { text, mentions }, { requestId: 'suspended' })).rejects.toMatchObject({ status: 404 });
+  } finally {
+    alice.disconnect(); bob.disconnect(); carol.disconnect();
+    await f.close(); await rm(f.root, { recursive: true, force: true });
+  }
+}, 60000);
+
 test('direct read sharing requires two current opt-ins and one actual, retained server acknowledgment', async () => {
   const f = await fixture();
   const alice = f.client(), bob = f.peer(), carol = f.peer();
@@ -280,6 +332,7 @@ test('application relationship policy enforces house moves, direct recipients, a
     await expect(resident.messaging.conversations.create({ kind: 'group', userIds: [firstStaffId] }, { requestId: 'ordinary-group' })).rejects.toMatchObject({ status: 403 });
     const firstHouse = (await resident.messaging.conversations.list()).items.find(item => item.title === 'First house')!;
     expect(firstHouse.participants.map(member => member.id).sort()).toEqual([firstStaffId, residentId].sort());
+    expect((await firstStaff.messaging.conversations.people(firstHouse.id)).items.filter(item => item.mentionable).map(item => item.id)).toEqual([residentId]);
     const direct = await resident.messaging.conversations.create({ userIds: [firstStaffId] }, { requestId: 'first-direct' });
     await resident.messaging.messages.send(direct.id, { text: 'Synthetic private conversation' }, { requestId: 'direct-message' });
     expect((await firstStaff.messaging.messages.list(direct.id)).items).toHaveLength(1);
@@ -292,7 +345,10 @@ test('application relationship policy enforces house moves, direct recipients, a
       fileName: 'house.txt', mimeType: 'text/plain', sizeBytes: bytes.byteLength, checksum: new Bun.CryptoHasher('sha256').update(bytes).digest('hex'),
     }, { requestId: 'house-allocation' });
     await firstStaff.messaging.attachments.upload(firstHouse.id, file.id, bytes, { requestId: 'house-upload' });
-    await firstStaff.messaging.messages.send(firstHouse.id, { text: 'First admission', attachmentIds: [file.id] }, { requestId: 'house-first' });
+    const mention = { userId: residentId, start: 0, length: '@house-resident'.length };
+    const first = await firstStaff.messaging.messages.send(firstHouse.id, { text: '@house-resident First admission',
+      mentions: [mention], attachmentIds: [file.id] }, { requestId: 'house-first' });
+    expect(first.mentions).toEqual([mention]);
     expect(await (await resident.messaging.attachments.download(firstHouse.id, file.id)).text()).toBe('Synthetic house attachment');
 
     // The actor sees a new admission even when it never observed the member
@@ -317,6 +373,8 @@ test('application relationship policy enforces house moves, direct recipients, a
     expect((await resident.messaging.directory()).items.map(item => item.id)).toEqual([secondStaffId]);
     expect((await resident.messaging.conversations.list()).items.map(item => item.title)).toEqual(['Second house']);
     await expect(resident.messaging.messages.send(firstHouse.id, { text: 'Denied after transfer' }, { requestId: 'old-house-send' })).rejects.toMatchObject({ status: 404 });
+    await expect(firstStaff.messaging.messages.send(firstHouse.id, { text: '@house-resident', mentions: [mention] }, { requestId: 'former-member' }))
+      .rejects.toMatchObject({ status: 422 });
     await expect(firstStaff.messaging.messages.list(replacement.id)).rejects.toMatchObject({ status: 404 });
   } finally {
     stop?.();
@@ -647,7 +705,10 @@ test('configured groups reconcile trusted properties without contact requests, r
     const team = (await user.messaging.conversations.list()).items.find(row => row.managedGroupId === 'team')!;
     expect(team.participants.map(row => row.id).sort()).toEqual([adminId, userId].sort());
     expect((await user.messaging.contacts.list()).items).toEqual([]);
-    await user.messaging.messages.send(team.id, { text: 'Synthetic team message without a contact request.' }, { requestId: 'team-send' });
+    expect((await user.messaging.conversations.people(team.id)).items.filter(row => row.mentionable).map(row => row.id)).toEqual([adminId]);
+    const mentions = [{ userId: adminId, start: 0, length: '@group-admin'.length }];
+    const sent = await user.messaging.messages.send(team.id, { text: '@group-admin Synthetic team message without a contact request.', mentions }, { requestId: 'team-send' });
+    expect(sent.mentions).toEqual(mentions);
     expect((await admin.messaging.messages.list(team.id)).items).toHaveLength(1);
     await expect(user.messaging.conversations.removeParticipant(team.id, team.revision, userId, { requestId: 'cannot-edit-policy' })).rejects.toMatchObject({ status: 403 });
     await setDepartment(userId, 'clinical'); await user.login('group-user', PASSWORD);

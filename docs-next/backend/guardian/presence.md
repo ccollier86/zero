@@ -8,7 +8,7 @@ visibility: internal
 system: guardian
 feature: scoped-presence
 maturity: supported
-applies_to: ["2.6.0"]
+applies_to: ["2.6.0", "2.16.0"]
 modes: [single-simple, single-advanced, multi-simple, multi-advanced, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -58,6 +58,23 @@ inject CSS colors, arbitrary icon components or HTML into server policy.
 The timing fields in the example are the defaults. Away must not precede Idle;
 connection and owner leases must each allow at least three heartbeat/checkpoint
 intervals. Configuration is validated trusted code, not a user-set clock.
+
+## How long someone has been away
+
+With the defaults, a connected user with no recent interaction moves to
+Idle after five minutes and Away after fifteen. A hidden tab may go Idle
+sooner. Activity in another visible tab can keep the user Available. A
+manual selection can override the automatic choice until changed or expired.
+The first visible interaction after two quiet heartbeat intervals is reported
+immediately. Continuing input is coalesced on the existing heartbeat.
+
+From 2.16.0 the [direct chat header](../../frontend/messaging/workspace.md#mention-someone)
+can show time in the current confirmed Away status. It starts at the latest
+status, connection or owner-epoch transition. The first full minute and
+later updates follow confirmed lease checkpoints, so the display can lag.
+A stale observation loses its label. The [account submenu](../../frontend/app-shell/header-and-account.md#guardian-status-in-the-footer)
+shares the existing tracker. [Do not disturb](../../frontend/notifications/sounds.md)
+is a private alert setting and never changes the public status.
 
 ## One Tracker, Several Connections
 

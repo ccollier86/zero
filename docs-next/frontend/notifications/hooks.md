@@ -65,10 +65,11 @@ AppProvider owns one persistent `NotificationFeedbackProvider`. NotificationProv
 uses that owner for toast admission; a custom ClientProvider host gets a silent
 fallback owner unless it explicitly wraps its notification/workspace tree in
 NotificationFeedbackProvider. Do not mount independent alert owners per row.
-The [sound and active-conversation policy](./sounds.md) suppresses native chat
-interruptions only, never canonical unread/seen/read state. Raw arrival callbacks
-remain data events: custom desktop/toast integrations must apply the same policy
-rather than using a raw callback as permission to interrupt the current chat.
+The [sound and active-conversation policy](./sounds.md) keeps active chat
+toasts quiet. Selected mentions can still play a cue. Do not disturb, timed
+quiet and person or conversation mutes apply even to mentions. Read, seen
+and delivery receipts are independent. Use `useNotificationInterruption()`
+for custom desktop or toast integrations.
 
 ## Verification And Related Guides
 

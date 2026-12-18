@@ -68,6 +68,22 @@ function fixture(run: (f: ReturnType<typeof open>) => void, upgrade = false) {
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
+test('Past groups keep the sent words and drop mention recipients on leave, search and rejoin', () => fixture(f => {
+  const mentions = [{ userId: other.id, start: 0, length: 6 }], text = '@Other come along';
+  f.command('message.send', { actor: owner, id: 'ping', conversationId, text, mentions, peerRevision: 1, maxMessageLength: 20000 });
+  expect(f.live().items[0]).toMatchObject({ text, mentions });
+  f.remove(1);
+  expect(f.query('conversation.roster', { actor: peer, id: conversationId })).toEqual(denied);
+  const period = f.periods().items[0]!;
+  const closed = f.history(period.id);
+  expect(closed.items[0]?.text).toBe(text);
+  expect(closed.items[0]).not.toHaveProperty('mentions');
+  expect(f.history(period.id, { search: 'Other' })).toEqual(closed);
+  f.send('away'); f.add(2); f.send('after');
+  expect(f.live().items.map(item => item.id)).toEqual(['after']);
+  expect(f.history(period.id)).toEqual(closed);
+}));
+
 test('leaving freezes the public interval and title without live membership, post-exit edits or reaction state', () => fixture(f => {
   f.send('first'); f.edit('first', 'published');
   f.send('second'); f.send('third');

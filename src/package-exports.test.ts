@@ -30,6 +30,18 @@ describe('package exports', () => {
     await buildSmokeEntry('client.tsx', clientSmokeSource, 'browser');
   }, 120_000);
 
+  test('chat alerts and the existing shell compose through public browser exports', async () => {
+    await buildSmokeEntry('chat-alerts.tsx', `
+      import {
+        AppProvider, AppShell, NotificationProvider, NotificationSoundSettings, Toaster,
+        UserProfileSettings, useNotificationSounds, useNotificationInterruption, useGuardianPresence,
+      } from '@zero/framework/react';
+      import { MessagingWorkspace } from '@zero/framework/messaging';
+      export const parts = { AppProvider, AppShell, NotificationProvider, NotificationSoundSettings, Toaster,
+        UserProfileSettings, MessagingWorkspace, useNotificationSounds, useNotificationInterruption, useGuardianPresence };
+    `, 'browser');
+  }, 120_000);
+
   test('pure data-query helpers build through their focused browser export', async () => {
     await buildSmokeEntry('query-params.ts', `
       import { stableValueKey, normalizePage, normalizePageSize, appendDataFilter,

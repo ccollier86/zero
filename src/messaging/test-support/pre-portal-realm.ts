@@ -9,6 +9,7 @@ delete tables.messaging_conversations!.relationship_epoch;
 delete tables.messaging_members!.history_generation;
 delete tables.messaging_members!.has_voluntary_history;
 delete tables.messaging_messages!.edit_conversation_revision;
+delete tables.messaging_messages!.mentions_json;
 delete tables.messaging_history_periods;
 delete tables.messaging_read_sharing;
 delete tables.messaging_read_events;

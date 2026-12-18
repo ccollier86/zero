@@ -18,7 +18,7 @@ export class ManagedMessagingDirectory implements MessagingDirectory {
     this.relationshipRecipients = deps.relationshipRecipients;
   }
   /** Exact canonical member IDs avoid scanning every account to label a conversation. */
-  resolve(scope: ServiceDataScope, userIds: readonly string[]): readonly MessagingDirectoryEntry[] {
+  resolve(scope: ServiceDataScope, userIds: readonly string[], options?: { readonly namesOnly: true }): readonly MessagingDirectoryEntry[] {
     this.assertScope(scope);
     if (userIds.length > 100) messagingFail('MESSAGING_INPUT_INVALID', 422);
     const ids = [...new Set(userIds.map(messagingId))]; if (!ids.length) return [];
@@ -26,7 +26,8 @@ export class ManagedMessagingDirectory implements MessagingDirectory {
     if (scope.tenantId !== null) values.push(scope.tenantId);
     const rows = this.deps.db.prepare(`SELECT u.user_id,u.username,u.first_name,u.last_name FROM users u WHERE ${MESSAGING_DIRECTORY_ELIGIBLE} AND u.user_id IN (${ids.map(() => '?').join(',')})${tenant}`)
       .all(...values) as { user_id: string; username: string; first_name: string | null; last_name: string | null }[];
-    return rows.map(row => ({ id: row.user_id, name: ([row.first_name, row.last_name].filter(Boolean).join(' ').trim() || row.username).slice(0, 241), avatarUrl: this.deps.publicAvatar(row.user_id) }));
+    return rows.map(row => ({ id: row.user_id, name: ([row.first_name, row.last_name].filter(Boolean).join(' ').trim() || row.username).slice(0, 241),
+      avatarUrl: options?.namesOnly ? null : this.deps.publicAvatar(row.user_id) }));
   }
   assertScope(scope: ServiceDataScope): void {
     if (scope.tenantId !== null && this.deps.tenancy?.getTenant(scope.tenantId)?.status !== 'active') messagingFail('MESSAGING_NOT_FOUND', 404);

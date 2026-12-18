@@ -76,6 +76,7 @@ export function WorkspaceMessage({ message, controller, participant, timeline, a
   return <div className="zero-messaging-workspace-message" data-visibility={message.visibility} data-message-entry={animateEntry || undefined}>
     {message.visibility === 'staff' && <small className="zero-messaging-private-note">Private team note</small>}
     <NativeMessageBubble sequence={message.sequence} own={message.authorId === controller.userId} timeline={timeline} avatarActions={avatarActions}
+      mentions={message.deleted ? undefined : message.mentions}
       message={{ id: message.id, author: participant, text: message.deleted ? 'Message removed' : message.text,
       createdAt: message.createdAt, edited: !!message.editedAt, attachments: message.deleted ? [] : files, reactions: message.deleted ? [] : message.reactions,
       delivery: message.authorId === controller.userId ? 'accepted' : undefined }} onAttachment={file => { void download(file); }}

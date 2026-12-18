@@ -8,6 +8,7 @@ import type { MessagingWorkspaceController } from './messaging-workspace-control
 import type { MessagingWorkspaceState } from './workspace-state';
 import type { MessagingParticipant } from '../../messaging/presentation';
 import type { MessagingComposerProps } from './messaging-composer';
+import { hasMentionPicker, mentionTargets } from './workspace-mentions';
 import { VoiceComposer } from './voice-composer';
 import { ConversationTypingIndicator } from './conversation-activity';
 import { Button } from '../ui/button';
@@ -42,10 +43,17 @@ function NativeComposer(props: Props) {
     <ComposerBody {...props} typing={typing} /></>;
 }
 /** Bind commands to the current conversation and visibility, even if a picker returns late. */
-function ComposerBody({ controller, state, visibility, disabled, active, typing }: Props & { typing?: Pick<MessagingWorkspaceTyping, 'onTextChange' | 'clearTyping' | 'onCompositionStart' | 'onCompositionEnd'> }) {
+function ComposerBody({ controller, state, visibility, disabled, active, typing, participantFor }: Props & { typing?: Pick<MessagingWorkspaceTyping, 'onTextChange' | 'clearTyping' | 'onCompositionStart' | 'onCompositionEnd'> }) {
   const pending = state.draft.phase === 'sending' || state.draft.phase === 'unknown';
   const safe = (work: Promise<unknown>) => { void work.catch(() => {}); };
-  const composer: MessagingComposerProps = { value: state.draft.text, onChange: text => controller.edit(text, state.selectedId, visibility),
+  const { text, mentions } = state.draft;
+  const enabled = visibility === 'conversation' && hasMentionPicker(state);
+  const people = enabled && text.includes('@') ? mentionTargets(state, controller.userId) : [];
+  const retained = mentions?.filter(m => people.some(person => person.id === m.userId && text.slice(m.start, m.start + m.length) === '@' + person.label));
+  const stale = !pending && !state.loading && retained?.length !== mentions?.length;
+  const composer: MessagingComposerProps = { value: text, onChange: (next, ranges) => controller.edit(next, state.selectedId, visibility, ranges),
+    mentions, submitDisabled: stale,
+    mentionTargets: enabled ? active && !pending ? people.map(person => ({ ...participantFor(person.id), ...person })) : [] : undefined,
     maxLength: state.capabilities?.maxMessageLength,
     disabled: disabled || state.draft.phase === 'unknown', sending: state.draft.phase === 'sending', files: state.uploads,
     onSubmit: () => safe(controller.send(false, visibility, state.selectedId)),
@@ -53,6 +61,9 @@ function ComposerBody({ controller, state, visibility, disabled, active, typing 
     onRemoveFile: id => safe(controller.removeFile(id)),
     onTyping: typing?.onTextChange, onStopTyping: typing?.clearTyping, onCompositionStart: typing?.onCompositionStart, onCompositionEnd: typing?.onCompositionEnd };
   return <>
+    {stale && <p className="zero-messaging-workspace-notice" role="status">A mention is no longer available.
+      <Button type="button" size="xs" variant="ghost" onClick={() => controller.edit(text, state.selectedId, visibility, retained)}>Keep as plain text</Button>
+    </p>}
     {state.draft.error && <p role="alert" className="zero-messaging-workspace-notice">{state.draft.error}</p>}
     {state.draft.phase === 'unknown' && <div className="zero-messaging-workspace-tools"><Button size="sm" variant="outline" onClick={() => safe(controller.reconcileSend(state.selectedId))}>Check send result</Button>
       <Button size="sm" variant="ghost" onClick={() => safe(controller.send(true, visibility, state.selectedId))}>Retry same message</Button></div>}

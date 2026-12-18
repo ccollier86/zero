@@ -10,7 +10,8 @@ import { MenuActiveHighlight } from '../overlays/menu-active-highlight';
 import { cn } from '../../lib/utils';
 import type { MessagingConversationSummary, MessagingParticipant } from '../../messaging/presentation';
 import { useClientMaybe } from '../../frontend/client/client-context';
-import { useMessagingPresence } from './use-messaging-presence';
+import { useGuardianPresence } from '../../frontend/client/guardian-presence-hooks';
+import { conversationHeaderPresence, useMessagingPresence } from './use-messaging-presence';
 import { MessagingAvatar } from './messaging-avatar';
 import './messaging.css';
 
@@ -87,6 +88,8 @@ export interface ConversationHeaderProps {
   /** Optional participant controls on the header avatar, separate from conversation actions. */
   avatarActions?: React.ReactNode;
   subtitle?: React.ReactNode;
+  /** Use the status line in place of a generic subtitle in narrow conversations. */
+  compactStatus?: boolean;
   presence?: AvatarPresence;
   actions?: React.ReactNode;
   /** False omits automatic Guardian binding, not explicitly supplied presence. */
@@ -98,14 +101,16 @@ export function ConversationHeader(props: ConversationHeaderProps) {
   return client?.presence && props.livePresence !== false ? <ConnectedConversationHeader {...props} /> : <ConversationHeaderView {...props} />;
 }
 function ConnectedConversationHeader(props: ConversationHeaderProps) {
-  const { presenceFor } = useMessagingPresence();
-  return <ConversationHeaderView {...props} presence={props.presence ?? presenceFor(props.participant)} />;
+  const snapshot = useGuardianPresence();
+  return <ConversationHeaderView {...props} presence={props.presence ?? conversationHeaderPresence(snapshot, props.participant)} />;
 }
 /** Keep participant actions and conversation controls independently focusable. */
-function ConversationHeaderView({ participant, subtitle, presence, actions, avatarActions }: ConversationHeaderProps) {
+function ConversationHeaderView({ participant, subtitle, presence, actions, avatarActions, compactStatus }: ConversationHeaderProps) {
   return <div data-slot="conversation-header" className="zero-messaging-conversation-header">
     <MessagingAvatar participant={participant} actions={avatarActions} presence={presence} presenceEnabled className="zero-messaging-conversation-avatar" />
-    <div className="zero-messaging-header-identity"><h2>{participant.label}{participant.kind === 'assistant' && <span className="zero-messaging-assistant-tag">AI</span>}</h2><div>{subtitle}</div></div>
+    <div className="zero-messaging-header-identity"><h2>{participant.label}{participant.kind === 'assistant' && <span className="zero-messaging-assistant-tag">AI</span>}</h2><div>{compactStatus && presence
+      ? <><span className="zero-messaging-subtitle">{subtitle}</span><span className="zero-messaging-compact-status">{presence.label}</span></>
+      : subtitle}</div></div>
     {presence && <span className="zero-messaging-presence-label">{presence.label}</span>}
     <div className="zero-messaging-header-actions">{actions}</div>
   </div>;

@@ -23,7 +23,7 @@ function fixture(relationships = true) {
     participants: [{ id: 'resident', kind: 'user', role: 'member', joinedAt: 1 }, { id: kind === 'direct' ? 'staff' : 'housemate', kind: 'user', role: 'member', joinedAt: 1 }] });
   const runtime = { read: async (_scope: unknown, name: string, _input: unknown, check: () => void) => {
     check(); if (!admitted) throw new AuthError('Synthetic inaccessible conversation.', 'MESSAGING_NOT_FOUND', 404);
-    if (name === 'messaging.conversation') return conversation();
+    if (name === 'messaging.conversation' || name === 'messaging.conversation.roster') return conversation();
     if (name === 'messaging.conversations') return { items: [conversation()], hasMore: false, nextCursor: null };
     if (name === 'messaging.contacts') return { items: [{ id: 'contact', userId: 'staff', direction: 'outgoing', state: 'accepted', revision: 1, updatedAt: 1 }], hasMore: false, nextCursor: null };
     throw new Error('Unexpected synthetic query: ' + name);

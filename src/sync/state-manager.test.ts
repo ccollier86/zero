@@ -358,6 +358,15 @@ describe('authorization commit boundaries', () => {
     expect(mgr.getUserStateEntries('user1')).toEqual({ existing: 'value' });
   });
 
+  test('a managed Guardian lookup joins the snapshot fence without poisoning the read', () => {
+    expect(mgr.set('user1', 'theme', 'dark')).toEqual({ ok: true });
+    const seq = db.currentSeq;
+    const admitted = mgr.getUserStateSnapshot('user1', () => db.transaction(() => true));
+    expect(admitted).toEqual({ seq, entries: { theme: 'dark' } });
+    expect(mgr.getUserStateSnapshot('user1', () => db.transaction(() => false))).toBeNull();
+    expect(db.currentSeq).toBe(seq);
+  });
+
   test('validates snapshot authority inside the represented read snapshot', () => {
     expect(mgr.set('user1', 'secret', 'value')).toEqual({ ok: true });
     let observedTransaction = false;

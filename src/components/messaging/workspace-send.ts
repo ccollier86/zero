@@ -1,9 +1,13 @@
 /** Exact-intent send ownership. Unknown outcomes require a read/check or explicit same-key retry. */
-import type { DurableMessage } from '../../messaging/contracts';
+import type { DurableMessage, MessagingMention } from '../../messaging/contracts';
 import type { WorkspaceSource, MessagingWorkspaceDraft } from './workspace-state';
 import { EMPTY_MESSAGING_DRAFT, messagingErrorCode, messagingWriteWasRejected } from './workspace-state';
 interface SendMode { readonly visibility?: 'conversation' | 'staff'; readonly expectedOwnerEpoch?: number }
-interface Pending extends SendMode { readonly requestId: string; readonly text: string; readonly attachmentIds: readonly string[]; task?: Promise<void> }
+interface Pending extends SendMode { readonly requestId: string; readonly text: string; readonly mentions?: readonly MessagingMention[]; readonly attachmentIds: readonly string[]; task?: Promise<void> }
+/** Omit the field for ordinary messages so their original wire shape and intent hashes stay stable. */
+function content({ text, mentions }: Pick<MessagingWorkspaceDraft, 'text' | 'mentions'>) {
+  return mentions?.length ? { text, mentions: mentions.map(({ userId, start, length }) => ({ userId, start, length })) } : { text };
+}
 export class MessagingWorkspaceSends {
   private readonly drafts = new Map<string, MessagingWorkspaceDraft>();
   private readonly pending = new Map<string, Pending>();
@@ -11,12 +15,12 @@ export class MessagingWorkspaceSends {
     private readonly changed: () => void, private readonly accepted: (id: string, message: DurableMessage) => void) {}
   draft(id: string, visibility: 'conversation' | 'staff' = 'conversation'): MessagingWorkspaceDraft { return this.drafts.get(draftKey(id, visibility)) ?? EMPTY_MESSAGING_DRAFT; }
   hasUnfinished(): boolean { return this.drafts.size > 0 || this.pending.size > 0; }
-  edit(id: string, text: string, maximum: number, visibility: 'conversation' | 'staff' = 'conversation'): void {
+  edit(id: string, text: string, maximum: number, visibility: 'conversation' | 'staff' = 'conversation', mentions?: readonly MessagingMention[]): void {
     id = draftKey(id, visibility);
     if (!this.current() || this.pending.has(id)) return;
     if (!this.drafts.has(id) && this.drafts.size >= 32) throw new Error('Finish or clear an existing message draft first.');
     if (text.length > maximum) throw new Error('The draft exceeds the configured character limit.');
-    if (!text) this.drafts.delete(id); else this.drafts.set(id, { text, phase: 'editing', requestId: null, error: null });
+    if (!text) this.drafts.delete(id); else this.drafts.set(id, { ...content({ text, mentions: visibility === 'conversation' ? mentions : undefined }), phase: 'editing', requestId: null, error: null });
     this.changed();
   }
   send(id: string, attachments: readonly string[] = [], retry = false, mode: SendMode = {}): Promise<void> {
@@ -27,23 +31,23 @@ export class MessagingWorkspaceSends {
     if (pending && !retry) return Promise.resolve();
     if (!pending) {
       const draft = this.draft(id, mode.visibility); if (!draft.text.trim() && !attachments.length) return Promise.resolve();
-      pending = { requestId: crypto.randomUUID(), text: draft.text, attachmentIds: [...attachments], ...mode }; this.pending.set(key, pending);
+      pending = { requestId: crypto.randomUUID(), ...content(draft), attachmentIds: [...attachments], ...mode }; this.pending.set(key, pending);
     }
     const active = pending;
-    this.set(key, { text: active.text, phase: 'sending', requestId: active.requestId, error: null });
+    this.set(key, { ...content(active), phase: 'sending', requestId: active.requestId, error: null });
     const work = Promise.resolve().then(async () => {
       try {
-        const message = await this.source.messages.send(id, { text: active.text, attachmentIds: active.attachmentIds, visibility: active.visibility, expectedOwnerEpoch: active.expectedOwnerEpoch }, { requestId: active.requestId, signal: this.signal });
+        const message = await this.source.messages.send(id, { ...content(active), attachmentIds: active.attachmentIds, visibility: active.visibility, expectedOwnerEpoch: active.expectedOwnerEpoch }, { requestId: active.requestId, signal: this.signal });
         if (this.current()) this.finish(id, key, active, message);
       } catch (error) {
         if (!this.current()) return;
         if (messagingWriteWasRejected(error)) {
           const code = messagingErrorCode(error);
-          this.pending.delete(key); this.set(key, { text: active.text, phase: 'rejected', requestId: null, error: code === 'MESSAGING_PEER_RESTRICTED'
+          this.pending.delete(key); this.set(key, { ...content(active), phase: 'rejected', requestId: null, error: code === 'MESSAGING_PEER_RESTRICTED'
             ? 'This retained peer thread cannot receive new messages under the current policy. Use the team inbox for member conversations. Your draft is kept.'
             : 'This message was not accepted. Review it before trying again.' });
         }
-        else this.set(key, { text: active.text, phase: 'unknown', requestId: active.requestId, error: 'The send result is unconfirmed. Check its result or retry this same message; do not create another copy.' });
+        else this.set(key, { ...content(active), phase: 'unknown', requestId: active.requestId, error: 'The send result is unconfirmed. Check its result or retry this same message; do not create another copy.' });
       } finally { if (this.pending.get(key) === active) active.task = undefined; }
     }); active.task = work; return work;
   }
@@ -63,7 +67,8 @@ export class MessagingWorkspaceSends {
   }
   private finish(id: string, key: string, pending: Pending, message: DurableMessage, receiptId?: string): void {
     if (this.pending.get(key) !== pending || message.conversationId !== id || message.visibility !== (pending.visibility ?? 'conversation') || (receiptId ? message.id !== receiptId : message.text !== pending.text
-      || JSON.stringify(message.attachmentIds) !== JSON.stringify(pending.attachmentIds))) throw new Error('Incompatible send acknowledgment.');
+      || JSON.stringify(message.attachmentIds) !== JSON.stringify(pending.attachmentIds)
+      || JSON.stringify(content(message).mentions) !== JSON.stringify(pending.mentions))) throw new Error('Incompatible send acknowledgment.');
     this.pending.delete(key); this.drafts.delete(key); this.accepted(id, message); this.changed();
   }
   private set(id: string, draft: MessagingWorkspaceDraft): void { this.drafts.set(id, draft); this.changed(); }

@@ -1,0 +1,58 @@
+/* The popover's collision boundary follows the actual keyboard-resized conversation pane. */
+.zero-messaging-mentions {
+  display: flex;
+  flex-direction: column;
+  width: min(18rem, calc(100vw - 1.5rem));
+  padding: var(--zero-theme-space-1, .25rem);
+  border-radius: calc(2 * var(--zero-theme-radius-panel, .5rem));
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--zero-theme-shadow-floating, var(--shadow-md));
+}
+.zero-messaging-mentions [role=listbox] {
+  max-height: min(14rem, var(--zero-theme-picker-list-max-height, 18.5rem));
+  overscroll-behavior: contain;
+}
+.zero-messaging-mentions [role=option] {
+  justify-content: flex-start;
+  width: 100%;
+  height: auto;
+  min-height: max(2.5rem, var(--zero-theme-menu-row-min-height, 0px), var(--zero-theme-hit-target-min, 0px));
+  gap: var(--zero-theme-space-2, .5rem);
+  padding: var(--zero-theme-menu-row-padding-block, .375rem) var(--zero-theme-menu-row-padding-inline, .625rem);
+  border-radius: var(--zero-theme-radius-surface, .625rem);
+  font-size: var(--zero-type-label-size, .875rem);
+  color: var(--popover-foreground);
+  transition-property: color, background-color;
+  transition-duration: var(--zero-theme-duration-instant, 120ms);
+}
+.zero-messaging-mentions [role=option][aria-selected=true] {
+  color: var(--accent-foreground);
+  background: var(--accent);
+}
+.zero-messaging-mentions [role=option] > [dir=auto] {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.zero-messaging-mentions .zero-messaging-avatar { --zero-messaging-avatar-size: 1.75rem }
+.zero-messaging-mention {
+  background: color-mix(in oklab, currentColor 12%, transparent);
+  color: inherit;
+  font-weight: var(--zero-theme-weight-semibold, 600);
+  border-radius: var(--radius);
+  padding-inline: .15em;
+  box-decoration-break: clone;
+}
+@media (max-width: 48rem), (any-pointer: coarse) {
+  .zero-messaging-mentions [role=option] {
+    min-height: max(44px, var(--zero-theme-menu-row-min-height, 0px), var(--zero-theme-hit-target-min, 0px));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zero-messaging-mentions [role=option] { transition: none }
+}
+@media (forced-colors: active) {
+  .zero-messaging-mentions [aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px }
+  .zero-messaging-mention { text-decoration: underline }
+}

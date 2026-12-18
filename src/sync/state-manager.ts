@@ -131,12 +131,15 @@ export class StateManager {
     validateCurrentAuthority?: () => boolean,
   ): StateSnapshot | null {
     this.assertNotDisposed();
-    const snapshot = this.db.readAtCurrentSequence(() => {
-      if (validateCurrentAuthority && !hasCurrentAuthority(validateCurrentAuthority)) return null;
-      return mapToEntries(this.loadFromSQLite(userId));
-    });
-    if (snapshot.value === null) return null;
-    return { entries: snapshot.value, seq: snapshot.seq };
+    const read = () => {
+      const snapshot = this.db.readAtCurrentSequence(() => mapToEntries(this.loadFromSQLite(userId)));
+      return { entries: snapshot.value, seq: snapshot.seq };
+    };
+    if (!validateCurrentAuthority) return read();
+    // Guardian resolves web sessions inside a managed SYSTEM transaction. Join
+    // that transaction before entering the pure snapshot reader, which forbids
+    // managed transactions. Keep the fence, cursor and rows in one SQLite view.
+    return this.db.transaction(() => hasCurrentAuthority(validateCurrentAuthority) ? read() : null);
   }
 
   /**

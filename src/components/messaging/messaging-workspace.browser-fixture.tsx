@@ -8,7 +8,19 @@ import { MessagingWorkspace } from './messaging-workspace';
 import { SupportChat } from './support-chat';
 import { NotificationProvider, useNotificationContext } from '../../frontend/client/notification-provider';
 import { useNotificationSounds } from '../../frontend/client/notification-feedback-provider';
+import { useGuardianPresence } from '../../frontend/client/guardian-presence-hooks';
+import { useClientMaybe } from '../../frontend/client/client-context';
+import { NotificationSoundSettings } from '../profile-settings/notification-sound-settings';
+import { UserPresenceSettings } from '../profile-settings/user-presence-settings';
 import { Toaster } from '../ui/sonner';
+function Preferences() {
+  const user = useClientMaybe()?.user, live = useGuardianPresence();
+  const observation = user && live.observations[user.userId];
+  return <div className="profile-settings">
+    <span data-testid="observed-status">{observation && !observation.stale && observation.status}</span>
+    <UserPresenceSettings /><NotificationSoundSettings />
+  </div>;
+}
 function SoundControls() {
   const sounds = useNotificationSounds();
   const { notifications } = useNotificationContext();
@@ -34,11 +46,13 @@ function FixtureWorkspace({ query }: { query: URLSearchParams }) {
 async function mount() {
   const query = new URLSearchParams(location.search);
   if (location.pathname === '/support') { createRoot(document.getElementById('root')!).render(<StrictMode><SupportChat entry="website" mode="human" /></StrictMode>); return; }
-  const client = createClient({ url: location.origin, auth: true, presence: true, autoConnect: false });
+  const client = createClient({ url: location.origin, auth: true, presence: true, stateSync: query.has('sync'), autoConnect: false });
   await client.login(query.get('user') === 'peer' ? 'workspace-peer' : query.get('user') === 'other' ? 'workspace-other' : 'workspace-admin', 'Synthetic-workspace-password-123');
   client.connect();
   createRoot(document.getElementById('root')!).render(<StrictMode><AppProvider url={location.origin} tables={{}} auth notificationSounds={query.has('sounds')}>
-    <NotificationProvider>{query.has('sounds') && <SoundControls />}<FixtureWorkspace query={query} /><Toaster /></NotificationProvider>
+    <NotificationProvider>{query.has('sounds') && <SoundControls />}
+      {query.has('preferences') ? <Preferences />
+        : <FixtureWorkspace query={query} />}<Toaster /></NotificationProvider>
   </AppProvider></StrictMode>);
 }
 void mount().catch(() => { document.getElementById('root')!.textContent = 'Synthetic workspace could not start.'; });

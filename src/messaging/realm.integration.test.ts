@@ -1,6 +1,6 @@
 /** Synthetic file/WAL actors, not HTTP or Guardian qualification. Real current-authority transport is a separate gate. */
 import { expect, test } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseCoordinator } from '../databases/database-coordinator';
@@ -34,7 +34,7 @@ async function fixture(legacy: boolean | '9' = false) {
     async restart() { lease.release(); await owner.close(); legacy = false; data = await open(); },
     /** Synthetic offline clock/quota fault injection only, never an application migration or a public escape hatch. */
     async fault(run: (db: Database) => void) { lease.release(); await owner.close(); const database = new Database(resolveDatabaseFile(root, 'messaging:content').path); try { run(database); } finally { database.close(); } data = await open(); },
-    async close() { lease.release(); await owner.close(); },
+    async close() { lease.release(); await owner.close(); await rm(root, { recursive: true, force: true }); },
   };
 }
 const alice = { scopeId: 'application', id: 'user-alice', kind: 'user', staff: false };
@@ -155,7 +155,46 @@ test('a checked peer-recipient snapshot cannot admit a send after canonical memb
   } finally { await f.close(); }
 }, 30000);
 
-test('a populated retained v9 realm upgrades only inbox indexes and preserves identities, history and accepted request receipts', async () => {
+test('mentions preserve pre-upgrade text receipts and fix selected recipients at the accepted group send', async () => {
+  const f = await fixture('9'), conversationId = 'conversation-one';
+  const text = '@Bob', mentions = [{ userId: bob.id, start: 0, length: text.length }];
+  try {
+    const old = { ...send(1), text };
+    await f.command('messaging.conversation.create', { ...create(), userIds: [bob.id, carol.id] });
+    expect((await f.command('messaging.message.send', old)).ok).toBe(true);
+    await f.fault(db => expect(db.query("SELECT name FROM pragma_table_info('messaging_messages') WHERE name='mentions_json'").all()).toEqual([]));
+    await f.restart();
+    const replay = (await f.command('messaging.message.send', { ...old, mentions: [] })).value;
+    expect(replay.id).toBe(old.id); expect(replay.mentions).toBeUndefined();
+    expect((await f.command('messaging.message.send', { ...old, mentions, peerRevision: 1 })).code).toBe('MESSAGING_INTENT_CONFLICT');
+    const selected = { ...send(2), text, mentions, peerRevision: 1, notificationsEnabled: true };
+    expect((await f.command('messaging.message.send', { ...selected, peerRevision: 2 })).code).toBe('MESSAGING_REVISION_CONFLICT');
+    expect((await f.command('messaging.message.send', { ...selected, mentions: [{ ...mentions[0], userId: staff.id }] })).code).toBe('MESSAGING_INPUT_INVALID');
+    expect((await f.command('messaging.message.send', selected)).value.mentions).toEqual(mentions);
+    await f.restart();
+    expect((await f.command('messaging.message.send', selected)).value.id).toBe(selected.id);
+    const messages = (await f.query('messaging.messages', { actor: bob, conversationId })).value.items;
+    expect(messages).toHaveLength(2);
+    expect(messages.find((row: any) => row.id === old.id).mentions).toBeUndefined();
+    expect(messages.find((row: any) => row.id === selected.id).mentions).toEqual(mentions);
+    const jobs = (await f.query('messaging.jobs.pending', { scopeId: 'application' })).value;
+    expect(jobs).toHaveLength(1);
+    const audience = async () => (await f.query('messaging.notification.context', { scopeId: 'application', id: jobs[0].id })).value;
+    const snapshot = await audience();
+    expect(snapshot.noticeSenderId).toBe(alice.id);
+    expect(snapshot.recipients).toHaveLength(2);
+    expect(snapshot.recipients.find((row: any) => row.id === bob.id).mentionMembership).toMatch(/^[a-f0-9]{64}$/);
+    expect(snapshot.recipients.find((row: any) => row.id === carol.id)).toEqual({ id: carol.id, staff: false });
+    expect(snapshot.currentRecipientIds).toContain(bob.id);
+    const edit = { actor: alice, conversationId, id: selected.id, requestId: 'edited', expectedRevision: 1, text: '@Bob again', maxMessageLength: 20000, action: 'edit' };
+    const edited = (await f.command('messaging.message.change', edit)).value;
+    expect(edited.revision).toBe(2); expect(edited.mentions).toBeUndefined();
+    expect((await audience()).currentRecipientIds).toEqual([carol.id]);
+    await f.fault(db => expect(db.query('SELECT mentions_json FROM messaging_messages WHERE id=?').get(selected.id)).toEqual({ mentions_json: null }));
+  } finally { await f.close(); }
+}, 30000);
+
+test('a populated retained v9 realm upgrades inbox indexes and preserves identities, history and accepted request receipts', async () => {
   const f = await fixture('9');
   try {
     await f.command('messaging.conversation.create', create()); await f.command('messaging.message.send', send(1));

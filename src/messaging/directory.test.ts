@@ -22,6 +22,8 @@ test('discovery, exact display resolution and automatic groups exclude unfinishe
     expect(directory.groupCandidates(app, '', 50).ids).toEqual(['foreign', 'ready']);
     expect(directory.resolve(app, ['ready', 'registration', 'admin', 'password', 'verify', 'suspended']).map(row => row.id)).toEqual(['ready']);
     expect(directory.resolve(tenant, ['ready', 'foreign']).map(row => row.id)).toEqual(['ready']);
+    const names = new ManagedMessagingDirectory({ db, users: {} as UserStore, tenancy, publicAvatar: () => { throw new Error('Unexpected avatar lookup'); } });
+    expect(names.resolve(tenant, ['ready', 'foreign', 'registration'], { namesOnly: true })).toEqual([{ id: 'ready', name: 'Ready', avatarUrl: null }]);
     for (const id of ['registration', 'admin', 'password', 'verify', 'suspended']) expect(() => directory.assertRecipient(app, id)).toThrow();
     expect(() => directory.assertRecipient(app, 'ready')).not.toThrow();
     let admitted = true;

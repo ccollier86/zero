@@ -43,7 +43,7 @@ import {
   SidebarRail,
   useSidebar,
 } from '#zero/components/sidebar';
-import { Avatar, AvatarFallback, AvatarImage } from '#zero/components/ui/avatar';
+import { AppShellAccountMenu } from './app-shell-account-menu';
 import {
   AnimateIcon,
   Bell,
@@ -560,64 +560,16 @@ function AppShellUserMenu({
   user: AppShellUser;
   items?: AppShellMenuItem[];
 }) {
-  const isMobile = useIsMobile();
   const menuItems = items ?? buildDefaultUserMenu(user);
-
   return (
-    <SidebarMenu>
-      <SidebarMenuItem>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <AnimatedIconTrigger>
-              <SidebarMenuButton
-                size="lg"
-                tooltip={user.name}
-                className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
-              >
-                <Avatar className="h-8 w-8 rounded-lg">
-                  {user.avatar ? <AvatarImage src={user.avatar} alt={user.name} /> : null}
-                  <AvatarFallback className="rounded-lg">
-                    {user.fallback ?? getInitials(user.name, user.email)}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="grid flex-1 text-left text-sm leading-tight">
-                  <span className="truncate font-semibold">{user.name}</span>
-                  {user.email ? <span className="truncate text-xs">{user.email}</span> : null}
-                </div>
-                <ChevronDown className="ml-auto size-4" />
-              </SidebarMenuButton>
-            </AnimatedIconTrigger>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            className="w-[--radix-dropdown-menu-trigger-width] min-w-56 rounded-lg"
-            side={isMobile ? 'bottom' : 'right'}
-            align="end"
-            sideOffset={4}
-          >
-            <DropdownMenuLabel className="p-0 font-normal">
-              <div className="flex items-center gap-2 px-1 py-1.5 text-left text-sm">
-                <Avatar className="h-8 w-8 rounded-lg">
-                  {user.avatar ? <AvatarImage src={user.avatar} alt={user.name} /> : null}
-                  <AvatarFallback className="rounded-lg">
-                    {user.fallback ?? getInitials(user.name, user.email)}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="grid flex-1 text-left text-sm leading-tight">
-                  <span className="truncate font-semibold">{user.name}</span>
-                  {user.email ? <span className="truncate text-xs">{user.email}</span> : null}
-                </div>
-              </div>
-            </DropdownMenuLabel>
-            {menuItems.length ? (
-              <>
-                <DropdownMenuSeparator />
-                <AppShellMenuItems items={menuItems} />
-              </>
-            ) : null}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </SidebarMenuItem>
-    </SidebarMenu>
+    <AppShellAccountMenu user={user}>
+      {menuItems.length ? (
+        <>
+          <DropdownMenuSeparator />
+          <AppShellMenuItems items={menuItems} />
+        </>
+      ) : null}
+    </AppShellAccountMenu>
   );
 }
 

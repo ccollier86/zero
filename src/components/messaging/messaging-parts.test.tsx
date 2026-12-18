@@ -4,6 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ClientProvider } from '../../frontend/client/client-context';
 import type { NativeMessagingAttachmentDisplay, MessagingMessageDisplay } from '../../messaging/presentation';
 import type { Client } from '../../frontend/client/sdk';
+import { EMPTY_GUARDIAN_PRESENCE, type GuardianPresenceClientSnapshot } from '../../frontend/client/guardian-presence-client';
+import { conversationHeaderPresence } from './use-messaging-presence';
 import { installMinimalHookDom } from '../../frontend/client/test-fixtures/react-hook-dom';
 import {
   ConversationTypingIndicator, ConversationAssistantActivity, MessageBubble, NativeMessageBubble,
@@ -11,6 +13,18 @@ import {
   ConversationHeader,
   useConversationTyping,
 } from '@zero/framework/messaging';
+
+test('only admitted mention ranges render highlights and labels remain escaped text', () => {
+  const text = '🙂 @<Lee> @<Lee>';
+  const render = (start: number) => renderToStaticMarkup(createElement(NativeMessageBubble, {
+    message: { id: 'msg', text, createdAt: 0, author: { id: 'alice', kind: 'user', label: 'Alice' } },
+    mentions: [{ start, length: 6, userId: 'opaque-user-key' }],
+  }));
+  const html = render(3);
+  expect(html).toContain('🙂 <span class="zero-messaging-mention">@&lt;Lee&gt;</span> @&lt;Lee&gt;');
+  expect(html).not.toContain('opaque-user-key');
+  expect(render(4)).not.toContain('zero-messaging-mention');
+});
 
 test('typing is accessible, escapes display labels and never invents an active participant', () => {
   expect(renderToStaticMarkup(createElement(ConversationTypingIndicator, { participants: [] }))).toBe('');
@@ -62,6 +76,31 @@ test('conversation presence is explicit, list labels escape and unread count doe
   expect(output).not.toContain('avatar-presence-indicator'); expect(output).not.toContain('Online');
   const header = renderToStaticMarkup(createElement(ConversationHeader, { participant, presence: { label: 'Available', tone: 'success' } }));
   expect(header).toContain('Available'); expect(header).toContain('data-variant="ring"');
+});
+test('the connected header counts confirmed Away time only for a fresh matching peer', () => {
+  const peer = { id: 'peer', label: 'Peer', kind: 'user' as const };
+  const updatedAt = 1_650_000_000_000, ownerLeaseDurationMs = 45_000;
+  const observation = { userId: peer.id, status: 'away', connected: true, ownerEpoch: 2, revision: 3, stale: false,
+    updatedAt, freshUntil: updatedAt + 12 * 60_000 + ownerLeaseDurationMs };
+  const snapshot: GuardianPresenceClientSnapshot = { ...EMPTY_GUARDIAN_PRESENCE, status: 'ready',
+    observations: { peer: observation }, capabilities: { enabled: true, state: 'ready', topology: 'single-owner',
+      serverTime: updatedAt, ownerLeaseDurationMs, heartbeatIntervalMs: 10_000, idleAfterMs: 300_000, awayAfterMs: 900_000,
+      canReportActivity: true, canSetIntent: true, statuses: [
+        { key: 'away', label: 'Away', tone: 'warning', selectable: true },
+        { key: 'focus', label: 'Focus', tone: 'primary', selectable: true },
+      ] } };
+  const label = (patch: Partial<typeof observation>) => conversationHeaderPresence({
+    ...snapshot, observations: { peer: { ...observation, ...patch } },
+  }, peer)?.label;
+  expect(label({})).toBe('Away for 12 min');
+  expect(label({ updatedAt: updatedAt + 11 * 60_000 + 1 })).toBe('Away');
+  expect(label({ updatedAt: updatedAt + 14 * 60_000 })).toBe('Away');
+  expect(label({ freshUntil: updatedAt + 3_600_000 + ownerLeaseDurationMs })).toBe('Away for 1 hr');
+  expect(label({ freshUntil: updatedAt + 2 * 86_400_000 + ownerLeaseDurationMs })).toBe('Away for 2 days');
+  expect(label({ status: 'focus' })).toBe('Focus');
+  for (const patch of [{ stale: true }, { connected: false }, { freshUntil: updatedAt }, { userId: 'former' }]) expect(label(patch)).toBeUndefined();
+  expect(conversationHeaderPresence({ ...snapshot, status: 'pending' }, peer)).toBeUndefined();
+  expect(conversationHeaderPresence(snapshot, { ...peer, kind: 'group' })).toBeUndefined();
 });
 test('messaging preserves explicit dot/badge variants and carries avatar shape to image and status decoration', () => {
   const participant = { id: 'u1', kind: 'user' as const, label: 'Alice', avatarShape: 'square' as const };

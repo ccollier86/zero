@@ -40,7 +40,13 @@ export class GuardianPresenceActivity {
   }
   private readonly activity = (): void => {
     if (!this.running || !this.environment?.isVisible()) return;
-    this.lastHumanAt = this.environment.now(); this.dirtyActivity = true;
+    // Publish the first interaction after a quiet stretch immediately. Otherwise
+    // a newly active person can keep an Away ring until the next heartbeat.
+    const now = this.environment.now();
+    const returning = now - this.lastHumanAt >= 2 * this.cadence;
+    this.lastHumanAt = now;
+    this.dirtyActivity = true;
+    if (returning) this.report();
   };
   private readonly visibility = (): void => { this.report(); };
   private report(): void {

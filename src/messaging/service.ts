@@ -25,6 +25,9 @@ import { selectMessagingConversationAssistant, type MessagingAssistantRoute } fr
 import { cloneDatabaseSerializableValue } from '../databases/database-operations';
 import type { MessagingRelationshipNotice, MessagingRelationshipReader } from './relationship-policy';
 import { captureGroupReuse, groupRoster } from './matching-group';
+import { captureMessagingMentions } from './message-mentions';
+import { mentionLabel } from './mention-boundaries';
+import type { MessagingRoster } from './mention-roster';
 
 export interface MessagingAuthority { readonly access: RequestAuthorizationAccess; readonly scope: ServiceDataScope; assertCurrentAuthoritySync(): void }
 export interface MessagingDirectory {
@@ -32,7 +35,7 @@ export interface MessagingDirectory {
   /** Must be synchronous and return no authority supplied by the client. */
   assertRecipient(scope: ServiceDataScope, userId: string): void;
   list(scope: ServiceDataScope, actorId: string, query: { after?: string; limit?: number; search?: string }, staffOnly?: boolean, directPeers?: readonly string[]): MessagingPage<MessagingDirectoryEntry>;
-  resolve?(scope: ServiceDataScope, userIds: readonly string[]): readonly MessagingDirectoryEntry[];
+  resolve?(scope: ServiceDataScope, userIds: readonly string[], options?: { readonly namesOnly: true }): readonly MessagingDirectoryEntry[];
   /** Synchronous current SYSTEM eligibility, evaluated only when a new native notice is first committed. */
   notificationRecipient(scope: ServiceDataScope, userId: string, staff: boolean, conversationKind?: string | null): boolean;
   /** Current account, tenant and named-bot policy; absent adapters never admit internal assistant work. */
@@ -135,6 +138,25 @@ export class MessagingService {
     };
     const people = (ids: readonly string[]) => (this.deps.directory.resolve?.(scope, ids) ?? []).map(row => ({ ...row,
       ...(this.deps.privateAvatar ? { privateAvatar: privateAvatar(row.id) ?? null } : {}) }));
+    const roster = (id: string, signal?: AbortSignal) => read<MessagingRoster>('messaging.conversation.roster', { id: messagingId(id) }, signal);
+    const mentionScope = !!this.deps.directory.resolve && (identity.sessionKind !== 'native' || identity.scope?.includes('messaging:write'));
+    /** Use current named eligibility, never a fallback label, stale client list or an account outside this chat. */
+    const mentionTargets = (record: MessagingRoster, displays: readonly MessagingDirectoryEntry[]) => {
+      const labels = new Map<string, string>();
+      if (!mentionScope || !record.canMention) return labels;
+      const group = record.managedGroupId;
+      const related = group && this.deps.relationships ? this.deps.directory.relationshipRecipients?.(scope, {
+        conversationKind: record.kind, managedGroupId: group, senderId: identity.userId, relationshipEpochs: record.epochs,
+      }) : undefined;
+      for (const display of displays) {
+        const label = mentionLabel(display.name);
+        if (!label || display.id === identity.userId) continue;
+        if (group && !(this.deps.relationships ? related?.has(display.id) : this.deps.directory.groupRecipient?.(scope, display.id, group))) continue;
+        if (this.deps.config.portal && !this.deps.directory.notificationRecipient(scope, display.id, true, record.kind)) continue;
+        labels.set(display.id, label);
+      }
+      return labels;
+    };
     const decorate = (rows: readonly ConversationRecord[]) => directMessagingDisplay(rows, people).map(row => {
       const assistant = row.assistantId ? this.deps.config.assistants[row.assistantId] : undefined;
       const inbox = row.inboxId ? this.deps.config.supportInboxes?.[row.inboxId] : undefined;
@@ -213,6 +235,7 @@ export class MessagingService {
         const captured = actor();
         return { enabled: true, directory: this.deps.config.directory, canSupport: captured.staff, maxMessageLength: this.deps.config.maxMessageLength, maxParticipants: this.deps.config.maxParticipants, maxUploadBytes: this.deps.config.maxUploadBytes,
           ...(!captured.portal && captured.kind === 'user' ? { readSharing: true } : {}),
+          ...(!captured.portal && captured.kind === 'user' && mentionScope ? { mentions: true } : {}),
           ...(!captured.portal && captured.directEpochs === undefined ? { historyPeriods: true } : {}),
           ...(!captured.portal && captured.kind === 'user' && captured.directEpochs === undefined
             && this.deps.config.maxParticipants >= 3 ? { reuseMatchingGroup: true } : {}),
@@ -240,10 +263,12 @@ export class MessagingService {
         }),
         get: (id, options) => audit('conversation', messagingId(id), () => conversation(id, options?.signal)),
         people: (id, options) => audit('directory', messagingId(id), async () => {
-          const captured = actor(), check = final(captured), record = await conversation(id, options?.signal);
+          const captured = actor(), check = final(captured), record = await roster(id, options?.signal);
           check(); options?.signal?.throwIfAborted();
-          const users = new Map(people(record.participants.filter(row => row.kind === 'user').map(row => row.id)).map(row => [row.id, row]));
+          const displays = people(record.participants.filter(row => row.kind === 'user').map(row => row.id));
+          const users = new Map(displays.map(row => [row.id, row])), targets = mentionTargets(record, displays);
           const items = record.participants.map(member => ({ id: member.id, kind: member.kind,
+            ...(member.kind === 'user' && targets.has(member.id) ? { mentionable: true } : {}),
             name: member.kind === 'user' ? users.get(member.id)?.name ?? 'Member' : member.kind === 'external' ? 'Visitor'
               : this.deps.config.assistants[member.id.slice('assistant:'.length)]?.name ?? 'Assistant',
             avatarUrl: member.kind === 'user' ? users.get(member.id)?.avatarUrl ?? null : null,
@@ -297,12 +322,31 @@ export class MessagingService {
         get: (conversationId, id, opts) => audit('history', messagingId(conversationId), () => message(conversationId, id, opts?.signal)),
         list: (conversationId, query = {}, opts) => audit('history', messagingId(conversationId), () => read('messaging.messages', { conversationId: messagingId(conversationId), query }, opts?.signal)),
         send: (conversationId, input, options) => {
-          const r = cloneDatabaseSerializableValue(messagingRecord(input, ['text', 'attachmentIds', 'visibility', 'expectedOwnerEpoch'])) as Readonly<Record<string, unknown>>, opts = mutation(options);
+          const r = cloneDatabaseSerializableValue(messagingRecord(input, ['text', 'mentions', 'attachmentIds', 'visibility', 'expectedOwnerEpoch'])) as Readonly<Record<string, unknown>>, opts = mutation(options);
+          const text = r.mentions === undefined ? '' : messagingText(r.text, this.deps.config.maxMessageLength, true);
+          const mentions = captureMessagingMentions(r.mentions, text, identity.userId);
           const portalActor = this.deps.config.portal ? actor(true) : null, current = portalActor ? final(portalActor, true) : undefined;
-          const commit = (recipients: readonly string[] = [], peerRevision?: number) => afterCommit(write<DurableMessage>('messaging.message.send', {
+          const commit = (recipients: readonly string[] = [], peerRevision?: number, checkMentions?: () => void) => afterCommit(write<DurableMessage>('messaging.message.send', {
             ...r, conversationId: messagingId(conversationId), id: 'message_' + messagingHash([scopeId, identity.userId, opts.requestId]).slice(0, 40), maxMessageLength: this.deps.config.maxMessageLength,
             ...(peerRevision === undefined ? {} : { peerRevision }), assistantEnabled: Boolean(assistantPolicy), assistantPolicy, inboxAssistants, notificationsEnabled: this.deps.config.notifications, notificationPath: this.deps.config.notificationPath,
-          }, opts, recipients, () => { current?.(); if (peerRevision !== undefined) peer(recipients, 'MESSAGING_PEER_RESTRICTED'); }), accepted => message(conversationId, accepted.id, opts.signal));
+          }, opts, recipients, () => { current?.(); if (portalActor && peerRevision !== undefined) peer(recipients, 'MESSAGING_PEER_RESTRICTED'); checkMentions?.(); }), accepted => message(conversationId, accepted.id, opts.signal));
+          if (mentions.length) {
+            const captured = actor(true), check = final(captured, true);
+            if (captured.portal || r.visibility === 'staff') messagingFail('MESSAGING_INPUT_INVALID', 422);
+            return roster(conversationId, opts.signal).then(record => {
+              check();
+              const users = record.participants.filter(row => row.kind === 'user' && row.id !== captured.id).map(row => row.id);
+              const ids = [...new Set(mentions.map(item => item.userId))];
+              if (!record.canMention || ids.some(id => !users.includes(id))) messagingFail('MESSAGING_INPUT_INVALID', 422);
+              // Only admitted, bounded targets reach the directory. Recheck names and scope at commit admission.
+              return commit(portalActor ? users : ids, record.revision, () => {
+                const labels = mentionTargets(record, this.deps.directory.resolve?.(scope, ids, { namesOnly: true }) ?? []);
+                if (mentions.some(({ userId, start, length }) => labels.get(userId) !== text.slice(start, start + length))) {
+                  messagingFail('MESSAGING_INPUT_INVALID', 422);
+                }
+              });
+            });
+          }
           // Ordinary portal actors are already support-only in the worker.
           // Only operators need the extra retained-peer recipient preflight.
           if (!portalActor || portalActor.portal) return commit();

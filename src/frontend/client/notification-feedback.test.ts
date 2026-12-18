@@ -43,8 +43,8 @@ test('only live inserts alert; snapshots, reconnect catchup, cache/receipt updat
   ]) expect(liveNotificationInsert(event)).toBeNull();
 });
 test('sound configuration is opt-in, independently selectable and bounded', () => {
-  expect(notificationSoundOptions(undefined)).toEqual({ chat: false, notifications: false, muted: false, volume: 0.5 });
-  expect(notificationSoundOptions(true)).toEqual({ chat: true, notifications: true, muted: false, volume: 0.5 });
+  expect(notificationSoundOptions(undefined)).toEqual({ chat: false, notifications: false, mentions: false, tones: {}, muted: false, volume: 0.5 });
+  expect(notificationSoundOptions(true)).toEqual({ chat: true, notifications: true, mentions: true, tones: {}, muted: false, volume: 0.5 });
   expect(notificationSoundOptions({ chat: true, volume: Infinity }).volume).toBe(0.5);
   expect(notificationSoundOptions({ notifications: true, volume: 4 }).volume).toBe(1);
   expect(notificationSoundOptions({ volume: -1 }).volume).toBe(0);
@@ -72,17 +72,43 @@ test('blocked autoplay is quiet/recoverable; unlocking and retired audio never q
     owner = createNotificationAudio(notificationSoundOptions(true), status => statuses.push(status));
     const until = Date.now() + 2000;
     while (!statuses.includes('locked')) { if (Date.now() >= until) throw new Error('Synthetic media did not load.'); await new Promise(resolve => setTimeout(resolve, 5)); }
-    expect(created).toHaveLength(2);
+    expect(created).toHaveLength(3);
     owner.play('chat'); expect(created.reduce((total, audio) => total + audio.audible, 0)).toBe(0);
     owner.unlock(); await Promise.resolve(); await Promise.resolve();
     expect(statuses.at(-1)).toBe('blocked');
     rejectPlay = false; owner.unlock(); owner.play('chat'); await Promise.resolve();
     expect(statuses.at(-1)).toBe('ready'); expect(created.reduce((total, audio) => total + audio.audible, 0)).toBe(0);
     owner.play('chat'); owner.play('notification');
-    expect(created.map(audio => audio.audible)).toEqual([1, 0]); // One shared burst, no overlapping general cue.
+    expect(created.map(audio => audio.audible)).toEqual([1, 0, 0]); // One shared burst, no overlapping general cue.
+    owner.play('mention', true); owner.play('mention', true);
+    expect(created.map(audio => audio.audible)).toEqual([1, 0, 1]);
+    owner.setVolume(0.25); owner.preview('notification');
+    expect(created[1]?.volume).toBe(0.25);
     owner.dispose(); owner.play('notification'); owner.unlock();
-    expect(created.map(audio => audio.audible)).toEqual([1, 0]); expect(created.every(audio => audio.pauses > 0 && audio.src === '')).toBe(true);
+    expect(created.map(audio => audio.audible)).toEqual([1, 1, 1]); expect(created.every(audio => audio.pauses > 0 && audio.src === '')).toBe(true);
     const off = createNotificationAudio(notificationSoundOptions(undefined), status => statuses.push(status));
-    off.unlock(); off.play('chat'); off.dispose(); expect(statuses.at(-1)).toBe('disabled'); expect(created).toHaveLength(2);
+    off.unlock(); off.play('chat'); off.dispose(); expect(statuses.at(-1)).toBe('disabled'); expect(created).toHaveLength(3);
   } finally { owner?.dispose(); restore('Audio', savedAudio); restore('document', savedDocument); }
+});
+
+test('active mentions play once without a toast and cannot bypass personal mutes', () => {
+  const played: NotificationSoundKind[] = [];
+  let silenced = false;
+  const feedback = new NotificationFeedback(() => true, kind => played.push(kind),
+    (conversation, sender) => silenced || sender === 'blocked' || conversation === 'quiet');
+  const selected = (id: string, conversationId: string, sender_id: string) => ({ ...notice(id), sender_id,
+    metadata: JSON.stringify({ zero: { version: 1, kind: 'chat', conversationId, messageId: id, mention: true } }) });
+  feedback.registerConversation('active', () => true);
+  const mention = selected('1', 'active', 'sender');
+  expect(feedback.claimToast(mention)).toBe(false);
+  feedback.observe(mention); feedback.observe(mention);
+  expect(feedback.allowInterruption(mention)).toBe(false);
+  for (const row of [selected('2', 'active', 'blocked'), selected('3', 'quiet', 'sender')]) {
+    feedback.observe(row); expect(feedback.claimToast(row)).toBe(false);
+  }
+  silenced = true;
+  const dnd = selected('4', 'other', 'sender');
+  feedback.observe(dnd); silenced = false; feedback.observe(dnd);
+  expect(feedback.claimToast(dnd)).toBe(false);
+  expect(played).toEqual(['mention']);
 });

@@ -5,31 +5,63 @@ import { readAuthorizationScopeBoundaryKey, useAuthorizationScopeBoundary } from
 import type { InternalClient } from './sdk';
 import { useOnNewNotification } from './notification-hooks';
 import type { Notification } from './notification-hooks';
-import { NotificationFeedback } from './notification-feedback';
+import { NotificationFeedback, type NotificationSoundKind } from './notification-feedback';
+import { isMutedTarget, isQuietHour, soundFor } from './notification-sound-policy';
+import { useSoundPreferences } from './notification-preferences';
 import { createNotificationAudio, notificationSoundOptions, type NotificationAudio, type NotificationSoundOptions, type NotificationSoundStatus } from './notification-audio';
 
-interface FeedbackContext { feedback: NotificationFeedback; status: NotificationSoundStatus; muted: boolean; setMuted(value: boolean): void; unlock(): void }
+interface FeedbackContext extends ReturnType<typeof useSoundPreferences> {
+  feedback: NotificationFeedback;
+  enabled: boolean;
+  options: Required<NotificationSoundOptions>;
+  status: NotificationSoundStatus;
+  muted: boolean;
+  setMuted(value: boolean): void;
+  preview(tone: NotificationSoundKind): void;
+  unlock(): void;
+}
 const Context = createContext<FeedbackContext | null>(null);
 export interface NotificationFeedbackProviderProps {
-  /** Both sounds are off by default; true enables both categories, never both for one event. */
+  /** Off by default. True enables messages, mentions and general notifications. */
   sounds?: boolean | NotificationSoundOptions;
   children: ReactNode;
 }
 /** AppProvider installs one persistent owner. A custom ClientProvider host can install this explicitly. */
 export function NotificationFeedbackProvider({ sounds, children }: NotificationFeedbackProviderProps) {
   const client = useClientMaybe() as InternalClient | null, boundary = useAuthorizationScopeBoundary(client);
-  const latest = useRef(boundary); latest.current = boundary;
   const audio = useRef<NotificationAudio | null>(null);
-  const [status, setStatus] = useState<NotificationSoundStatus>('disabled'), [muted, setMuted] = useState(false);
-  const options = notificationSoundOptions(sounds), disabled = !boundary.ready || options.muted || muted;
-  const feedback = useMemo(() => new NotificationFeedback(
-    () => latest.current.ready && latest.current.key === boundary.key
-      && readAuthorizationScopeBoundaryKey(client?.auth ?? null, (client as InternalClient | null)?._authorizationDataBoundary?.revision ?? 0) === boundary.key,
-    kind => audio.current?.play(kind),
-  ), [boundary.key, client]);
+  const [status, setStatus] = useState<NotificationSoundStatus>('disabled');
+  const options = useMemo(() => notificationSoundOptions(sounds), [sounds]);
+  const enabled = options.chat || options.notifications || options.mentions;
+  const preferences = useSoundPreferences(client, boundary, enabled);
+  const { ready, settings, update, storage } = preferences;
+  const volume = settings.volume ?? options.volume;
+  const disabled = !ready || options.muted || !!settings.muted || volume === 0;
+  const policy = { boundary, ready, settings, options, enabled };
+  const latest = useRef(policy);
+  latest.current = policy;
+  const current = useCallback(() => latest.current.boundary.ready && latest.current.boundary.key === boundary.key
+    && readAuthorizationScopeBoundaryKey(client?.auth ?? null, client?._authorizationDataBoundary?.revision ?? 0) === boundary.key,
+    [client, boundary.key]);
+  // Keep deduplication and visible-chat registrations intact across preference changes.
+  const feedback = useMemo(() => new NotificationFeedback(current, (kind, type) => {
+    const { settings, options, ready } = latest.current;
+    if (!ready || settings.muted || options.muted) return;
+    if (settings.quietStatuses?.length) {
+      const snapshot = client?.presence?.getSnapshot(), userId = client?.auth?.user?.userId;
+      const own = userId && snapshot?.status === 'ready' ? snapshot.observations[userId] : null;
+      if (own && !own.stale && settings.quietStatuses.includes(own.status)) return;
+    }
+    const tone = soundFor(options, settings, kind, type);
+    if (tone !== 'off') audio.current?.play(tone, kind === 'mention');
+  }, (conversationId, senderId) => {
+    const { enabled, ready, settings } = latest.current;
+    return enabled && (!ready || !!settings.doNotDisturb || isQuietHour(settings.quietHours, new Date())
+      || isMutedTarget(settings, conversationId, senderId));
+  }), [current, client]);
   useOnNewNotification(notification => feedback.observe(notification));
   useLayoutEffect(() => {
-    const owner = createNotificationAudio({ ...options, muted: disabled }, setStatus); audio.current = owner;
+    const owner = createNotificationAudio({ ...options, volume, muted: disabled }, setStatus); audio.current = owner;
     const retire = () => {
       if (readAuthorizationScopeBoundaryKey(client?.auth ?? null, (client as InternalClient | null)?._authorizationDataBoundary?.revision ?? 0) === boundary.key) return;
       if (audio.current === owner) audio.current = null; owner.dispose();
@@ -37,9 +69,14 @@ export function NotificationFeedbackProvider({ sounds, children }: NotificationF
     const offAuth = client?.auth?.subscribe(retire);
     const offData = (client as InternalClient | null)?._authorizationDataBoundary?.subscribe(retire);
     return () => { offAuth?.(); offData?.(); if (audio.current === owner) audio.current = null; owner.dispose(); };
-  }, [boundary.key, client, disabled, options.chat, options.notifications, options.volume]);
-  const unlock = useCallback(() => audio.current?.unlock(), []);
-  const value = useMemo(() => ({ feedback, status, muted: disabled, setMuted, unlock }), [feedback, status, disabled, unlock]);
+  }, [boundary.key, client, disabled, options.chat, options.notifications, options.mentions]);
+  useLayoutEffect(() => { audio.current?.setVolume(volume); }, [volume]);
+  const setMuted = useCallback((muted: boolean) => update({ muted }), [update]);
+  const preview = useCallback((tone: NotificationSoundKind) => { if (current()) audio.current?.preview(tone); }, [current]);
+  const unlock = useCallback(() => { if (current()) audio.current?.unlock(); }, [current]);
+  const value = useMemo(() => ({ feedback, enabled, options, ready, settings, update, storage, status,
+    muted: disabled, setMuted, preview, unlock }),
+    [feedback, enabled, options, ready, settings, update, storage, status, disabled, setMuted, preview, unlock]);
   return createElement(Context.Provider, { value }, children);
 }
 /** Optional for low-level compositions. It never creates a second audio owner. */

@@ -1,8 +1,8 @@
 /** Browser-only view state. No token, image bytes or private Storage coordinate is stored here. */
 import type { MessagingClient, MessagingConnectionState } from '../../messaging/client-contracts';
-import type { ConversationRecord, DurableMessage, MessagingCapabilities, MessagingPerson } from '../../messaging/contracts';
+import type { ConversationRecord, DurableMessage, MessagingCapabilities, MessagingMention, MessagingPerson } from '../../messaging/contracts';
 import type { MessagingWorkspaceCommand } from './workspace-command';
-export interface MessagingWorkspaceDraft { readonly text: string; readonly phase: 'editing' | 'sending' | 'unknown' | 'rejected'; readonly requestId: string | null; readonly error: string | null }
+export interface MessagingWorkspaceDraft { readonly text: string; readonly mentions?: readonly MessagingMention[]; readonly phase: 'editing' | 'sending' | 'unknown' | 'rejected'; readonly requestId: string | null; readonly error: string | null }
 export interface MessagingWorkspaceState {
   readonly status: 'loading' | 'ready' | 'disabled' | 'error'; readonly capabilities: MessagingCapabilities | null;
   readonly conversations: readonly ConversationRecord[]; readonly conversationsCursor: string | null; readonly loadingConversations: boolean;

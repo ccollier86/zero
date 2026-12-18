@@ -20,7 +20,7 @@ export function projectMessagingConversation(database: DatabaseReadQueryConnecti
   const participants = database.query<MemberRow>('SELECT * FROM messaging_members WHERE conversation_id=? AND scope_id=? AND active=1 ORDER BY joined_at,participant_id LIMIT 100').all(conversation.id, actor.scopeId);
   const last = database.query<MessageRow>(`SELECT * FROM messaging_messages WHERE conversation_id=? AND ${sequence}>=?${visible} ORDER BY ${sequence} DESC LIMIT 1`).get(conversation.id, member.history_from);
   const unread = database.query<{ count: number }>(`SELECT count(*) AS count FROM messaging_messages WHERE conversation_id=? AND ${sequence}>? AND ${sequence}>=? AND author_id!=? AND deleted=0${visible}`).get(conversation.id, member.read_sequence, member.history_from, actor.id)!.count;
-  const original = last ? projectMessage(last, staff) : null;
+  const original = last ? projectMessage({ ...last, mentions_json: null }, staff) : null;
   // A summary is an explicitly bounded preview; full text comes only from paged history.
   const summary = original ? { ...original, text: original.text.length > 240 ? original.text.slice(0, 240) + '…' : original.text, truncated: original.text.length > 240 } : null;
   const job = conversation.owner === 'assistant' && !conversation.archived ? database.query<{ id: string; state: string }>("SELECT id,state FROM messaging_jobs WHERE conversation_id=? AND kind='assistant' AND owner_epoch=? AND context_revision=? AND message_id=? AND state IN ('pending','claimed','calling','received') ORDER BY created_at DESC,id DESC LIMIT 1")

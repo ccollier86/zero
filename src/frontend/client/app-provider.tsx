@@ -163,7 +163,7 @@ export interface AppProviderProps {
   stateSync?: boolean;
   /** Defaults to the server's Guardian presence policy; false suppresses this browser's tracker/feed. */
   presence?: boolean;
-  /** Optional chat/general cues. Off by default; browser user-gesture admission still applies. */
+  /** Optional message, mention and general cues. Browsers may require an interaction first. */
   notificationSounds?: boolean | NotificationSoundOptions;
   /** Initial URL pathname from SSR. */
   initialPathname?: string;

@@ -28,6 +28,7 @@ import { reconcileMessagingGroup } from './group-commands';
 import { MESSAGING_READ_SHARING_TABLES, MESSAGING_READ_SHARING_MIGRATION } from './read-sharing-model';
 import { setMessagingReadSharing, readMessagingReadSharing, readMessagingReadTime } from './read-sharing';
 import { readMatchingGroup } from './matching-group';
+import { readMessagingRoster } from './mention-roster';
 import { listMessagingHistoryMessages, listMessagingHistoryPeriods } from './membership-history';
 import { createMessagingVisitor, guardMessagingVisitorRead, readMessagingVisitor, revokeMessagingVisitor, withMessagingVisitorGuards } from './visitor-session';
 
@@ -38,9 +39,9 @@ function query(handler: (context: Parameters<DatabaseReadQueryHandler>[0], input
   };
 }
 export const messagingRealm = defineDatabaseRealm({
-  name: 'zero-messaging', version: '14', tables: { ...MESSAGING_TABLES, ...MESSAGING_READ_SHARING_TABLES, ...MESSAGING_ATTACHMENT_TABLES, ...MESSAGING_JOB_TABLES, ...MESSAGING_REVIEW_TABLES, ...MESSAGING_NOTIFICATION_TABLES,
+  name: 'zero-messaging', version: '15', tables: { ...MESSAGING_TABLES, ...MESSAGING_READ_SHARING_TABLES, ...MESSAGING_ATTACHMENT_TABLES, ...MESSAGING_JOB_TABLES, ...MESSAGING_REVIEW_TABLES, ...MESSAGING_NOTIFICATION_TABLES,
     messaging_members: { ...MESSAGING_TABLES.messaging_members!, relationship_epoch: 'TEXT', history_generation: 'INTEGER NOT NULL DEFAULT 0', has_voluntary_history: 'INTEGER NOT NULL DEFAULT 0' },
-    messaging_messages: { ...MESSAGING_TABLES.messaging_messages!, edit_conversation_revision: 'INTEGER NOT NULL DEFAULT 0' },
+    messaging_messages: { ...MESSAGING_TABLES.messaging_messages!, edit_conversation_revision: 'INTEGER NOT NULL DEFAULT 0', mentions_json: 'TEXT' },
     messaging_history_periods: { id: 'TEXT PRIMARY KEY', scope_id: 'TEXT NOT NULL', participant_id: 'TEXT NOT NULL', member_id: 'TEXT NOT NULL', conversation_id: 'TEXT NOT NULL',
       history_generation: 'INTEGER NOT NULL', history_from: 'INTEGER NOT NULL', history_through: 'INTEGER NOT NULL', title: 'TEXT NOT NULL', left_at: 'INTEGER NOT NULL', leave_revision: 'INTEGER NOT NULL' },
     messaging_visitor_budgets: { id: 'TEXT PRIMARY KEY', scope_id: 'TEXT NOT NULL', entry_id: 'TEXT NOT NULL', visitor_count: 'INTEGER NOT NULL' },
@@ -151,7 +152,10 @@ export const messagingRealm = defineDatabaseRealm({
       history_generation INTEGER NOT NULL, history_from INTEGER NOT NULL, history_through INTEGER NOT NULL, title TEXT NOT NULL,
       left_at INTEGER NOT NULL, leave_revision INTEGER NOT NULL)`);
     database.run('CREATE INDEX messaging_history_page ON messaging_history_periods(scope_id,participant_id,left_at DESC,id DESC)');
-  } }, MESSAGING_READ_SHARING_MIGRATION],
+  } }, MESSAGING_READ_SHARING_MIGRATION, { version: '015', description: 'Explicit participant mentions on new messages only', safety: 'safe', up(database) {
+    // Existing @text is never a selection or permission to deliver a mention.
+    database.run('ALTER TABLE messaging_messages ADD COLUMN mentions_json TEXT');
+  } }],
   commands: withMessagingCommitHints(withMessagingVisitorGuards({
     'messaging.visitor.create': createMessagingVisitor, 'messaging.visitor.revoke': revokeMessagingVisitor,
     'messaging.owner.bind': (context, input) => messagingCommand(context, () => {
@@ -181,6 +185,7 @@ export const messagingRealm = defineDatabaseRealm({
     'messaging.history.periods': query(listMessagingHistoryPeriods), 'messaging.history.messages': query(listMessagingHistoryMessages),
     'messaging.conversation.read-sharing': query(readMessagingReadSharing),
     'messaging.conversation.read-time': query(readMessagingReadTime),
+    'messaging.conversation.roster': query(readMessagingRoster),
     'messaging.conversation': query(readMessagingConversation), 'messaging.conversations': query(listMessagingConversations), 'messaging.message': query(readMessagingMessage), 'messaging.messages': query(listMessagingMessages), 'messaging.contacts': query(listMessagingContacts), 'messaging.support.queue': query(listMessagingSupportQueue), 'messaging.receipt': query(readMessagingReceipt), 'messaging.typing': query(readMessagingTypingMembership),
     'messaging.attachment': query(readMessagingAttachment), 'messaging.attachments.pending': query(pendingMessagingAttachments),
     'messaging.jobs.pending': query(pendingMessagingJobs), 'messaging.job.context': query(readMessagingJobContext),

@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: configurable-messaging
 maturity: experimental
-applies_to: ["2.15.0", "2.15.1", "2.15.2"]
+applies_to: ["2.15.0", "2.15.1", "2.15.2", "2.16.0"]
 ---
 
 # Configurable Messaging
@@ -276,6 +276,62 @@ when `readAt` becomes null, clear it on disconnection, and unsubscribe
 when the detail closes. Custom clients without this watch can use the
 one-time `readTime` query.
 
+### Participant mentions
+
+Zero 2.16.0 adds explicit participant selection to direct chats and groups.
+The native workspace uses it when `messaging.capabilities()` returns
+`mentions: true`. There is no extra app table or picker endpoint. The
+selection works with [native notifications](./notifications.md#mention-notices)
+disabled. A notification requires the app's existing opt-in.
+
+For a custom composer, use `messaging.conversations.people(id)` and the
+browser's `messaging.watchPeople(id, listener)` while the conversation is
+open. Offer only current user participants marked `mentionable: true`.
+Narrow the list locally as the person types. Bind a selection to the
+participant ID even when several people have the same display name. A
+typed or pasted name on its own always remains ordinary text.
+
+For example, after the user chooses a participant with ID `selectedId`,
+this sends a single selection at the end of a short greeting.
+
+```ts
+const { items } = await messaging.conversations.people(id);
+const person = items.find(row => row.id === selectedId && row.mentionable);
+if (!person) throw new Error("Choose a current participant.");
+const prefix = "Hi ";
+const label = "@" + person.name.trim();
+const text = prefix + label + "!";
+const mentions = [{ userId: person.id, start: prefix.length, length: label.length }];
+await messaging.messages.send(id, { text, mentions }, { requestId });
+```
+
+- `mentions?: readonly MessagingMention[]` on the send input and
+  `DurableMessage` uses `{ userId: string, start: number, length: number }`.
+  Both offsets count JavaScript UTF-16 code units in the final text.
+  `start` is zero-based and `length` includes the leading `@`. Send up to
+  ten nonoverlapping selections in text order, including repeated names.
+- Each span must match the exact current trimmed display name with its
+  leading `@`. Use a separate word, for example `Hi @Jo Lin!`. Adjacent
+  identifiers and fragments of email addresses fail validation. If an edit
+  changes the selected text or its boundaries, clear that selection. Recompute
+  later offsets after editing any earlier text.
+- The server rechecks Guardian identity, organization, conversation
+  membership, block state and the applicable group or relationship policy.
+  A configured group may include a person who cannot receive a direct
+  message from the sender. A group mention gives no direct-message access.
+  Archived chats, restricted portal users, read-only native sessions, guests,
+  staff notes, support conversations, assistants and self-mentions are excluded.
+- Keep the same request ID, text and selections on a retry. If the outcome
+  is uncertain, reconcile with `messaging.receipt(requestId)` and an
+  authorized `messages.get` before retrying. A recipient or name change
+  can invalidate a draft. Refresh the people list before a new submission.
+
+Authorized message reads, live pages and search return the selected IDs
+and ranges with the original text. Conversation previews and Past groups
+omit the ranges and IDs. An edit clears selections even when the name is
+still present. Editing never creates another alert. Deleting a message
+also removes its selections from subsequent reads.
+
 ### Messaging realm upgrade after 2.14.1
 
 **For an existing 2.14.1 chat app, upgrade the server before serving the
@@ -285,12 +341,21 @@ to 14. These three migrations preserve the earlier migration identities.
 They require no new application table or manual SYSTEM schema change.
 Versions 2.15.1 and 2.15.2 use the same private migrations as 2.15.0.
 
+**Upgrading from 2.15.x to 2.16.0** advances private realm 14 to 15.
+Upgrade the server and matching actors first using the rollout below.
+An app upgrading from 2.14.1 goes through all four steps automatically.
+
 - 012 sorts and indexes retained ordinary group rosters. Membership grants,
   titles and messages keep their identities.
 - 013 adds voluntary departures and edit boundaries. No historical access
   is inferred for previously inactive members.
 - 014 creates empty read preferences and acknowledgment ranges. Existing
   read cursors grant no consent and supply no timestamps.
+- 015 adds nullable `messaging_messages.mentions_json` in the private
+  messaging database. Historical text is never scanned or backfilled.
+  Existing messages, intent hashes for ordinary sends and notification
+  receipts retain their identities. A message without selections and a
+  message with `mentions: []` have the same ordinary intent.
 
 #### Rollout for retained chat data
 
@@ -320,6 +385,9 @@ Versions 2.15.1 and 2.15.2 use the same private migrations as 2.15.0.
    [workspace checks](../../frontend/messaging/workspace.md#upgrading-an-existing-chat-app).
    The 2.14.1 server rejects `reuseMatchingGroup`. Check the installed
    build and the server's capabilities before offering the new controls.
+   Older servers reject the `mentions` field, even an empty array. Omit it
+   until the server advertises support. Verify one historical `@name`
+   remains plain text and one new selection survives an authorized reload.
 
 If startup or a scope fails, keep traffic paused. Check the configured root,
 actor build and migration error. Preserve the failed state for diagnosis.

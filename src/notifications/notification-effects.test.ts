@@ -106,3 +106,24 @@ test('chat cues bind opaque identities, reject content/accessors and preserve ol
     expect(db.prepare('SELECT COUNT(*) AS count FROM notifications').get()).toEqual({ count: 1 });
   } finally { db.dispose(); }
 });
+
+test('mention cues bind both sender and mention flag without accepting arbitrary presentation data', () => {
+  const { db, service } = fixture();
+  try {
+    const chat = { kind: 'chat' as const, conversationId: 'c', messageId: 'm' };
+    const presentation = { ...chat, mention: true as const };
+    const notice = { title: 'New message', presentation };
+    const first = service.notifyUsersOnce('mention', ['recipient'], notice, 'author');
+    const row = service.getById(first.notificationId!)!;
+    expect(row.sender_id).toBe('author');
+    expect(notificationChatPresentation(row.metadata)).toEqual(presentation);
+    expect(service.notifyUsersOnce('mention', ['recipient'], notice, 'author').duplicate).toBe(true);
+    expect(() => service.notifyUsersOnce('mention', ['recipient'], notice, 'different')).toThrow('different input');
+    expect(() => service.notifyUsersOnce('mention', ['recipient'], { ...notice, presentation: chat }, 'author')).toThrow('different input');
+    for (const extra of [{ mention: false }, { mention: 'true' }, { mention: true, userId: 'recipient' }]) {
+      const value = { ...chat, ...extra };
+      expect(notificationChatPresentation(JSON.stringify({ zero: { version: 1, ...value } }))).toBeNull();
+      expect(() => service.notifyUsersOnce('invalid', ['recipient'], { ...notice, presentation: value as never })).toThrow('invalid');
+    }
+  } finally { db.dispose(); }
+});

@@ -92,3 +92,26 @@
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 }
+
+/* Both menu levels use Zero's portal viewport and inherit the account button's theme. */
+.zero-account-status-row {
+  min-height: var(--zero-theme-menu-row-min-height, 2.25rem);
+}
+@media (max-width: 48rem), (any-pointer: coarse) {
+  .zero-account-status-row {
+    min-height: max(44px, var(--zero-theme-hit-target-min, 0px), var(--zero-theme-menu-row-min-height, 0px));
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-account-slide] {
+    animation: zero-account-slide var(--zero-theme-duration-fast, 160ms) var(--zero-theme-ease-enter, ease-out);
+  }
+  [data-account-slide="back"] { --zero-account-slide-from: -12%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zero-account-status-row [data-slot=chevron] { transition: none; }
+}
+@keyframes zero-account-slide {
+  from { opacity: 0; transform: translateX(var(--zero-account-slide-from, 12%)); }
+  to { opacity: 1; transform: none; }
+}

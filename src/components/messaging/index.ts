@@ -15,5 +15,6 @@ export { useSupportTyping, type MessagingWorkspaceTyping } from './use-support-t
 export { useMessagingWorkspace, type UseMessagingWorkspaceOptions } from './use-messaging-workspace';
 export { MessagingWorkspaceController } from './messaging-workspace-controller';
 export type { MessagingWorkspaceState, MessagingWorkspaceDraft, MessagingWorkspaceUpload, MessagingWorkspaceControllerOptions } from './workspace-state';
+export type { MessagingMention } from '../../messaging/contracts';
 export { conversationActivityLabel, conversationActivityMembers, type ConversationActivityMember } from '../../messaging/activity';
 export type * from '../../messaging/presentation';

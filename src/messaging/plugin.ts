@@ -103,7 +103,7 @@ export function createMessagingPlugin(config: MessagingPluginConfig) {
       await captured.facade.conversations.people(id, { signal: request.signal });
       const projection = captured.service.projectionForAuthority(captured.authority);
       return new Response(messagingProjectionStream(captured.service.runtime, captured.authority.scope, () => projection.conversations.people(id, { signal: request.signal }), request.signal,
-        { actorId: captured.authority.access.requireUser().userId, conversationId: id }), { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' } });
+        { actorId: captured.authority.access.requireUser().userId, conversationId: id, contactChanges: true }), { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' } });
     })
     .post('/conversations', async ({ access, request }) => { const user = access.requireUser(), options = mutation(request); noQuery(request); return read(user, request).conversations.create(await readMessagingBody(request) as never, options); }, { parse: 'none' })
     .post('/conversations/:conversationId/:action', async ({ access, params, request }) => {

@@ -2,13 +2,14 @@
 import { notificationChatPresentation } from '../../notifications/presentation';
 import type { Notification } from './notification-hooks';
 
-export type NotificationSoundKind = 'chat' | 'notification';
-type Alert = Pick<Notification, 'notification_id' | 'metadata' | 'expires_at'>;
-interface Decision { allowed: boolean; sound: boolean; toast: boolean; kind: NotificationSoundKind }
+export type NotificationSoundKind = 'chat' | 'notification' | 'mention';
+type Alert = Pick<Notification, 'notification_id' | 'metadata' | 'expires_at'> & Partial<Pick<Notification, 'sender_id' | 'type'>>;
+interface Decision { allowed: boolean; audible: boolean; sound: boolean; toast: boolean; kind: NotificationSoundKind }
 export class NotificationFeedback {
   private readonly conversations = new Map<symbol, { id: string; active: () => boolean }>();
   private readonly decisions = new Map<string, Decision>();
-  constructor(private readonly current: () => boolean, private readonly play: (kind: NotificationSoundKind) => void) {}
+  constructor(private readonly current: () => boolean, private readonly play: (kind: NotificationSoundKind, type?: string) => void,
+    private readonly silenced: (conversationId?: string, senderId?: string | null) => boolean = () => false) {}
   registerConversation(id: string, active: () => boolean): () => void {
     const key = Symbol(); this.conversations.set(key, { id, active });
     return () => { this.conversations.delete(key); };
@@ -22,8 +23,12 @@ export class NotificationFeedback {
       if (entry.id !== chat.conversationId) continue;
       try { if (entry.active()) { active = true; break; } } catch { /* An unavailable surface is not active. */ }
     }
-    const value: Decision = { allowed: !active && (notification.expires_at === null || notification.expires_at > Date.now()),
-      sound: false, toast: false, kind: chat ? 'chat' : 'notification' };
+    // A recipient-specific mention can be audible in a visible chat. It never relaxes toast policy.
+    const admitted = (notification.expires_at === null || notification.expires_at > Date.now())
+      && !this.silenced(chat?.conversationId, notification.sender_id);
+    const kind = chat?.mention === true ? 'mention' : chat ? 'chat' : 'notification';
+    const value: Decision = { allowed: admitted && !active, audible: admitted && (!active || kind === 'mention'),
+      sound: false, toast: false, kind };
     this.decisions.set(key, value);
     if (this.decisions.size > 2048) this.decisions.delete(this.decisions.keys().next().value!);
     return value;
@@ -33,7 +38,7 @@ export class NotificationFeedback {
     const decision = this.decision(notification);
     if (decision.sound) return;
     decision.sound = true; // No replay after unmute, unlock or leaving the active conversation.
-    if (decision.allowed) this.play(decision.kind);
+    if (decision.audible) this.play(decision.kind, notification.type);
   }
   claimToast(notification: Alert): boolean {
     if (!this.current()) return false;

@@ -37,11 +37,14 @@ export interface ConversationRecord {
   readonly participants: readonly ConversationParticipant[];
   readonly lastMessage: (DurableMessage & { readonly truncated: boolean }) | null; readonly unreadCount: number;
 }
+/** Explicit participant selection. start and length count UTF-16 code units including the leading @. */
+export interface MessagingMention { readonly userId: string; readonly start: number; readonly length: number }
 /** Sequence is the caller's visible timeline, not a hidden staff-note/global ingestion ordinal. */
 export interface DurableMessage {
   readonly id: string; readonly conversationId: string; readonly sequence: number; readonly revision: number;
   readonly authorId: string; readonly authorKind: 'user' | 'external' | 'assistant';
   readonly visibility: 'conversation' | 'staff'; readonly text: string; readonly createdAt: number;
+  readonly mentions?: readonly MessagingMention[];
   readonly editedAt: number | null; readonly deleted: boolean; readonly attachmentIds: readonly string[];
   readonly reactions: readonly { readonly emoji: string; readonly count: number; readonly selected: boolean }[];
 }
@@ -58,7 +61,7 @@ export interface MessagingHistoryPeriod {
   readonly through: number;
 }
 /** No live reactions. Entries changed after departure are content-free tombstones. */
-export type MessagingHistoryMessage = Omit<DurableMessage, 'reactions'>;
+export type MessagingHistoryMessage = Omit<DurableMessage, 'reactions' | 'mentions'>;
 export interface MessagingHistoryPeriodQuery { readonly after?: string; readonly limit?: number }
 export type MessagingHistoryMessageQuery = Pick<MessageHistoryQuery, 'before' | 'limit' | 'search'>;
 export interface ConversationQuery { readonly after?: string; readonly limit?: number; readonly archived?: boolean }
@@ -66,6 +69,8 @@ export interface ConversationQuery { readonly after?: string; readonly limit?: n
 export interface MessagingSupportQueueQuery { readonly after?: string; readonly limit?: number; readonly owner?: ConversationOwner; readonly inboxId?: string }
 export interface MessagingSupportQueueItem { readonly id: string; readonly owner: ConversationOwner; readonly ownerEpoch: number; readonly createdAt: number; readonly inboxId?: string | null }
 export interface MessagingCapabilities { readonly enabled: boolean; readonly directory: 'everyone' | 'contacts'; readonly canSupport: boolean; readonly maxMessageLength: number; readonly maxParticipants: number; readonly maxUploadBytes: number;
+  /** Participant discovery is scoped to conversations.people. Send-time checks remain authoritative. */
+  readonly mentions?: boolean;
   /** Discovery only. Direct participants must independently consent for each conversation. */
   readonly readSharing?: boolean;
   /** Discovery only. Each past membership is authorized independently on the server. */
@@ -80,7 +85,7 @@ export interface MessagingDirectoryEntry { readonly id: string; readonly name: s
   /** Null withdraws a formerly admitted photo; asset:null records an admitted removal revision. */
   readonly privateAvatar?: UserAvatarPresentation | null }
 /** Current admitted conversation identities; names/avatars are presentation, never membership proof. */
-export interface MessagingPerson extends MessagingDirectoryEntry { readonly kind: ConversationParticipant['kind'] }
+export interface MessagingPerson extends MessagingDirectoryEntry { readonly kind: ConversationParticipant['kind']; readonly mentionable?: boolean }
 /** Reconciles an uncertain command without returning a message body after membership removal. */
 export interface MessagingReceipt { readonly requestId: string; readonly operation: string; readonly resourceId: string | null; readonly acceptedAt: number }
 export interface MessagingContact { readonly id: string; readonly userId: string; readonly direction: 'incoming' | 'outgoing'; readonly state: 'pending' | 'accepted' | 'declined' | 'blocked'; readonly revision: number; readonly updatedAt: number;
@@ -124,7 +129,7 @@ export interface MessagingApi {
   messages: {
     get(conversationId: string, id: string, options?: MessagingReadOptions): Promise<DurableMessage>;
     list(conversationId: string, query?: MessageHistoryQuery, options?: MessagingReadOptions): Promise<MessagingPage<DurableMessage>>;
-    send(conversationId: string, input: { readonly text: string; readonly attachmentIds?: readonly string[]; readonly visibility?: 'conversation' | 'staff'; readonly expectedOwnerEpoch?: number }, options: MessagingMutationOptions): Promise<DurableMessage>;
+    send(conversationId: string, input: { readonly text: string; readonly mentions?: readonly MessagingMention[]; readonly attachmentIds?: readonly string[]; readonly visibility?: 'conversation' | 'staff'; readonly expectedOwnerEpoch?: number }, options: MessagingMutationOptions): Promise<DurableMessage>;
     edit(conversationId: string, id: string, expectedRevision: number, text: string, options: MessagingMutationOptions): Promise<DurableMessage>;
     remove(conversationId: string, id: string, expectedRevision: number, options: MessagingMutationOptions): Promise<DurableMessage>;
     react(conversationId: string, id: string, emoji: string, selected: boolean, options: MessagingMutationOptions): Promise<DurableMessage>;

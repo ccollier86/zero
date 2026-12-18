@@ -1,5 +1,5 @@
 /** One scoped view owner over the existing native messaging facade. No polling database or second authentication client. */
-import type { ConversationRecord, DurableMessage, MessagingPerson } from '../../messaging/contracts';
+import type { ConversationRecord, DurableMessage, MessagingMention, MessagingPerson } from '../../messaging/contracts';
 import { MessagingLiveError } from '../../messaging/live-error';
 import { MessagingWorkspaceSends } from './workspace-send';
 import { MessagingWorkspaceTranscript } from './workspace-transcript';
@@ -98,9 +98,9 @@ export class MessagingWorkspaceController {
   setFollowing(value: boolean, id = this.state.selectedId): void { if (this.current() && id === this.state.selectedId) this.following = value; }
   observeVisible(sequence: number, id = this.state.selectedId): void { if (this.current() && id === this.state.selectedId) this.transcript?.observe(sequence); }
   latest(expectedId = this.state.selectedId): void { if (!this.current() || expectedId !== this.state.selectedId) return; this.following = true; this.transcript?.reset(); }
-  edit(text: string, id = this.state.selectedId, visibility = this.state.visibility): void {
+  edit(text: string, id = this.state.selectedId, visibility = this.state.visibility, mentions?: readonly MessagingMention[]): void {
     if (!id || id !== this.state.selectedId || visibility !== this.state.visibility || !this.state.conversation) return;
-    try { this.sends.edit(id, text, this.state.capabilities?.maxMessageLength ?? 20000, this.state.visibility); }
+    try { this.sends.edit(id, text, this.state.capabilities?.maxMessageLength ?? 20000, this.state.visibility, mentions); }
     catch { this.set({ error: 'This draft could not be updated. Check the character limit, or finish one of the 32 retained drafts first.' }); }
   }
   setVisibility(visibility: 'conversation' | 'staff', expectedId = this.state.selectedId): void {

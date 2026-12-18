@@ -23,6 +23,7 @@ import { UserProfileFields } from './profile-settings-fields';
 import { UserRegionalSettings } from './profile-settings-regional';
 import { UserProfileSecurity } from './profile-settings-security';
 import { UserContactSettings } from './user-contact-settings';
+import { NotificationSoundSettings } from './notification-sound-settings';
 import { UserPresenceSettings } from './user-presence-settings';
 import { AvatarEditor } from '../avatar-editor';
 import type { UserAvatarSnapshot } from '../../auth/auth-user-avatar-types';
@@ -41,6 +42,8 @@ export interface UserProfileSettingsProps {
   avatar?: boolean;
   /** Optional availability section; a disabled SDK/server presence policy omits it. */
   presence?: boolean;
+  /** Only shown if notification sounds are enabled by the app. */
+  sounds?: boolean;
   additionalProperties?: boolean;
   className?: string;
   /** App-specific extension content, never an authority override. */
@@ -88,7 +91,7 @@ export function UserProfileIdentitySummary({ snapshot, roles = [], avatar }: {
 }
 
 function UserProfileSettingsEditor({ snapshot, profile, onReload, mode = 'full', saveMode = 'page',
-  saveBar, security = true, contacts = true, avatar = true, presence = true, additionalProperties = true, className, children,
+  saveBar, security = true, contacts = true, avatar = true, presence = true, sounds = true, additionalProperties = true, className, children,
   policyPending = false, policyError = false, onRetryPolicy }: UserProfileSettingsProps & {
   snapshot: UserProfileSnapshot; profile: UseUserProfileResult; onReload(): Promise<void>;
   policyPending?: boolean;
@@ -194,6 +197,7 @@ function UserProfileSettingsEditor({ snapshot, profile, onReload, mode = 'full',
     </form>
     {contacts && <UserContactSettings readOnly={readOnly} className="profile-settings__section" />}
     {presence && <UserPresenceSettings readOnly={readOnly} />}
+    {sounds && <NotificationSoundSettings readOnly={readOnly} />}
     {security && <UserProfileSecurity readOnly={readOnly} />}
     {additionalProperties && !readOnly && <section className="profile-settings__additional"><UserPropertiesForm title="Additional settings"
       description="The extra settings this application lets you control." emptyState={null} /></section>}

@@ -3,6 +3,7 @@ import type { ConversationRecord, DurableMessage, MessagingPage } from '../../me
 import type { MessagingHistoryMessage, MessagingHistoryPeriod } from '../../messaging/contracts';
 import type { MessagingCapabilities, MessagingContact, MessagingDirectoryEntry, MessagingReceipt, MessagingAssistant, MessagingSupportInbox } from '../../messaging/contracts';
 import { isUserAvatarPresentation } from './auth-user-avatar-parser';
+import { MAX_MESSAGING_MENTIONS, mentionLabel, validMentionRange } from '../../messaging/mention-boundaries';
 const bad = () => { throw new Error('Invalid messaging response.'); };
 const record = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : bad();
 const text = (value: unknown, maximum = 200) => { if (typeof value !== 'string' || value.length > maximum) bad(); };
@@ -13,6 +14,18 @@ export function assertMessagingMessage(value: unknown): asserts value is Durable
   if (r.editedAt !== null) integer(r.editedAt);
   if (!['user', 'external', 'assistant'].includes(r.authorKind) || !['conversation', 'staff'].includes(r.visibility) || typeof r.deleted !== 'boolean' || !Array.isArray(r.attachmentIds) || r.attachmentIds.length > 10 || !Array.isArray(r.reactions) || r.reactions.length > 8) bad();
   r.attachmentIds.forEach((id: unknown) => text(id)); r.reactions.forEach((item: unknown) => { const reaction = record(item); text(reaction.emoji, 32); integer(reaction.count); if (typeof reaction.selected !== 'boolean') bad(); });
+  if (r.mentions !== undefined) {
+    if (r.deleted || r.editedAt !== null || r.authorKind !== 'user' || r.visibility !== 'conversation' || !Array.isArray(r.mentions)
+      || r.mentions.length > MAX_MESSAGING_MENTIONS) bad();
+    let end = 0;
+    for (const mention of r.mentions) {
+      const row = record(mention);
+      text(row.userId);
+      if (Object.keys(row).length !== 3 || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(row.userId) || row.userId === r.authorId
+        || !validMentionRange(r.text, mention, end)) bad();
+      end = row.start + row.length;
+    }
+  }
 }
 export function assertMessagingConversation(value: unknown): asserts value is ConversationRecord {
   const r = record(value); text(r.id); text(r.title, 200); for (const key of ['revision', 'createdAt', 'updatedAt', 'ownerEpoch', 'unreadCount']) integer(r[key]);
@@ -69,9 +82,9 @@ export function assertMessagingHistoryMessages(value: unknown): void {
 export function assertMessagingCapabilities(value: unknown): asserts value is MessagingCapabilities {
   const r = record(value);
   if (typeof r.enabled !== 'boolean' || !['everyone', 'contacts'].includes(r.directory) || typeof r.canSupport !== 'boolean') bad();
-  for (const key of ['assistant', 'notifications', 'support', 'supportAssistant', 'portal', 'supportInboxes', 'historyPeriods', 'readSharing', 'reuseMatchingGroup']) if (r[key] !== undefined && typeof r[key] !== 'boolean') bad();
+  for (const key of ['assistant', 'notifications', 'support', 'supportAssistant', 'portal', 'supportInboxes', 'historyPeriods', 'readSharing', 'reuseMatchingGroup', 'mentions']) if (r[key] !== undefined && typeof r[key] !== 'boolean') bad();
   if (r.historyPeriods === true && (r.portal === true || r.directOnly === true)) bad();
-  if (r.readSharing === true && r.portal === true) bad();
+  if ((r.readSharing === true || r.mentions === true) && r.portal === true) bad();
   if (r.portal === true && (r.support !== true || r.canSupport !== false) || r.supportInboxes === true && r.support !== true) bad();
   for (const [key, maximum] of [['maxMessageLength', 20000], ['maxParticipants', 100], ['maxUploadBytes', 256 * 1024 * 1024]] as const) { integer(r[key]); if (r[key] < 1 || r[key] > maximum) bad(); }
 }
@@ -82,7 +95,9 @@ export function assertMessagingDirectoryEntry(value: unknown): asserts value is 
 }
 export function assertMessagingPerson(value: unknown): void {
   assertMessagingDirectoryEntry(value);
-  if (!['user', 'external', 'assistant'].includes((value as unknown as Record<string, unknown>).kind as string)) bad();
+  const person = record(value);
+  if (!['user', 'external', 'assistant'].includes(person.kind) || person.mentionable !== undefined && typeof person.mentionable !== 'boolean'
+    || person.mentionable && (person.kind !== 'user' || !mentionLabel(person.name))) bad();
 }
 export function assertMessagingAssistant(value: unknown): asserts value is MessagingAssistant {
   const r = record(value); text(r.id, 64); text(r.name, 120); text(r.description, 500);

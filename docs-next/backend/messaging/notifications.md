@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: native-notifications
 maturity: experimental
-applies_to: ["2.11.1 source/local contract; verify committed archive and external release qualification receipt"]
+applies_to: ["2.11.1", "2.16.0"]
 ---
 
 # Native Messaging Notifications
@@ -24,7 +24,7 @@ and its external receipt for exact archive and updater evidence.
 
 ## Enable The Native Effect
 
-Guardian and Torrent must be enabled. Notifications are opt-in:
+Enable Guardian and Torrent, then opt in to messaging notifications.
 
 ```ts
 const config = {
@@ -49,7 +49,10 @@ by the fresh native receipt after the messaging job completes. The callback
 receives no transcript. Use `delivery.signal` for cancellation and call
 `delivery.isCurrentRecipient(userId)` immediately before sending. Notice
 replays do not invoke the hook again. The callback is best effort and a
-delivery failure cannot change the accepted native notice.
+delivery failure cannot change the accepted native notice. For messages with
+selected recipients, the app can receive one callback per eligible recipient.
+Callbacks share a ten-second cancellation budget and at most four run at once
+per job. Use each supplied notification ID and recipient list for delivery.
 
 Only accepted public messages queue these effects. Staff notes never create a
 public-message notification. The sender is excluded, external contacts are not
@@ -57,21 +60,53 @@ invented as native user accounts, and global staff authority does not broadcast
 a conversation to all staff. Native unread/seen/read receipts remain distinct
 from messaging's conversation read cursor.
 
+## Mention notices
+
+In Zero 2.16.0, a direct or group message with an explicit
+[participant selection](./configuration.md#participant-mentions) can alert
+the selected people separately. For example, if a sender selects Jo twice
+and leaves Sam unselected, Jo is eligible for one mention notice. Sam is
+eligible for one ordinary chat notice if the message is still unread.
+Plain `@Jo` text alone never selects Jo.
+
+The HTTP and Sync notification records include a `target_value` field. For a
+message with at least one selected recipient in its fixed audience, **each**
+recipient receives a separate notice targeted only to them. This keeps other
+selections private, including from ordinary recipients who could otherwise
+compare a list of targets with the conversation roster. Scope managers cannot
+set the chat mention flag through `POST /notifications`.
+
+At send time the private messaging worker records the fixed audience,
+including a membership fingerprint for each selected person. Before
+publication the worker checks current membership and history. A changed
+membership, block in either direction or edit withdraws a pending mention.
+The user stays out of the ordinary audience for that message. A deletion
+or archived conversation makes the message unavailable for both audiences.
+These checks cannot recall a notice already published.
+
+When a visible conversation acknowledges a message before its notification
+job runs, a selected person can still receive the mention during the first
+ten seconds after send. A retry or restart never resets that window. The
+normal eligibility checks still apply to unread mentions. See the
+[active conversation policy](../../frontend/notifications/sounds.md) for
+what the browser shows and plays.
+
 ## What Commits Where
 
 | Boundary | Recorded fact |
 | --- | --- |
 | Private messaging Fabric commit | Accepted message, durable job, fixed candidate audience and notification path. |
 | Current eligibility checks | Active canonical membership, history boundary, unread position, current user/organization and staff role/property policy narrow that audience. |
-| SYSTEM transaction | One generic native notice and its permanent effect receipt, or a remembered empty audience. |
-| Private job completion | The native receipt was reconciled; not a human read or external-provider delivery. |
+| SYSTEM transaction | Each effect gets a permanent receipt with a generic notice or a recorded empty result. All results for a message commit together. |
+| Private job completion | The worker reconciled the native receipts. This says nothing about human attention or external delivery. |
 
-The notice contains `New message` and an opaque conversation link, not message
-text, file names, a preview, provider output or arbitrary metadata. New notices
-carry only versioned, opaque conversation/message IDs for the shared
-[sound and active-conversation policy](../../frontend/notifications/sounds.md).
-This is not an authorization capability. Opening the
-conversation always reauthorizes against canonical private membership.
+The notice contains `New message` and an opaque conversation link. Its
+`metadata.zero` contains `{ version: 1, kind: 'chat', conversationId, messageId }`.
+Only the selected audience gets the additional `mention: true` flag.
+New human direct and group notices also use the native `sender_id` field
+for per-person preferences. Message text, display names, selection ranges
+and file names stay out of the notice. Opening the conversation always
+reauthorizes against canonical private membership.
 
 The two files are **not** one distributed transaction. The final current-account
 policy runs in the destination SYSTEM transaction, but a concurrent membership
@@ -87,6 +122,16 @@ the destination path after a configuration update. The first native publication
 can only narrow candidates. Receipt replay does not reevaluate that policy into
 a new notice. Deleting or expiring the visible notice does not delete its
 permanent effect receipt or grant permission to resend it.
+
+Messages without selected recipients retain the key `zero.messaging:<jobId>`.
+Individual effects use `zero.messaging.recipient:<digest>`, with a stable
+digest of the job and candidate IDs. The same key binds the original mention
+flag and recipient across retries, even if a later edit or a read disqualifies
+that candidate. The messaging job stores one representative notice ID. Each
+permanent SYSTEM receipt records its own result. Pre-upgrade audiences keep
+their original sender-free identity and
+ordinary delivery semantics. Historical text can never produce a new
+mention during recovery.
 
 The typed presentation tuple is part of new permanent effect fingerprints.
 Legacy receipts without a tuple can reconcile against their exact original
@@ -114,6 +159,12 @@ and receiver admission inspect that schema read-only, including immutable
 receipt controls; missing or drifted controls reject admission instead of
 silently repairing a ledger. Do not insert/delete receipts manually or backfill
 old experimental jobs using current membership.
+
+The [2.16.0 private realm upgrade](./configuration.md#messaging-realm-upgrade-after-2141)
+adds message selections with migration `015`. New peer jobs store the
+sender and audience in a versioned object in the existing private audience
+column. The worker continues to read existing arrays. No manual SYSTEM
+schema change or notification backfill is required.
 
 The native notification provider is prepared before messaging and Torrent
 recovery, using the same idempotent initializer used by normal Elysia startup.

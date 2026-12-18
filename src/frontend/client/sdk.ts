@@ -1204,7 +1204,9 @@ export function createClient(config: ClientConfig): Client {
       const handled = routeStateMessage(stateStore!, msg);
       if (handled) {
         // Notify StateClient subscribers for remote changes
-        if (msg.type === 'state.snapshot') {
+        // A rejected optimistic write also replaces values in the store.
+        // Re-read subscribed keys so a failed mute cannot linger in the UI.
+        if (msg.type === 'state.snapshot' || (msg.type === 'state.ack' && msg.ok === false)) {
           stateClient!.handleSnapshot();
         } else if (msg.type === 'state.change') {
           stateClient!.handleRemoteChange(

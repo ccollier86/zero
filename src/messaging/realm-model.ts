@@ -4,13 +4,14 @@ import type { DatabaseWriteCommandContext } from '../databases/database-realm';
 import type { ConversationKind, ConversationOwner, ConversationRole, DurableMessage } from './contracts';
 import { messagingArray, messagingChoice, messagingFail, messagingHash, messagingId, messagingInteger, messagingRecord, messagingRegistry, messagingText } from './validation';
 import { canHandleMessagingSupport } from './support-admission';
+import { captureMessagingMentions } from './message-mentions';
 export interface MessagingActor { scopeId: string; id: string; kind: 'user' | 'external' | 'assistant'; staff: boolean; portal?: boolean; assistantPolicies?: Readonly<Record<string, string>>; groupPolicies?: Readonly<Record<string, string>>; supportPolicies?: Readonly<Record<string, string>>; inboxPolicies?: Readonly<Record<string, string>>; inboxStaffPolicies?: Readonly<Record<string, string>>;
   directEpochs?: Readonly<Record<string, string>>; relationshipEpochs?: Readonly<Record<string, string>>;
   visitor?: { readonly sessionId: string; readonly tokenHash: string; readonly entryId: string; readonly policyHash: string; readonly conversationId: string } }
 export type ConversationRow = Row & { id: string; scope_id: string; kind: ConversationKind; title: string; revision: number; created_at: number; updated_at: number; public_updated_at: number; archived: number;
   created_by: string; owner: ConversationOwner; owner_id: string | null; owner_epoch: number; internal_sequence: number; public_sequence: number; channel_id: string | null; support_entry_id?: string | null; visitor_session_id?: string | null; members_json: string; assistant_id?: string | null; managed_group_id?: string | null; group_policy_hash?: string | null; relationship_epoch?: string | null; context_revision?: number; customer_turn_id?: string | null };
 export type MemberRow = Row & { id: string; scope_id: string; conversation_id: string; participant_id: string; kind: 'user' | 'external' | 'assistant'; role: ConversationRole; active: number; joined_at: number; history_from: number; read_sequence: number; history_generation?: number; has_voluntary_history?: number; relationship_epoch?: string | null };
-export type MessageRow = Row & { id: string; scope_id: string; conversation_id: string; sequence: number; public_sequence: number | null; revision: number; author_id: string; author_kind: MessagingActor['kind']; visibility: 'conversation' | 'staff'; text: string; created_at: number; edit_conversation_revision?: number; edited_at: number | null; deleted: number; attachment_ids: string };
+export type MessageRow = Row & { id: string; scope_id: string; conversation_id: string; sequence: number; public_sequence: number | null; revision: number; author_id: string; author_kind: MessagingActor['kind']; visibility: 'conversation' | 'staff'; text: string; created_at: number; edit_conversation_revision?: number; edited_at: number | null; deleted: number; attachment_ids: string; mentions_json?: string | null };
 
 /** Minted by the service, not forwarded from an HTTP body. Actor validation repeats inside the worker. */
 export function captureMessagingActor(input: unknown): MessagingActor {
@@ -83,6 +84,8 @@ export function projectMessage(row: MessageRow, staff: boolean, reactions: Durab
   if (!staff && row.visibility === 'staff') messagingFail('MESSAGING_NOT_FOUND', 404);
   return { id: row.id, conversationId: row.conversation_id, sequence: staff ? row.sequence : row.public_sequence!, revision: row.revision,
     authorId: row.author_id, authorKind: row.author_kind, visibility: row.visibility, text: row.deleted ? '' : row.text, createdAt: row.created_at,
+    ...(!row.deleted && row.edited_at === null && row.visibility === 'conversation' && row.mentions_json
+      ? { mentions: captureMessagingMentions(JSON.parse(row.mentions_json), row.text, row.author_id) } : {}),
     editedAt: row.edited_at, deleted: row.deleted === 1, attachmentIds: row.deleted ? [] : JSON.parse(row.attachment_ids), reactions };
 }
 /** Durable intent receipts outlive Fabric's transport receipt retention; current admission must run before this helper. */

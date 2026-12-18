@@ -37,7 +37,7 @@ afterAll(async () => {
   browserAssets.clear();
   if (scratch) await rm(scratch, { recursive: true });
 }, 30000);
-async function fixture(support: boolean | 'website' | 'review' | 'notice-review' | 'notices' | 'portal' = false, maxParticipants = 100) {
+async function fixture(support: boolean | 'website' | 'review' | 'notice-review' | 'notices' | 'portal' = false, maxParticipants = 100, stateSync = false) {
   const root = await mkdtemp(join(scratch, 'messaging-workspace-native-')); await mkdir(join(root, 'app'));
   const reservation = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('Synthetic port reservation') });
   const port = reservation.port!; await reservation.stop(true); const base = 'http://127.0.0.1:' + port;
@@ -55,14 +55,14 @@ async function fixture(support: boolean | 'website' | 'review' | 'notice-review'
       support: support === 'website' ? { entries: { website: { origin: base, assistant: false } } } : support === 'portal' ? { inboxes: { frontdesk: { title: 'Front desk' }, billing: { title: 'Billing' } }, defaultInbox: 'frontdesk' } : hasSupport ? {} : false,
       ...(provider ? { assistant: { model: 'synthetic/chat' } } : {}), ...(noticeReview || notices ? { notifications: true } : {}) }, logging: false,
     ai: provider ? { autoDetect: false, providers: { synthetic: { type: 'openai-compatible', apiKey: 'synthetic-test-key', baseURL: 'http://127.0.0.1:' + provider.port + '/v1' } } } : false,
-    email: false, workflows: provider || noticeReview || notices ? {} : false, vector: false, pdf: false, kv: false, stateSync: false, observability: false,
+    email: false, workflows: provider || noticeReview || notices ? {} : false, vector: false, pdf: false, kv: false, stateSync, observability: false,
     ...(noticeReview ? { serverExtensions: [defineZeroPlugin({ name: 'synthetic-notice-review', setup({ zero }) {
       zero.notifications!.notifyUsersOnce = () => { throw new AuthError('Synthetic invalid native notice.', 'NOTIFICATION_INPUT_INVALID', 422); };
     } })] } : {}),
     serverResourcesDir: false, serverPluginsDir: false, serverMiddlewareDir: false, serverEndpointsDir: false, serverRoutesDir: false });
   app.get('/_fixture/*', ({ request }) => { const asset = browserAssets.get(new URL(request.url).pathname);
     return asset ? new Response(asset.contents, { headers: { 'Content-Type': asset.type } }) : new Response('Missing synthetic asset', { status: 404 }); });
-  app.get('/workspace', () => new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}\nhtml,body,#root{margin:0;height:100dvh}#root{box-sizing:border-box;padding:12px}#root:has([data-testid=sound-status]){display:flex;flex-direction:column}.zero-messaging-workspace{flex:1;min-height:0}</style><div id="root"></div><script>window.__PLATFORM_CONFIG__={auth:true,presence:true,logging:false,stateSync:false,routeAuth:'protected-by-default',publicPaths:['/workspace']}</script><script type="module" src="${scriptPath}"></script>`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
+  app.get('/workspace', () => new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}\nhtml,body,#root{margin:0;height:100dvh}#root{box-sizing:border-box;padding:12px}#root:has([data-testid=sound-status]){display:flex;flex-direction:column}.zero-messaging-workspace{flex:1;min-height:0}</style><div id="root"></div><script>window.__PLATFORM_CONFIG__={auth:true,presence:true,logging:false,stateSync:${stateSync},routeAuth:'protected-by-default',publicPaths:['/workspace']}</script><script type="module" src="${scriptPath}"></script>`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
   app.get('/support', () => new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}\nhtml,body,#root{margin:0;min-height:100dvh}#root{box-sizing:border-box;padding:12px;max-width:560px;margin:auto}</style><div id="root"></div><script type="module" src="${scriptPath}"></script>`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
   app.listen({ hostname: '127.0.0.1', port });
   const call = async (method: string, path: string, body?: unknown, token?: string, key?: string) => {
@@ -412,17 +412,7 @@ async function qualifyAlertPolicy(browser: Browser, realBackground = false, nati
       }
     };
     await waitNotices(1);
-    await page.addInitScript(() => {
-      const target = window as unknown as { __played: string[] }; target.__played = [];
-      const original = HTMLMediaElement.prototype.play;
-      HTMLMediaElement.prototype.play = function () {
-        const audible = this.volume > 0, src = this.src;
-        const result = original.call(this);
-        void result.then(() => { if (audible) target.__played.push(src); }).catch(() => {});
-        return result;
-      };
-    });
-    const played = () => page.evaluate(() => (window as unknown as { __played: string[] }).__played);
+    const played = await captureSounds(page);
     await page.goto(f.base + '/workspace?manual&sounds');
     await page.getByTestId('notice-count').getByText('1', { exact: true }).waitFor();
     await page.getByTestId('sound-status').getByText('locked', { exact: true }).waitFor();
@@ -1483,4 +1473,150 @@ browserTest('past groups separate two voluntary periods, protect files and clear
     await panel.waitFor({ state: 'hidden' });
     expect(errors).toEqual([]);
   } finally { await page.close(); await f.close(); }
+}, 90000);
+
+/** Observe successful media playback without mocking authorization, playback or focus. */
+async function captureSounds(page: import('playwright').Page) {
+  await page.addInitScript(() => {
+    const target = window as unknown as { __played: string[] }; target.__played = [];
+    const original = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      const audible = this.volume > 0, src = this.src;
+      const result = original.call(this);
+      void result.then(() => { if (audible) target.__played.push(src); }).catch(() => {});
+      return result;
+    };
+  });
+  return () => page.evaluate(() => (window as unknown as { __played: string[] }).__played);
+}
+
+browserTest('phone mention picker sends a real selection and only an unmuted active mention sounds', async () => {
+  const f = await fixture('notices');
+  const a = await lease!.browser.newContext({ viewport: { width: 390, height: 810 }, reducedMotion: 'reduce', hasTouch: true });
+  const b = await lease!.browser.newContext({ viewport: { width: 360, height: 760 }, reducedMotion: 'reduce', hasTouch: true });
+  const receiver = await a.newPage(), sender = await b.newPage();
+  const errors: string[] = [];
+  for (const page of [receiver, sender]) { page.setDefaultTimeout(10000); page.on('pageerror', error => errors.push(error.message)); }
+  try {
+    const played = await captureSounds(receiver);
+    await receiver.goto(f.base + '/workspace?manual&sounds');
+    await receiver.getByTestId('sound-status').getByText('locked', { exact: true }).waitFor();
+    await receiver.getByRole('button', { name: /workspace-peer/ }).tap();
+    await receiver.getByRole('textbox', { name: 'Message', exact: true }).tap();
+    await receiver.getByTestId('sound-status').getByText('ready', { exact: true }).waitFor();
+    await sender.goto(f.base + '/workspace?user=peer&manual');
+    await sender.getByRole('button', { name: /workspace-admin/ }).tap();
+    const field = sender.getByRole('textbox', { name: 'Message', exact: true });
+    await field.tap(); await field.fill('@work');
+    const list = sender.getByRole('listbox', { name: 'Mention someone' });
+    const choice = list.getByRole('option', { name: /workspace-admin/ });
+    await choice.waitFor(); expect(await list.getByRole('option').count()).toBe(1);
+    await sender.screenshot({ path: join(evidence, 'mention-picker.png') });
+    const box = (await list.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(361);
+    expect(box.y + box.height).toBeLessThanOrEqual(760);
+    await field.press('Escape'); await list.waitFor({ state: 'hidden' });
+    await field.fill('@other'); expect(await list.isVisible()).toBe(false);
+    await field.fill('@adm'); await choice.waitFor(); await choice.tap();
+    expect(await field.inputValue()).toBe('@workspace-admin ');
+    await field.fill('@work'); await choice.waitFor(); await field.press('Enter');
+    expect(await field.inputValue()).toBe('@workspace-admin ');
+    await field.pressSequentially('hello');
+    await receiver.bringToFront();
+    await sender.getByRole('button', { name: 'Send message', exact: true }).click();
+    await receiver.locator('.zero-messaging-transcript .zero-messaging-mention').filter({ hasText: '@workspace-admin' }).waitFor();
+    await receiver.waitForFunction(() => (window as unknown as { __played: string[] }).__played.length > 0);
+    expect(await played()).toHaveLength(1);
+    expect((await played())[0]).toMatch(/\/mention-[a-z0-9]+\.mp3$/);
+    expect(await receiver.locator('[data-sonner-toast]').count()).toBe(0);
+    await receiver.getByRole('button', { name: 'Conversation options' }).tap();
+    const person = receiver.getByRole('switch', { name: 'Mute workspace-peer across chats' });
+    const conversation = receiver.getByRole('switch', { name: 'Mute conversation' });
+    await person.waitFor();
+    await receiver.screenshot({ path: join(evidence, 'mute-options.png') });
+    const tag = '@workspace-admin';
+    for (const [index, control] of [person, conversation].entries()) {
+      await control.tap();
+      expect(await control.isChecked()).toBe(true);
+      await receiver.waitForTimeout(800); // Outside the independent burst coalescing window.
+      await f.call('POST', '/api/messaging/conversations/' + f.conversation.id + '/messages', {
+        text: tag + ' hello ' + index, mentions: [{ userId: f.admin.user.userId, start: 0, length: tag.length }],
+      }, f.peer.accessToken, 'muted-' + index);
+      await receiver.getByTestId('notice-count').getByText(String(index + 2), { exact: true }).waitFor();
+      expect(await played()).toHaveLength(1);
+      expect(await receiver.locator('[data-sonner-toast]').count()).toBe(0);
+      await control.tap(); expect(await control.isChecked()).toBe(false);
+    }
+    expect(errors).toEqual([]);
+  } finally { await a.close(); await b.close(); await f.close(); }
+}, 90000);
+
+for (const sync of [false, true]) browserTest('alert settings round trip, preview, DND and account isolation with ' + (sync ? 'StateSync' : 'device storage'), async () => {
+  const f = await fixture('notices', 100, sync);
+  const context = await lease!.browser.newContext({ viewport: { width: 360, height: 790 }, reducedMotion: 'reduce' });
+  const page = await context.newPage(); page.setDefaultTimeout(10000);
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  try {
+    const played = await captureSounds(page);
+    const address = f.base + '/workspace?sounds&preferences' + (sync ? '&sync' : '');
+    await page.goto(address);
+    const dnd = page.getByRole('switch', { name: 'Do not disturb' });
+    await dnd.waitFor();
+    await page.getByText(sync ? 'Changes sync across your signed-in devices.' : 'Changes apply to this account on this device.').waitFor();
+    await page.getByTestId('sound-status').getByText('locked', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Preview mentions sound' }).click();
+    await page.waitForFunction(() => (window as unknown as { __played: string[] }).__played.length > 0);
+    expect((await played())[0]).toMatch(/\/mention-[a-z0-9]+\.mp3$/);
+    await page.getByRole('combobox', { name: 'Messages sound' }).click();
+    await page.getByRole('option', { name: 'Glass' }).click();
+    await page.getByRole('switch', { name: 'Quiet hours' }).click();
+    await page.getByRole('combobox', { name: 'Quiet hours start' }).waitFor();
+    if (!sync) await page.screenshot({ path: join(evidence, 'alert-settings.png'), fullPage: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByRole('switch', { name: 'Quiet hours' }).click();
+    await dnd.click();
+    await f.send('Synthetic notification during DND', 'dnd-message');
+    await page.getByTestId('notice-count').getByText('1', { exact: true }).waitFor();
+    expect(await played()).toHaveLength(1);
+    expect(await page.locator('[data-sonner-toast]').count()).toBe(0);
+    await page.reload(); await dnd.waitFor();
+    expect(await dnd.isChecked()).toBe(true);
+    expect(await page.getByRole('combobox', { name: 'Messages sound' }).innerText()).toContain('Glass');
+    await page.goto(address + '&user=peer'); await dnd.waitFor();
+    expect(await dnd.isChecked()).toBe(false);
+    expect(await page.getByRole('combobox', { name: 'Messages sound' }).innerText()).toContain('Pop');
+    await page.goto(f.base + '/workspace?preferences');
+    await page.getByRole('region', { name: 'Availability' }).waitFor();
+    expect(await dnd.count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally { await context.close(); await f.close(); }
+}, 90000);
+
+browserTest('silencing Busy follows live Guardian status and keeps the toast and notification', async () => {
+  const f = await fixture('notices');
+  const context = await lease!.browser.newContext({ reducedMotion: 'reduce' });
+  const page = await context.newPage(); page.setDefaultTimeout(14000);
+  try {
+    const played = await captureSounds(page);
+    await page.goto(f.base + '/workspace?sounds&preferences');
+    await page.getByTestId('sound-status').getByText('locked', { exact: true }).waitFor();
+    await page.getByText('Silence sounds by status').click();
+    await page.getByRole('switch', { name: 'Busy', exact: true }).click();
+    const select = page.getByRole('combobox', { name: 'Status', exact: true });
+    const choose = async (value: string) => {
+      await select.click();
+      await page.getByRole('option', { name: value, exact: true }).click();
+      await page.getByTestId('observed-status').getByText(value.toLowerCase(), { exact: true }).waitFor();
+    };
+    await choose('Busy');
+    await page.getByTestId('sound-status').getByText('ready', { exact: true }).waitFor();
+    await f.send('Synthetic quiet Busy message', 'quiet-busy');
+    await page.getByTestId('notice-count').getByText('1', { exact: true }).waitFor();
+    await page.locator('[data-sonner-toast]').first().waitFor();
+    expect(await played()).toEqual([]);
+    await choose('Available');
+    await f.send('Synthetic audible message', 'after-busy');
+    await page.waitForFunction(() => (window as unknown as { __played: string[] }).__played.length === 1);
+    expect((await played())[0]).toMatch(/\/chat-message-[a-z0-9]+\.mp3$/);
+  } finally { await context.close(); await f.close(); }
 }, 90000);
