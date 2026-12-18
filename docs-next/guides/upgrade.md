@@ -8,7 +8,7 @@ visibility: internal
 system: cross-system
 feature: upgrade
 maturity: supported
-applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1", "2.17.0", "2.18.0", "2.19.0"]
+applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1", "2.17.0", "2.18.0", "2.19.0", "2.20.0"]
 modes: [single, multi, simple-RBAC, advanced-RBAC, single-topology, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -26,6 +26,25 @@ reviewed_against:
 An installed package update and an application migration are different
 operations. The normal updater does not rewrite app source, move data, change
 secrets or migrate tenants.
+
+## Zero 2.20.0 provider sign-in
+
+1. Back up SYSTEM. Verify `zero-release --status`, preview `zero-update . --dry-run`
+   and run `zero-update . --check`. Check the source commit and digest of the
+   installed archive. If coming from before 2.19.0 also review the storage steps below.
+2. Apply SYSTEM migration 056 before switching writers. It adds two private
+   tables, an expiry index and deletion cleanup. Existing users and credentials
+   receive no automatic links. Older registries reject this newer schema.
+3. Keep `auth.social` unset for existing behavior. For opt-in use
+   [Google and GitHub setup](../backend/guardian/social-login.md) and deploy
+   matching browser assets. Compare any app-owned copies of the auth forms
+   with `bunx --bun zero add components/auth --dry-run` before merging changes.
+4. Test password login, provider linking, MFA and any native callbacks.
+   Disable providers in configuration to roll back the feature. Retain the
+   schema. A downgrade across migration versions requires a compatible restore.
+5. A file-backed server using `migrate: false` checks the 055 schema when
+   cloud storage is configured or existing cloud records are present.
+   Local-only databases without cloud records keep their existing behavior.
 
 ## Zero 2.19.0 cloud storage
 

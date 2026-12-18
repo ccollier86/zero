@@ -96,7 +96,7 @@ The auth component barrel has its separately named UI guards documented in
 
 ## Optional Google and GitHub sign-in
 
-See the [source preview and SDK table](../../backend/guardian/social-login.md#custom-web-forms)
+See the [social sign-in SDK table](../../backend/guardian/social-login.md#custom-web-forms)
 for `startSocialLogin`, `finishSocialLogin`, `registerSocial`, `listSocialLinks`,
 `startSocialLink`, `finishSocialLink` and `unlinkSocialProvider`. The server
 owns provider credentials and all verification.

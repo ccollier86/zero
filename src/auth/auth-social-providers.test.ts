@@ -65,7 +65,7 @@ describe('social authorization', () => {
       expect(Object.fromEntries(url.searchParams)).toEqual({
         response_type: 'code', client_id: clientId, redirect_uri: input.redirectUri, state,
         code_challenge_method: 'S256', code_challenge: challenge,
-        ...(isGoogle ? { scope: 'openid email profile', nonce } : { scope: 'user:email' }),
+        ...(isGoogle ? { scope: 'openid email', nonce } : { scope: 'user:email' }),
       });
     });
   }
@@ -166,7 +166,7 @@ describe('Google OIDC', () => {
     const claims = {
       iss: 'https://accounts.google.com', sub: '00123', aud: clientId, azp: clientId,
       iat: now - 30, exp: now + 300, nonce, email, email_verified: true,
-      given_name: ' One ', family_name: 'Two', ...patch,
+      ...patch,
     };
     return new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid }).sign((await signingKey).privateKey);
   }
@@ -175,9 +175,12 @@ describe('Google OIDC', () => {
     return Response.json({ keys: [{ ...await exportJWK((await pair).publicKey), kid, alg: 'RS256', use: 'sig' }] });
   }
 
-  test('verifies a signed identity using only pinned Google keys and shares the JWKS cache', async () => {
+  test('pins Google keys, shares the JWKS cache and drops unrequested profile claims', async () => {
     const calls: string[] = [];
-    let token = await sign({ at_hash: 'NRTPgW5UB6Oct6HB4SQ_Fw' });
+    let token = await sign({
+      at_hash: 'NRTPgW5UB6Oct6HB4SQ_Fw', given_name: 'One', family_name: 'Two',
+      picture: 'https://example.test/photo',
+    });
     const send: SocialTransport = async request => {
       calls.push(request.url);
       if (request.method === 'POST') {
@@ -189,9 +192,9 @@ describe('Google OIDC', () => {
       return keys();
     };
     expect(await exchangeSocialCode(google, code, send)).toEqual({
-      provider: 'google', subject: '00123', email: email.toLowerCase(), firstName: 'One', lastName: 'Two',
+      provider: 'google', subject: '00123', email: email.toLowerCase(),
     });
-    token = await sign({ iss: 'accounts.google.com', azp: undefined, given_name: 'unsafe\n', family_name: null });
+    token = await sign({ iss: 'accounts.google.com', azp: undefined });
     expect(await exchangeSocialCode(google, code, send)).toEqual({
       provider: 'google', subject: '00123', email: email.toLowerCase(),
     });

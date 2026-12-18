@@ -3,17 +3,17 @@ id: zero.guardian.social-login
 type: how-to
 audience: [developer, operator, agent]
 owner: guardian
-status: draft
+status: verified
 visibility: internal
 system: guardian
 feature: social-login
-maturity: experimental
-applies_to: ["feature/guardian-social-login"]
+maturity: supported
+applies_to: ["2.20.0"]
 modes: [single-simple, single-advanced, multi-simple, multi-advanced]
 reviewed_against:
   package: "@zero/framework"
-  version: "2.19.0"
-  commit: "0bad4e9574faa01ec346fe1ab10731c7926966ce"
+  version: "2.20.0"
+  commit: "d209d15ed94980d60d73af69a757479191362e9f"
   snapshot: dirty
   date: "2026-12-18"
   evidence_level: source-observed
@@ -23,7 +23,13 @@ reviewed_against:
 
 [Guardian](./index.md) · [Hosted forms](../../frontend/guardian/authentication-flows.md) · [Desktop and mobile](./native-provider.md)
 
-**Source preview on `feature/guardian-social-login`.** The released 2.19.0 package predates this feature. Verify that your installed version includes `AuthSocialConfig`, the updated forms and SYSTEM migration 056 before enabling it.
+**Available in Zero 2.20.0.** Follow the [upgrade guide](../../guides/upgrade.md#zero-2200-provider-sign-in) before enabling either provider. To print your callback URLs and server settings, run this in an updated application with your own origin.
+
+```sh
+bunx --bun zero plugins setup google github --origin https://app.example.com
+```
+
+This command only prints instructions. It leaves app files, credentials and account policy untouched.
 
 ## Enable one or both providers
 
@@ -86,13 +92,15 @@ The browser SDK, `Client` and `useAuth()` expose the following operations. The h
 | Operation | Behavior |
 | --- | --- |
 | `startSocialLogin(provider, returnTo)` | Pass the current root-relative path including query and fragment. Navigate the same tab to the returned `url`. |
-| `finishSocialLogin(provider)` | Once back, consume the single `zero_social` marker, remove it from history and call once. Handle normal login continuations or `{registrationRequired: true, provider, email}`. |
-| `registerSocial(provider, params)` | Send username, password and optional firstName, lastName, mfaEnrollment and nativeContinuation. Guardian supplies the verified email. Handle the normal registration response. |
+| `finishSocialLogin(provider, attemptId)` | Once back, consume the single `zero_social` marker, remove it from history and call once. Handle normal login continuations or `{registrationRequired: true, provider, email, attemptId}`. |
+| `registerSocial(provider, params)` | Send the returned attemptId, username, password and optional firstName, lastName, mfaEnrollment and nativeContinuation. Guardian supplies the verified email. Handle the normal registration response. |
 | `listSocialLinks()` | Returns connected, enabled provider IDs for the signed-in web user. |
-| `startSocialLink(provider, returnTo, password)` and `finishSocialLink(provider)` | Navigate to the returned URL and complete on the same signed-in security page. |
+| `startSocialLink(provider, returnTo, password)` and `finishSocialLink(provider, attemptId)` | Navigate to the returned URL and complete on the same signed-in security page. |
 | `unlinkSocialProvider(provider, password)` | Disconnect and clear the acknowledged session. |
 
-The SDK calls `POST /auth/social/{provider}/start`, `finish`, `register` and `unlink`, plus `GET /auth/social/links`. Guardian handles the provider's GET callback itself. Redirects use one short-lived HttpOnly cookie per provider. State and S256 PKCE bind the browser and provider, and Google also checks an OIDC nonce. [GitHub authorization](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps) requests only `user:email` and requires a [verified primary email](https://docs.github.com/en/rest/users/emails). Google uses `openid email profile`. Guardian discards the upstream tokens.
+For custom forms, read exactly one `zero_social` query parameter. Split its `provider.attemptId` value at the dot. Accept only `google` or `github` and a 43-character base64url attempt ID. Strip the marker with `history.replaceState` before any asynchronous work. Keep the returned enrollment ID on the form that displayed that email. A later tab can replace the provider cookie, in which case the stale form must restart. This public ID alone confers no authority.
+
+The SDK calls `POST /auth/social/{provider}/start`, `finish`, `register` and `unlink`, plus `GET /auth/social/links`. Guardian handles the provider's GET callback itself. Redirects use one short-lived HttpOnly cookie per provider. State and S256 PKCE bind the browser and provider, and Google also checks an OIDC nonce. [GitHub authorization](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps) requests only `user:email` and requires a [verified primary email](https://docs.github.com/en/rest/users/emails). Google uses `openid email`. Guardian discards the upstream tokens.
 
 ## Upgrade, verify and disable
 

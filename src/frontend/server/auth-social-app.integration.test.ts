@@ -129,14 +129,17 @@ test('managed sign-in advertises enabled providers after setup and consumes each
       const redirect = await request(callback, undefined, cookie);
       expect(redirect.status).toBe(303);
       expect(redirect.headers.get('referrer-policy')).toBe('no-referrer');
-      expect(redirect.headers.get('location')).toBe(origin + start.returnTo + '&zero_social=' + provider);
+      const location = new URL(redirect.headers.get('location')!);
+      const attemptId = location.searchParams.get('zero_social')!.split('.')[1];
+      expect(attemptId).toHaveLength(43);
+      expect(location.href).toBe(origin + start.returnTo + '&zero_social=' + provider + '.' + attemptId);
       expect(redirect.body).toBeNull();
       expect((await request(callback, undefined, cookie)).status).toBe(400);
-      const finish = await request(base + '/finish', {}, cookie);
+      const finish = await request(base + '/finish', { attemptId }, cookie);
       expect(finish.status).toBe(400);
       expect(finish.body.code).toBe('SOCIAL_CANCELLED');
       expect(finish.body.accessToken).toBeUndefined();
-      expect((await request(base + '/finish', {}, cookie)).body.code).toBe('SOCIAL_EXPIRED');
+      expect((await request(base + '/finish', { attemptId }, cookie)).body.code).toBe('SOCIAL_EXPIRED');
     }
   });
 }), 30_000);

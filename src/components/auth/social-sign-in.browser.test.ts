@@ -25,6 +25,7 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => { await browser?.releaseAndWait(); });
 
+const attemptId = 'a'.repeat(43);
 const origin = 'https://social.test';
 const endpoint = 'https://accounts.google.com/o/oauth2/v2/auth';
 const session = { user: completionUser(), accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh' };
@@ -85,20 +86,20 @@ browserTest('native web sign-in preserves the path and posts to the same origin 
 }, 20000);
 
 browserTest('StrictMode consumes an existing login exactly once, preserves local navigation and reports success', async () => {
-  const { page, calls, failures } = await open('/login?next=local&zero_social=github#account');
+  const { page, calls, failures } = await open('/login?next=local&zero_social=github.' + attemptId + '#account');
   try {
     await page.getByText('Signed in', { exact: true }).waitFor();
     await page.locator('body[data-successes="1"]').waitFor();
     expect(page.url()).toBe(origin + '/login?next=local#account');
-    expect(calls).toEqual([{ path: '/auth/social/github/finish', data: {}, bearer: false }]);
+    expect(calls).toEqual([{ path: '/auth/social/github/finish', data: { attemptId }, bearer: false }]);
     expect(failures).toEqual([]);
   } finally { await page.close(); }
 }, 20000);
 
 browserTest('new provider registration is explicit, works at phone width and carries only the validated native continuation', async () => {
   const path = '/register?redirect=' + encodeURIComponent(nativeContinuation);
-  const { page, calls, failures } = await open(path + '&zero_social=google#pending', {
-    finish: { registrationRequired: true, email: 'example@example.test', provider: 'google' },
+  const { page, calls, failures } = await open(path + '&zero_social=google.' + attemptId + '#pending', {
+    finish: { registrationRequired: true, attemptId, email: 'example@example.test', provider: 'google' },
   });
   try {
     const verified = page.getByLabel('Verified email');
@@ -117,8 +118,8 @@ browserTest('new provider registration is explicit, works at phone width and car
     await page.getByRole('button', { name: 'Create account', exact: true }).tap();
     await page.getByText('Signed in', { exact: true }).waitFor();
     expect(calls).toEqual([
-      { path: '/auth/social/google/finish', data: {}, bearer: false },
-      { path: '/auth/social/google/register', data: { username: 'example', password: 'synthetic-only', nativeContinuation }, bearer: false },
+      { path: '/auth/social/google/finish', data: { attemptId }, bearer: false },
+      { path: '/auth/social/google/register', data: { attemptId, username: 'example', password: 'synthetic-only', nativeContinuation }, bearer: false },
     ]);
     expect(failures).toEqual([]);
   } finally { await page.close(); }
@@ -138,7 +139,7 @@ browserTest('explicit overrides, older servers, bootstrap and sign-in-only regis
 }, 30000);
 
 browserTest('account conflicts guide the user to explicit linking without exposing server details', async () => {
-  const { page, calls } = await open('/login?zero_social=google', {
+  const { page, calls } = await open('/login?zero_social=google.' + attemptId, {
     finish: { code: 'SOCIAL_LINK_REQUIRED', error: 'PRIVATE_RECEIPT' }, failed: true,
   });
   try {
@@ -164,7 +165,7 @@ browserTest('account security connects with current password and keeps the same 
 }, 20000);
 
 browserTest('link callback precedes the authoritative list and unlink warns before retiring the session', async () => {
-  const { page, calls } = await open('/profile?zero_social=github', { finish: { linked: true, provider: 'github' } });
+  const { page, calls } = await open('/profile?zero_social=github.' + attemptId, { finish: { linked: true, provider: 'github' } });
   try {
     await page.getByText('GitHub connected.').waitFor();
     await page.getByRole('button', { name: 'Disconnect GitHub' }).tap();
@@ -173,7 +174,7 @@ browserTest('link callback precedes the authoritative list and unlink warns befo
     await page.getByRole('button', { name: 'Disconnect and sign out' }).tap();
     await page.getByText('Signed out', { exact: true }).waitFor();
     expect(calls).toEqual([
-      { path: '/auth/social/github/finish', data: {}, bearer: true },
+      { path: '/auth/social/github/finish', data: { attemptId }, bearer: true },
       { path: '/auth/social/links', data: null, bearer: true },
       { path: '/auth/social/github/unlink', data: { password: 'synthetic-only' }, bearer: true },
     ]);
@@ -188,7 +189,7 @@ browserTest('MFA and email requirements stay on their existing continuation scre
     mfaChallenge: { method, challengeToken: 'synthetic-challenge' } };
   const email = { user: { ...completionUser(), emailVerifiedAt: null, emailVerificationRequired: true } };
   for (const [finish, name] of [[mfa, 'Two-factor verification'], [email, 'Check your email']] as const) {
-    const { page, calls, failures } = await open('/login?zero_social=github', { finish });
+    const { page, calls, failures } = await open('/login?zero_social=github.' + attemptId, { finish });
     try {
       await page.getByText(name, { exact: true }).waitFor();
       expect(await page.locator('body').getAttribute('data-successes')).toBeNull();
@@ -200,11 +201,21 @@ browserTest('MFA and email requirements stay on their existing continuation scre
 }, 20000);
 
 browserTest('ambiguous callback markers are stripped without submitting a provider or disabling password sign-in', async () => {
-  const { page, calls } = await open('/login?zero_social=github&redirect=local&zero_social=google#account');
+  const { page, calls } = await open('/login?zero_social=github.' + attemptId + '&redirect=local&zero_social=google.' + attemptId + '#account');
   try {
     await page.getByRole('button', { name: 'Continue with Google' }).waitFor();
     await page.waitForURL(origin + '/login?redirect=local#account');
     expect(calls).toEqual([]);
     expect(await page.getByRole('button', { name: 'Sign in', exact: true }).isEnabled()).toBe(true);
+  } finally { await page.close(); }
+}, 20000);
+
+browserTest('an existing account awaiting local email verification gets actionable guidance', async () => {
+  const { page } = await open('/login?zero_social=google.' + attemptId, {
+    finish: { code: 'EMAIL_VERIFICATION_REQUIRED', error: 'PRIVATE_RECEIPT' }, failed: true,
+  });
+  try {
+    await page.getByText(/Verify your email with the link/).waitFor();
+    expect(await page.locator('body').innerText()).not.toContain('PRIVATE_RECEIPT');
   } finally { await page.close(); }
 }, 20000);

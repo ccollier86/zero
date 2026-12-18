@@ -37,6 +37,7 @@ import {
 import type { ZeroAppRuntime } from '../../runtime/zero-app-runtime';
 import { createSchedulerPlugin } from '../../scheduler';
 import { SchedulerService } from '../../scheduler/scheduler-service';
+import { requireStorageCloudSchema } from '../../storage/cloud-schema';
 import { createStoragePlugin } from '../../storage/storage.plugin';
 import type { ReactiveDB } from '../../sync/reactive-db';
 import { createPlatformTokenPlugin } from '../../tokens';
@@ -108,6 +109,9 @@ export async function mountPlatformServices({
   app.use(createPlatformTokenPlugin({ db: systemDB, runtime }));
 
   if (config.auth !== false) {
+    if (!config.migrate && runtime.require(ZERO_DATABASE_MANAGER).systemRuntime.sqlite.mode !== 'ephemeral') {
+      requireStorageCloudSchema(systemDB, !!config.storage.cloud);
+    }
     app.use(
       createAuthPlugin({
         db: systemDB,

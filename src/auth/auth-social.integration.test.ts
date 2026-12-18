@@ -28,9 +28,10 @@ function fixture(auth: AuthBehaviorConfig = {}, provider?: MemoryEmailProvider) 
   runtime.set(ZERO_OBSERVABILITY_RUNTIME, { sink: events, store: events, config: { console: false } });
   cleanup.push(async () => { await runtime.dispose(); db.dispose(); });
   const app = new Elysia().use(createAuthPlugin({
-    db, runtime, emailRuntime: createEmailRuntime(provider ? { provider, from: 'no-reply@example.test' } : false, { publicUrl: origin }),
+    db, runtime, loginPath: '/signin', emailRuntime: createEmailRuntime(provider ? { provider, from: 'no-reply@example.test' } : false, { publicUrl: origin }),
     bootstrap: 'public', webOrigin: origin, social: { github }, ...auth,
   })).compile();
+  const attempts = new Map<string, string>();
   async function request(path: string, input?: object, cookie = '', token = '', from = origin) {
     const res = await app.handle(new Request(origin + path, {
       method: input ? 'POST' : 'GET',
@@ -38,6 +39,10 @@ function fixture(auth: AuthBehaviorConfig = {}, provider?: MemoryEmailProvider) 
         ...(token && { authorization: 'Bearer ' + token }) },
       body: input && JSON.stringify(input), redirect: 'manual',
     }));
+    if (res.status === 303) {
+      const marker = new URL(res.headers.get('location')!).searchParams.get('zero_social')!;
+      attempts.set(cookie, marker.split('.')[1]!);
+    }
     const text = await res.text();
     expect(text).not.toContain(github.clientSecret);
     return { status: res.status, headers: res.headers, body: (text ? JSON.parse(text) : {}) as any };
@@ -79,8 +84,10 @@ function fixture(auth: AuthBehaviorConfig = {}, provider?: MemoryEmailProvider) 
       const res = await request(pending.callback, undefined, pending.cookie);
       expect(res.status).toBe(303);
       expect(requests).toEqual(['github.com', 'api.github.com', 'api.github.com']);
+      const attemptId = attempts.get(pending.cookie)!;
+      expect(attemptId).toHaveLength(43);
       expect(res.headers.get('location')).toBe(origin + (token
-        ? '/profile?zero_social=github#security' : '/login?from=account&zero_social=github#section'));
+        ? '/profile?zero_social=github.' + attemptId + '#security' : '/login?from=account&zero_social=github.' + attemptId + '#section'));
       expect(res.headers.get('referrer-policy')).toBe('no-referrer');
       const payload = JSON.stringify(db.prepare('SELECT * FROM _auth_social_flows').all());
       for (const secret of [pending.cookie.split('=')[1]!, address, pending.state, 'private-provider-code', github.clientSecret]) {
@@ -89,8 +96,8 @@ function fixture(auth: AuthBehaviorConfig = {}, provider?: MemoryEmailProvider) 
       return pending;
     } finally { globalThis.fetch = original; }
   }
-  const finish = (cookie: string, token = '') => request(base + '/finish', {}, cookie, token);
-  return { request, db, setup, start, authorize, finish };
+  const finish = (cookie: string, token = '') => request(base + '/finish', { attemptId: attempts.get(cookie) }, cookie, token);
+  return { request, db, setup, start, authorize, finish, attempts, app };
 }
 
 test('config is opt-in, checks complete credentials, pins HTTPS and never projects secrets', async () => {
@@ -126,6 +133,16 @@ test('rejects foreign origins, ambiguous paths, wrong state, cookie substitution
   expect((await f.request('/auth/social/google/start', login)).status).toBe(404);
   const pending = await f.start();
   const other = await f.start();
+  const expired = await f.app.handle(new Request(origin + pending.callback + '&returnTo=https://external.test', {
+    headers: { accept: 'text/html' },
+  }));
+  expect(expired.status).toBe(400);
+  expect(expired.headers.get('referrer-policy')).toBe('no-referrer');
+  expect(expired.headers.get('cache-control')).toContain('no-store');
+  const html = await expired.text();
+  expect(html).toContain('href="/signin"');
+  expect(html).not.toContain('external.test');
+  expect(html).not.toContain('private-provider-code');
   for (const cookie of ['', other.cookie, pending.cookie + '; ' + pending.cookie]) {
     expect((await f.request(pending.callback, undefined, cookie)).status).toBe(400);
   }
@@ -180,8 +197,9 @@ test('public enrollment binds the verified mailbox once and leaves a working loc
   await f.setup();
   const address = 'new@example.test';
   const { cookie } = await f.authorize('', address);
-  expect((await f.finish(cookie)).body).toEqual({ registrationRequired: true, email: address, provider: 'github' });
-  const body = { username: 'new-person', password, email, role: 'admin', bootstrapSecret: 'unused' };
+  const attemptId = f.attempts.get(cookie)!;
+  expect((await f.finish(cookie)).body).toEqual({ registrationRequired: true, attemptId, email: address, provider: 'github' });
+  const body = { attemptId, username: 'new-person', password, email, role: 'admin', bootstrapSecret: 'unused' };
   const created = await f.request(base + '/register', body, cookie);
   expect(created.body.user).toMatchObject({ email: address, role: 'user' });
   expect(created.body.accessToken).toBeString();
@@ -213,7 +231,7 @@ test('a failed verification rolls back both identities and a fresh enrollment st
   async function signup() {
     const { cookie } = await f.authorize('', address);
     expect((await f.finish(cookie)).body.registrationRequired).toBe(true);
-    return f.request(base + '/register', { username: 'pending', password }, cookie);
+    return f.request(base + '/register', { attemptId: f.attempts.get(cookie), username: 'pending', password }, cookie);
   }
   mail.send = async () => { throw new Error('Synthetic verification delivery failure'); };
   expect((await signup()).status).toBe(502);
@@ -234,4 +252,21 @@ test('revoking the initiating browser session prevents connecting an identity af
   expect((await f.request('/auth/logout', { refreshToken }, '', accessToken)).status).toBe(200);
   expect((await f.finish(approval.cookie, accessToken)).status).toBe(401);
   expect(f.db.prepare('SELECT user_id FROM _auth_social_identities').get()).toBeNull();
+});
+
+test('a stale tab cannot finish or submit a signup using the next tab’s provider cookie', async () => {
+  const f = fixture();
+  await f.setup();
+  const first = await f.authorize('', 'one@example.test', 111);
+  const second = await f.authorize('', 'two@example.test', 222);
+  const attemptId = f.attempts.get(first.cookie)!;
+  const stale = await f.request(base + '/finish', { attemptId }, second.cookie);
+  expect(stale.body.code).toBe('SOCIAL_EXPIRED');
+  expect((await f.finish(first.cookie)).body.attemptId).toBe(attemptId);
+  const enrollment = (await f.finish(second.cookie)).body;
+  const input = { username: 'one', password, attemptId };
+  expect((await f.request(base + '/register', input, second.cookie)).body.code).toBe('SOCIAL_EXPIRED');
+  expect(f.db.prepare('SELECT user_id FROM _auth_social_identities').get()).toBeNull();
+  const next = { ...input, username: 'two', attemptId: enrollment.attemptId };
+  expect((await f.request(base + '/register', next, second.cookie)).body.user.email).toBe('two@example.test');
 });

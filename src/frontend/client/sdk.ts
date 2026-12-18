@@ -520,11 +520,11 @@ export interface Client extends AuthAdminSdkSurface {
   /** The caller navigates to the returned provider URL in this browser. */
   startSocialLogin(provider: AuthSocialProvider, returnTo: string): Promise<{ url: string }>;
   /** Redeem the returned first-party flow once. An enrollment proves no app session. */
-  finishSocialLogin(provider: AuthSocialProvider): Promise<AuthSocialLoginResult>;
+  finishSocialLogin(provider: AuthSocialProvider, attemptId: string): Promise<AuthSocialLoginResult>;
   registerSocial(provider: AuthSocialProvider, params: AuthSocialRegistrationParams): Promise<AuthRegistrationResult>;
   listSocialLinks(): Promise<{ providers: readonly AuthSocialProvider[] }>;
   startSocialLink(provider: AuthSocialProvider, returnTo: string, password: string): Promise<{ url: string }>;
-  finishSocialLink(provider: AuthSocialProvider): Promise<{ linked: true; provider: AuthSocialProvider }>;
+  finishSocialLink(provider: AuthSocialProvider, attemptId: string): Promise<{ linked: true; provider: AuthSocialProvider }>;
   /** Revokes sessions. Acknowledgement also retires this browser's current session. */
   unlinkSocialProvider(provider: AuthSocialProvider, password: string): Promise<{ unlinked: true }>;
 
@@ -1489,11 +1489,11 @@ export function createClient(config: ClientConfig): Client {
     login: async (username: string, password: string) => requireAuthClient().login(username, password),
     register: async (params: RegisterParams) => requireAuthClient().register(params),
     startSocialLogin: async (provider: AuthSocialProvider, returnTo: string) => requireAuthClient().startSocialLogin(provider, returnTo),
-    finishSocialLogin: async (provider: AuthSocialProvider) => requireAuthClient().finishSocialLogin(provider),
+    finishSocialLogin: async (provider: AuthSocialProvider, attemptId: string) => requireAuthClient().finishSocialLogin(provider, attemptId),
     registerSocial: async (provider: AuthSocialProvider, params: AuthSocialRegistrationParams) => requireAuthClient().registerSocial(provider, params),
     listSocialLinks: async () => requireAuthClient().listSocialLinks(),
     startSocialLink: async (provider: AuthSocialProvider, returnTo: string, password: string) => requireAuthClient().startSocialLink(provider, returnTo, password),
-    finishSocialLink: async (provider: AuthSocialProvider) => requireAuthClient().finishSocialLink(provider),
+    finishSocialLink: async (provider: AuthSocialProvider, attemptId: string) => requireAuthClient().finishSocialLink(provider, attemptId),
     unlinkSocialProvider: async (provider: AuthSocialProvider, password: string) => requireAuthClient().unlinkSocialProvider(provider, password),
     getAuthConfig: async () => requireAuthClient().getConfig(),
     get userProfile() { return requireAuthClient().profile; },

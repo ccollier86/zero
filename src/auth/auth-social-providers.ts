@@ -16,8 +16,6 @@ export interface SocialIdentity {
   readonly provider: SocialProviderId;
   readonly subject: string;
   readonly email: string;
-  readonly firstName?: string;
-  readonly lastName?: string;
 }
 
 export interface SocialAuthorization {
@@ -33,7 +31,7 @@ const endpoints = {
   google: {
     authorize: 'https://accounts.google.com/o/oauth2/v2/auth',
     token: 'https://oauth2.googleapis.com/token',
-    scope: 'openid email profile',
+    scope: 'openid email',
   },
   github: {
     authorize: 'https://github.com/login/oauth/authorize',
@@ -105,12 +103,6 @@ function googleKeys(send: SocialTransport) {
   return keys;
 }
 
-function displayName(value: unknown): string | undefined {
-  if (typeof value !== 'string' || value.length > AUTH_REQUEST_LIMITS.displayName
-    || /[\x00-\x1f\x7f]/u.test(value)) return;
-  return value.trim() || undefined;
-}
-
 async function googleIdentity(
   send: SocialTransport, tokens: Record<string, unknown>, clientId: string, nonce: string,
 ): Promise<SocialIdentity> {
@@ -136,12 +128,8 @@ async function googleIdentity(
     if (payload.at_hash !== digest.subarray(0, 16).toString('base64url')) throw new Error();
   }
 
-  const firstName = displayName(payload.given_name);
-  const lastName = displayName(payload.family_name);
-  return Object.freeze({
-    provider: 'google', subject: payload.sub, email: mailbox(payload.email),
-    ...(firstName && { firstName }), ...(lastName && { lastName }),
-  });
+  // Ignore extra profile claims, including those from broader prior consent.
+  return Object.freeze({ provider: 'google', subject: payload.sub, email: mailbox(payload.email) });
 }
 
 /** Ask for email access only. A login name and the public profile email can both change. */

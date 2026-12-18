@@ -72,7 +72,7 @@ This fragment intentionally does not provision an owner. Choose the real
 | auth.accessTokenTTL | Duration string, 15m fallback. | Config > ACCESS_TOKEN_TTL > default at TokenService construction. |
 | auth.refreshTokenTTL | Duration string, 7d fallback. | Config > REFRESH_TOKEN_TTL > default at TokenService construction. |
 | auth.refreshReplayPolicy | `'family'` (default) or `'account'`. | [Browser replay](./sessions.md#rotate-and-log-out) is scoped to a proven lineage by default. Unknown legacy lineage escalates. Real security revocations remain account-wide. |
-| auth.social | Optional, off by default. | [Source preview for Google and GitHub](./social-login.md). Each provider accepts a boolean or server credential pair. The registration switch can further restrict signup. |
+| auth.social | Optional, off by default. | [Google and GitHub sign-in](./social-login.md). Each provider accepts a boolean or server credential pair. The registration switch can further restrict signup. |
 | auth.nativeApps.refreshRecovery | Optional, server-only. | [Native refresh recovery](./native-provider.md#recover-a-lost-native-rotation) uses an installation signing key and an operator-held receipt key. |
 | AUTH_SIGNING_KEY | Server environment private JWK JSON or base64 JWK. | Read at key initialization; otherwise generated ES256 keypair is durably persisted in system SQL. PEM is rejected. |
 | AppConfig.loginPath | Safe local path, /login. | Managed page unauthenticated destination and native login route. |

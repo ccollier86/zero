@@ -48,7 +48,7 @@ interchangeable proofs of permission.
 ## Accounts And Human Authentication
 
 - [Registration](./registration.md): create accounts and optionally their initial organization.
-- [Google and GitHub sign-in](./social-login.md) covers opt-in web and hosted native login on the feature branch.
+- [Google and GitHub sign-in](./social-login.md) covers opt-in web and hosted native login in Zero 2.20.0.
 - [Login](./login.md): handle account, verification, MFA and tenant completion gates.
 - [Sessions](./sessions.md): distinguish API bearer tokens, refresh rotation and safe page cookies.
 - [Password recovery](./password-recovery.md): reset, first-password setup, signed-in changes and admin recovery.

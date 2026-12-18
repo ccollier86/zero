@@ -42,7 +42,7 @@ const STATIC_TARGETS: AddableTarget[] = [
   {
     id: 'components/auth',
     sourceRel: 'components/auth',
-    description: 'Auth forms, password flows, and auth visibility gates.',
+    description: 'Guardian forms, optional Google and GitHub sign-in, password flows and visibility gates. Enable providers in auth.social.',
   },
   {
     id: 'components/animated-list',

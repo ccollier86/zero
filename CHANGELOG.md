@@ -2,6 +2,20 @@
 
 All notable Zero Platform changes are tracked here.
 
+## 2.20.0 - 2026-12-18
+
+- Enable [Google or GitHub sign-in](docs-next/backend/guardian/social-login.md)
+  independently in Guardian. Existing users can connect or disconnect providers
+  from Account security. Hosted desktop and mobile sign-in keeps Zero consent and PKCE.
+- Add SYSTEM migration 056 for provider identities and expiring sign-in attempts.
+  Follow [the upgrade steps](docs-next/guides/upgrade.md#zero-2200-provider-sign-in).
+  Both providers default to off. Existing accounts are never linked by matching email alone.
+- Run `zero plugins --list` and `zero plugins setup` for built-in providers.
+  Repair browser imports for `zero add components/auth`.
+- Retain [R2, S3 and CDN delivery](docs-next/backend/storage/cloud-drives.md) from
+  2.19.0 and validate the existing cloud schema on managed file-backed servers
+  when automatic migrations are off.
+
 ## 2.19.0 - 2026-12-18
 
 - Choose [local disk, Cloudflare R2 or Amazon S3](docs-next/backend/storage/cloud-drives.md)

@@ -61,7 +61,7 @@ The form's `onSuccess` does not automatically choose your destination.
 | `respectRegistrationPolicy` | true; public config controls which registration/recovery links are available. |
 | `identifierLabel` / `identifierPlaceholder` | Username or email / `you@example.com`. |
 | `identifierAutoComplete` | `'username'`. |
-| `socialProviders` | Optional callbacks rendered with `SocialLoginGroup`. Supplying an array overrides automatic choices in the [social sign-in preview](../../backend/guardian/social-login.md). |
+| `socialProviders` | Optional callbacks rendered with `SocialLoginGroup`. Supplying an array overrides automatic choices in the [social sign-in guide](../../backend/guardian/social-login.md). |
 | `className` | Additional layout styling. |
 | `showRememberMe` | Deprecated compatibility prop; no checkbox or persistence change. |
 
@@ -73,7 +73,7 @@ across the expected authorization-subtree remount.
 
 ## Google and GitHub sign-in
 
-In the [source preview](../../backend/guardian/social-login.md), both forms
+With [social sign-in](../../backend/guardian/social-login.md), both forms
 discover enabled providers after initial setup. Registration shows them only
 when signup is open. The returned browser path keeps a native authorization
 continuation, if present. A new account confirms local credentials before

@@ -37,6 +37,11 @@ bunx --bun zero add components/data-table hooks
 `--list` prints the static addable registry and dynamic primitive pattern.
 No items without list/help prints usage and exits one. Unknown options fail.
 
+In Zero 2.20.0, `zero add components/auth` uses browser helpers from
+`@zero/framework/react/auth-ui` and public Zero icons. Configure provider
+credentials only on the server through [Guardian](../../backend/guardian/social-login.md).
+Use [zero plugins](./dispatch.md#bundled-providers) for provider setup.
+
 ## Copying Behavior
 
 The copy engine gathers supported source and reachable app-owned dependencies,

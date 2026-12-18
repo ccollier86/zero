@@ -48,7 +48,7 @@ future extension or release/security qualification.
 ## Recorded Product Direction
 
 - [ ] Qualify [Google and GitHub sign-in](./social-login.md) with live
-  provider clients and physical devices before release. The source preview
+  provider clients and physical devices. Zero 2.20.0
   uses Guardian account linking, MFA, consent, audit and SYSTEM storage.
 - [ ] Extend the authentication-provider ecosystem with enterprise
   SSO, passkeys and CAPTCHA/bot-control capabilities where coherent plugin

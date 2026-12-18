@@ -268,7 +268,7 @@ are available.
 | Personal API keys | Opt-in self-service list/issue/rotate/revoke, still constrained by current server capabilities and credential ceilings. See [API key controls](./api-key-controls.md). |
 | Regional preferences and drafts | Typed global locale/timezone/time format/week start with inherited defaults. `usePreference`/`useFormDraft` remain separate app-owned State Sync helpers; notification preferences still need the app's real service. |
 | Availability | Opt-in scoped Guardian presence, inactivity/manual status, live leases and Fabric SQL projection; never permission proof. See [presence](../../backend/guardian/presence.md). |
-| Sessions and account lifecycle | Current logout/refresh exist. A current-user device list, revoke-others screen and self-delete flow remain outside this surface. The [social sign-in source preview](../../backend/guardian/social-login.md) adds linking to Account security. Administrative lifecycle actions are separate privileged controls. |
+| Sessions and account lifecycle | Current logout/refresh exist. A current-user device list, revoke-others screen and self-delete flow remain outside this surface. The [social sign-in guide](../../backend/guardian/social-login.md) adds linking to Account security. Administrative lifecycle actions are separate privileged controls. |
 
 UI props can narrow these actual backend capabilities; they cannot make
 missing migration/provider storage ready or grant administration authority.

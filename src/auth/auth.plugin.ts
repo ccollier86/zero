@@ -302,7 +302,7 @@ export function createAuthPlugin(config: AuthPluginConfig) {
       };
     })
     .use(createAuthSessionPlugin({
-      ...(social ? { social: { ...social, db: config.db } } : {}),
+      ...(social ? { social: { ...social, db: config.db, loginPath: config.loginPath } } : {}),
       webOrigin: config.webOrigin,
       getUserStore,
       getTokenService,

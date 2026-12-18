@@ -19,7 +19,7 @@ import type { AuthUserProfileService } from './auth-user-profile-service';
 import type { AuthUserContactService } from './auth-user-contact-service';
 
 export interface AuthSessionPluginConfig {
-  social?: import('./auth-social-config').SocialRuntime & { db: import('../sync/reactive-db').ReactiveDB };
+  social?: import('./auth-social-config').SocialRuntime & { db: import('../sync/reactive-db').ReactiveDB; loginPath?: string };
   /** Trusted public origin when TLS terminates upstream. */
   webOrigin?: string;
   getUserStore: () => UserStore | null;

@@ -36,7 +36,7 @@ Backend expansion remains owned by the
   contact possession, availability and required completion. See the
   [current contracts](./profile-settings.md) and their configuration boundaries.
 - [ ] Qualify [Google and GitHub account linking](../../backend/guardian/social-login.md)
-  against live provider registrations. The feature branch includes the account security UI.
+  against live provider registrations. Zero 2.20.0 includes the account security UI.
 - [ ] Extend account settings when passkey and session-device APIs are available.
 
 - [ ] Continue refining the adaptable list/detail/action control plane without

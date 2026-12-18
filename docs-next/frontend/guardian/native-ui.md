@@ -28,7 +28,7 @@ Guardian's web login/registration/MFA flow, then returns through an exact
 registered callback. These helpers preserve that pending flow across local
 authentication pages; they do not put provider secrets in a frontend bundle.
 
-The [Google and GitHub sign-in preview](../../backend/guardian/social-login.md#desktop-and-mobile)
+The [Google and GitHub sign-in guide](../../backend/guardian/social-login.md#desktop-and-mobile)
 uses the same hosted forms and native continuation. Keep the external browser
 open through provider authorization, Guardian sign-in and client consent.
 

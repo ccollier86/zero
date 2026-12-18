@@ -55,6 +55,7 @@ export function SocialEnrollment({ enrollment, config, pending, error, onSubmit,
     const firstName = String(data.get('firstName') ?? '').trim();
     const lastName = String(data.get('lastName') ?? '').trim();
     onSubmit({
+      attemptId: enrollment.attemptId,
       username: username ? String(data.get('username') ?? '').trim() : enrollment.email,
       password,
       ...(firstName ? { firstName } : {}),

@@ -87,9 +87,9 @@ export function useSocialSignIn({ auth, config, overrides, registration, error, 
 
   React.useEffect(() => {
     if (!enabled?.length || auth.isLoading || auth.isAuthenticated || auth.authenticationContinuation || busy.current) return;
-    const provider = consumeSocialReturn();
-    if (!provider || !enabled.includes(provider)) return;
-    void perform('finishSocialLogin', () => auth.finishSocialLogin(provider));
+    const result = consumeSocialReturn();
+    if (!result || !enabled.includes(result.provider)) return;
+    void perform('finishSocialLogin', () => auth.finishSocialLogin(result.provider, result.attemptId));
   }, [enabled, auth.isLoading, auth.isAuthenticated, auth.authenticationContinuation, auth.finishSocialLogin]);
 
   const providers = overrides ?? enabled?.map((provider: AuthSocialProvider) => ({

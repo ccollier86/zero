@@ -765,9 +765,9 @@ export class AuthClient {
     });
   }
 
-  async finishSocialLogin(provider: AuthSocialProvider): Promise<AuthSocialLoginResult> {
+  async finishSocialLogin(provider: AuthSocialProvider, attemptId: string): Promise<AuthSocialLoginResult> {
     return runAuthenticationExchange(this.beginSocialLoginAttempt(), async attempt => {
-      const result = await this.social.finish(provider, attempt.signal);
+      const result = await this.social.finish(provider, attemptId, attempt.signal);
       attempt.assertCurrent();
       if ('registrationRequired' in result) return result;
       return this.completeAuthenticationAttempt(result, attempt);
@@ -809,10 +809,10 @@ export class AuthClient {
     });
   }
 
-  async finishSocialLink(provider: AuthSocialProvider) {
+  async finishSocialLink(provider: AuthSocialProvider, attemptId: string) {
     this.requireSocialActor();
     return this.runOwnedAccountMutation(async (request, lease, assertCurrent) => {
-      const result = await new AuthSocialTransport(this.baseUrl, request).finishLink(provider, lease.signal);
+      const result = await new AuthSocialTransport(this.baseUrl, request).finishLink(provider, attemptId, lease.signal);
       assertCurrent();
       return result;
     });

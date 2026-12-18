@@ -123,7 +123,7 @@ export async function finishSocial(config: SocialConfig, flow: SocialFlow, reque
     if (!error && identity && !link && !proof) {
       const { email } = requireSignup(config, result);
       flow.advance('ready', 'signup', result);
-      return { registrationRequired: true, email, provider: flow.provider } as const;
+      return { registrationRequired: true, email, provider: flow.provider, attemptId: flow.attemptId } as const;
     }
     flow.consume('ready');
     if (error || !identity) return { failure: error ?? 'SOCIAL_FAILED' } as const;
@@ -163,7 +163,7 @@ export function registerSocial(
   }
   return registerUser(config, {
     username: input.username, password: input.password, email: identity.email,
-    firstName: input.firstName ?? identity.firstName, lastName: input.lastName ?? identity.lastName,
+    firstName: input.firstName, lastName: input.lastName,
     mfaEnrollment: input.mfaEnrollment, nativeContinuation: continuation ?? undefined,
   }, authAuditRequestFromRequest(request), userId => {
     flow.consume('signup');

@@ -180,7 +180,7 @@ notification preference endpoint.
 
 ## Connect sign-in methods
 
-In the [Google and GitHub source preview](../../backend/guardian/social-login.md),
+In the [Google and GitHub sign-in guide](../../backend/guardian/social-login.md),
 `UserProfileSecurity` discovers enabled sign-in methods from Guardian.
 Mount it on a page the browser can return to after provider consent.
 Connecting requires the same active web session, the current password and

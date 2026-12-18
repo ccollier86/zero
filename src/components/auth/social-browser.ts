@@ -1,4 +1,4 @@
-/** The query marker contains only the provider ID. The server owns every proof. */
+/** The public return marker identifies the provider and attempt. Only the HttpOnly cookie proves ownership. */
 import { isAuthSocialProvider, type AuthSocialProvider } from '../../frontend/client/auth-types';
 import { reportAuthClientActionFailure } from '../../frontend/client/auth-action-observability';
 import { getAuthErrorCode } from './auth-error';
@@ -8,13 +8,15 @@ export function socialReturnPath() {
 }
 
 /** Consume before any await so re-renders, strict effects and history cannot replay the callback. */
-export function consumeSocialReturn(): AuthSocialProvider | null {
+export function consumeSocialReturn(): { provider: AuthSocialProvider; attemptId: string } | null {
   const url = new URL(location.href);
   const values = url.searchParams.getAll('zero_social');
   if (!values.length) return null;
   url.searchParams.delete('zero_social');
   history.replaceState(history.state, '', url.href);
-  return values.length === 1 && isAuthSocialProvider(values[0]) ? values[0] : null;
+  const [provider, attemptId, ...extra] = values[0]!.split('.');
+  return values.length === 1 && !extra.length && isAuthSocialProvider(provider)
+    && attemptId && /^[A-Za-z0-9_-]{43}$/.test(attemptId) ? { provider, attemptId } : null;
 }
 
 export function socialFailure(action: string, cause: unknown) {
@@ -24,6 +26,8 @@ export function socialFailure(action: string, cause: unknown) {
     case 'SOCIAL_SIGNUP_DISABLED':
     case 'REGISTRATION_DISABLED': return 'New accounts are closed. Sign in with an existing account.';
     case 'SOCIAL_IDENTITY_CONFLICT': return 'Choose an unlinked provider account with the same verified email as this account.';
+    case 'EMAIL_VERIFICATION_REQUIRED': return 'Verify your email with the link in your inbox before signing in.';
+    case 'SOCIAL_BUSY': return 'Sign-in is busy. Wait a moment and try again.';
     case 'SOCIAL_EXPIRED': return 'This sign-in request expired. Start again.';
     case 'SOCIAL_CANCELLED': return 'You cancelled the request. You can try again.';
     case 'SOCIAL_FAILED': return 'We couldn’t verify that account. Check the email with your provider and try again.';

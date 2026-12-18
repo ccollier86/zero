@@ -31,6 +31,7 @@ There is no universal `zero init-config` or `--config-dir` command.
 | Command | Accepted options | Default / interaction |
 | --- | --- | --- |
 | `zero create` / `create-zero` | exactly one target; `--name`, `--template`, `--zero`, `--force`, `--install`, `--local`, `--help/-h` | install/force/local false; shipped package-mode template; current framework-version dependency; local conflicts zero |
+| `zero plugins` | `--list` or `setup <providers...> [--origin <url>]` | Print bundled Google, GitHub, R2 or S3 settings. [Usage](./dispatch.md#bundled-providers). |
 | `zero add` | items; `--target`, `--force`, `--dry-run`, `--list`, `--help/-h` | target current working directory; existing source skipped unless force |
 | `zero update` | `--project`, `--local`, `--latest`, `--dry-run`, `--check`, `--skip-checks`, `--help/-h` | project current directory; registry unless local supplied; check false; latest conflicts local; check conflicts skip-checks |
 

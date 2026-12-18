@@ -33,13 +33,14 @@ function invalid() {
   return new Error('Invalid social sign-in response');
 }
 
-function parseSocialEnrollment(value: unknown, provider: AuthSocialProvider): AuthSocialRegistrationRequired | null {
+function parseSocialEnrollment(value: unknown, provider: AuthSocialProvider, attemptId: string): AuthSocialRegistrationRequired | null {
   if (!value || typeof value !== 'object' || !('registrationRequired' in value)) return null;
-  if (value.registrationRequired !== true || Object.keys(value).length !== 3
+  if (value.registrationRequired !== true || Object.keys(value).length !== 4
+    || !('attemptId' in value) || value.attemptId !== attemptId
     || !('provider' in value) || value.provider !== provider
     || !('email' in value) || typeof value.email !== 'string' || value.email.length > 254
     || !/^[^@\s]+@[^@\s]+$/.test(value.email)) throw invalid();
-  return Object.freeze({ registrationRequired: true, provider, email: value.email });
+  return Object.freeze({ registrationRequired: true, provider, attemptId, email: value.email });
 }
 
 export class AuthSocialTransport {
@@ -61,16 +62,16 @@ export class AuthSocialTransport {
     return { url: url.href };
   }
 
-  async finish(provider: AuthSocialProvider, signal: AbortSignal) {
-    const data = await this.request(`${socialPath(provider)}/finish`, signal, {}, false);
-    return parseSocialEnrollment(data, provider) ?? parseAuthCompletionResult(data);
+  async finish(provider: AuthSocialProvider, attemptId: string, signal: AbortSignal) {
+    const data = await this.request(`${socialPath(provider)}/finish`, signal, { attemptId }, false);
+    return parseSocialEnrollment(data, provider, attemptId) ?? parseAuthCompletionResult(data);
   }
 
   async register(provider: AuthSocialProvider, params: AuthSocialRegistrationParams, signal: AbortSignal) {
     // The transaction supplies the verified email. Never copy extra caller fields.
-    const { username, password, firstName, lastName, mfaEnrollment, nativeContinuation } = params;
+    const { attemptId, username, password, firstName, lastName, mfaEnrollment, nativeContinuation } = params;
     const data = await this.request(`${socialPath(provider)}/register`, signal,
-      { username, password, firstName, lastName, mfaEnrollment, nativeContinuation }, false);
+      { attemptId, username, password, firstName, lastName, mfaEnrollment, nativeContinuation }, false);
     return parseAuthRegistrationResult(data);
   }
 
@@ -80,8 +81,8 @@ export class AuthSocialTransport {
     return { providers: Object.freeze([...data.providers]) };
   }
 
-  async finishLink(provider: AuthSocialProvider, signal: AbortSignal) {
-    const data = await this.request(`${socialPath(provider)}/finish`, signal, {});
+  async finishLink(provider: AuthSocialProvider, attemptId: string, signal: AbortSignal) {
+    const data = await this.request(`${socialPath(provider)}/finish`, signal, { attemptId });
     if (data.linked !== true || data.provider !== provider || Object.keys(data).length !== 2) throw invalid();
     return { linked: true, provider } as const;
   }

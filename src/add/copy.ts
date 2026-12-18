@@ -238,8 +238,19 @@ async function resolveSourceFile(basePath: string, sourceRoot: string): Promise<
   return null;
 }
 
+/** Private form dependencies must resolve through the same browser-safe package in every consumer. */
+const AUTH_UI_MODULES = new Set([
+  'auth/auth-request-limits.ts', 'auth/native/continuation.ts',
+  'auth/auth-user-profile-types.ts', 'auth/auth-user-profile-completion-types.ts',
+  'frontend/client/auth-action-observability.ts', 'frontend/client/auth-api-key-hooks.ts',
+  'frontend/client/auth-client.ts', 'frontend/client/auth-types.ts',
+  'frontend/client/tenant-switch-presentation.ts',
+]);
+
 function toPublicFrameworkImport(sourcePath: string, sourceRoot: string): string | null {
   const rel = toSourceRel(sourcePath, sourceRoot);
+  if (rel === 'frontend/icons.ts') return '@zero/framework/icons';
+  if (AUTH_UI_MODULES.has(rel)) return '@zero/framework/react/auth-ui';
   if (rel.startsWith('schema/')) return '@zero/framework/schema';
   if (rel === 'sync/identity.ts') return '@zero/framework/sync/identity';
   if (rel === 'sync/types.ts') return '@zero/framework/sync/types';

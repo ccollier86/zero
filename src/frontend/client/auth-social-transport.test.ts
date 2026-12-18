@@ -23,6 +23,8 @@ function mock(handle: (path: string, init: RequestInit) => Response | Promise<Re
   });
 }
 
+const attemptId = 'a'.repeat(43);
+
 test('public sign-in config accepts old servers and only valid, distinct provider IDs', () => {
   const registration = { mode: 'public', bootstrapRequired: false, publicRegistrationEnabled: true };
   expect(isAuthPublicConfig({ registration })).toBe(true);
@@ -58,20 +60,20 @@ test('start preserves the local return path and rejects untrusted targets before
 });
 
 test('first-time verification is not a session and registration forwards only allowed fields', async () => {
-  const enrollment = { provider: 'github', registrationRequired: true, email: 'user-a@example.test' } as const;
-  const params = { username: 'user-a', password: 'synthetic-password', firstName: 'Initial',
+  const enrollment = { attemptId, provider: 'github', registrationRequired: true, email: 'user-a@example.test' } as const;
+  const params = { attemptId, username: 'user-a', password: 'synthetic-password', firstName: 'Initial',
     mfaEnrollment: true, nativeContinuation: '/auth/oauth/authorize?request_id=' + 'a'.repeat(43) };
   mock((path, init) => {
     expect(new Headers(init.headers).has('Authorization')).toBe(false);
     if (path.endsWith('/finish')) {
-      expect(init.body).toBe('{}');
+      expect(init.body).toBe(JSON.stringify({ attemptId }));
       return Response.json(enrollment);
     }
     expect(path).toBe('/auth/social/github/register');
     expect(JSON.parse(String(init.body))).toEqual(params);
     return Response.json(session);
   });
-  expect(await client.finishSocialLogin('github')).toEqual(enrollment);
+  expect(await client.finishSocialLogin('github', attemptId)).toEqual(enrollment);
   expect(client.user).toBeNull();
   expect(client.isLoading).toBe(false);
   await client.registerSocial('github', Object.assign({}, params, { email: 'other@example.test', role: 'admin' }));
@@ -85,11 +87,11 @@ test('a social login honors the normal profile continuation and rejects malforme
     { registrationRequired: true, provider: 'google', email: 'wrong' },
     { registrationRequired: true, provider: 'google', email: 'user@example.test', ...session },
     { linked: true, provider: 'google' }]) {
-    await expect(client.finishSocialLogin('google')).rejects.toThrow();
+    await expect(client.finishSocialLogin('google', attemptId)).rejects.toThrow();
     expect(client.user).toBeNull();
   }
   result = profileCompletionResult();
-  await client.finishSocialLogin('google');
+  await client.finishSocialLogin('google', attemptId);
   expect(client.authenticationContinuation).toMatchObject({ profileCompletionRequired: true });
   expect(client.isAuthenticated).toBe(false);
 });
@@ -108,18 +110,18 @@ test('link is bearer-bound and an acknowledged unlink retires this session witho
       return Response.json({ url: github });
     }
     if (path.endsWith('/finish')) {
-      expect(body).toEqual({});
+      expect(body).toEqual({ attemptId });
       return Response.json({ linked: true, provider: 'github' });
     }
     expect(path).toBe('/auth/social/github/unlink');
     expect(body).toEqual({ password: 'synthetic' });
     return reject ? Response.json({ code: 'INVALID_CREDENTIALS' }, { status: 403 }) : Response.json({ unlinked: true });
   });
-  await client.finishSocialLogin('google');
-  await expect(client.finishSocialLogin('google')).rejects.toThrow();
+  await client.finishSocialLogin('google', attemptId);
+  await expect(client.finishSocialLogin('google', attemptId)).rejects.toThrow();
   expect(await client.listSocialLinks()).toEqual({ providers: ['google'] });
   expect(await client.startSocialLink('github', '/profile', 'synthetic')).toEqual({ url: github });
-  expect(await client.finishSocialLink('github')).toEqual({ linked: true, provider: 'github' });
+  expect(await client.finishSocialLink('github', attemptId)).toEqual({ linked: true, provider: 'github' });
   await expect(client.unlinkSocialProvider('github', 'synthetic')).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
   expect(client.user?.userId).toBe('user-a');
   reject = false;
@@ -137,7 +139,7 @@ test('a superseded social exchange cannot publish a late login over the new sess
     if (path.endsWith('/finish')) { entered(); return late; }
     return Response.json({ ...session, user: completionUser('user-b') });
   });
-  const old = client.finishSocialLogin('github');
+  const old = client.finishSocialLogin('github', attemptId);
   await pending;
   const rejected = old.then(() => false, () => true);
   const replacement = client.login('user-b', 'synthetic');
@@ -153,7 +155,7 @@ test('signed-out SDK calls cannot start or consume an account-link transaction',
   for (const action of [
     () => client.listSocialLinks(),
     () => client.startSocialLink('google', '/profile', 'synthetic'),
-    () => client.finishSocialLink('google'),
+    () => client.finishSocialLink('google', attemptId),
     () => client.unlinkSocialProvider('google', 'synthetic'),
   ]) {
     await expect(action()).rejects.toMatchObject({ code: 'UNAUTHORIZED' });

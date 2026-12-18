@@ -134,14 +134,16 @@ for (const { name, clientId, registered, redirect, signup } of clients) {
       expect(callback.status).toBe(303);
       const resumed = new URL(callback.headers.get('location')!, origin);
       expect(resumed.origin + resumed.pathname).toBe(origin + screen);
-      expect(resumed.searchParams.get('zero_social')).toBe('github');
+      const [provider, attemptId] = resumed.searchParams.get('zero_social')!.split('.');
+      expect(provider).toBe('github');
+      expect(attemptId).toHaveLength(43);
       expect(resumed.searchParams.get('redirect')).toBe(continuation);
-      let signedIn = await request(social + '/finish', {}, cookie);
+      let signedIn = await request(social + '/finish', { attemptId }, cookie);
       expect(signedIn.status).toBe(200);
       if (signup) {
-        expect(await signedIn.json()).toEqual({ registrationRequired: true, provider: 'github', email });
+        expect(await signedIn.json()).toEqual({ registrationRequired: true, attemptId, provider: 'github', email });
         const enroll = (nativeContinuation: string) => request(social + '/register', {
-          username: 'native-signup', password: 'password123', nativeContinuation,
+          attemptId, username: 'native-signup', password: 'password123', nativeContinuation,
         }, cookie);
         const second = await authorize('w'.repeat(43));
         const alternate = new URL(second.headers.get('location')!, origin).searchParams.get('redirect')!;

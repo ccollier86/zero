@@ -118,6 +118,13 @@ contents and rights before publication.
 
 ## Move existing files safely
 
+For managed, file-backed SYSTEM databases with `migrate: false`, apply migration
+055 before enabling cloud drives. Zero checks the complete storage schema
+at startup, including when the configuration has been removed from a database
+with existing cloud placements. Missing or incompatible objects stop startup.
+Restore a consistent backup or complete the normal migration before restarting.
+Existing 2.19.0 installations with the full schema need no drive changes.
+
 1. Upgrade the server and apply SYSTEM migration **055** before changing
    placement. Stop other writers during configuration changes. Use one
    authoritative Storage process for the move. Never run different placement

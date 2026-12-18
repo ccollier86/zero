@@ -34,6 +34,16 @@ switch (command) {
   case 'migrate':
     process.exitCode = await runBunScript('../migrations/run.ts', commandArgs);
     break;
+  case 'plugins': {
+    const { providerSetup } = await import('./plugins');
+    try {
+      console.log(providerSetup(commandArgs));
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : 'Invalid provider setup.');
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'pdf': {
     const { runPdfCli } = await import('../pdf/run');
     process.exitCode = await runPdfCli(commandArgs);
@@ -81,6 +91,7 @@ function printUsage(): void {
   console.log('  build    Build declared plugin content/assets and the existing app entry');
   console.log('  doctor   Run platform doctor');
   console.log('  migrate  Migrate the Zero system database or inspect an app schema');
+  console.log('  plugins  List bundled providers and print setup instructions');
   console.log('  pdf      Install or inspect the PDF Chromium runtime');
   console.log('  update   Safely update Zero in an existing app');
 }

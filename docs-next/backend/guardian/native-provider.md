@@ -34,7 +34,7 @@ system.
 
 ## Sign in through Google or GitHub
 
-The [social sign-in source preview](./social-login.md#desktop-and-mobile) adds
+The [social sign-in guide](./social-login.md#desktop-and-mobile) adds
 provider choices to the hosted browser. Keep the native client, PKCE and
 consent flow below. Configure provider web credentials only on the server.
 

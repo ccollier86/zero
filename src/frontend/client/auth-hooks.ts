@@ -117,11 +117,11 @@ export interface AuthState {
 
 interface SocialActions {
   startSocialLogin(provider: AuthSocialProvider, returnTo: string): Promise<{ url: string } | null>;
-  finishSocialLogin(provider: AuthSocialProvider): Promise<AuthSocialLoginResult | null>;
+  finishSocialLogin(provider: AuthSocialProvider, attemptId: string): Promise<AuthSocialLoginResult | null>;
   registerSocial(provider: AuthSocialProvider, params: AuthSocialRegistrationParams): Promise<AuthRegistrationResult | null>;
   listSocialLinks(): Promise<{ providers: readonly AuthSocialProvider[] } | null>;
   startSocialLink(provider: AuthSocialProvider, returnTo: string, password: string): Promise<{ url: string } | null>;
-  finishSocialLink(provider: AuthSocialProvider): Promise<{ linked: true; provider: AuthSocialProvider } | null>;
+  finishSocialLink(provider: AuthSocialProvider, attemptId: string): Promise<{ linked: true; provider: AuthSocialProvider } | null>;
   unlinkSocialProvider(provider: AuthSocialProvider, password: string): Promise<{ unlinked: true } | null>;
 }
 
@@ -315,14 +315,14 @@ export function useAuth(): AuthState & AuthActions {
     return {
       startSocialLogin: (provider, returnTo) =>
         runAccountAction(() => requireAuth().startSocialLogin(provider, returnTo)),
-      finishSocialLogin: provider =>
-        runScopeChangingAction(() => requireAuth().finishSocialLogin(provider)),
+      finishSocialLogin: (provider, attemptId) =>
+        runScopeChangingAction(() => requireAuth().finishSocialLogin(provider, attemptId)),
       registerSocial: (provider, params) => runScopeChangingAction(() =>
         runRegistrationWithConfigRefresh(requireAuth(), () => requireAuth().registerSocial(provider, params))),
       listSocialLinks: () => runAccountAction(() => requireAuth().listSocialLinks()),
       startSocialLink: (provider, returnTo, password) =>
         runAccountAction(() => requireAuth().startSocialLink(provider, returnTo, password)),
-      finishSocialLink: provider => runAccountAction(() => requireAuth().finishSocialLink(provider)),
+      finishSocialLink: (provider, attemptId) => runAccountAction(() => requireAuth().finishSocialLink(provider, attemptId)),
       unlinkSocialProvider: (provider, password) =>
         runScopeChangingAction(() => requireAuth().unlinkSocialProvider(provider, password)),
     };

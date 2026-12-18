@@ -162,7 +162,7 @@ back to names. In 2.15.0 provider buttons stack on narrow
 screens and use two columns from the `sm` breakpoint.
 
 The standalone group renders the callbacks you supply. It also accepts
-`stacked` and `disabled` in the [Google and GitHub source preview](../../backend/guardian/social-login.md).
+`stacked` and `disabled` in the [Google and GitHub sign-in guide](../../backend/guardian/social-login.md).
 For managed sign-in configure Guardian and leave the forms' `socialProviders`
 override unset. Guardian handles the provider callback and server verification.
 

@@ -21,7 +21,7 @@ reviewed_against:
 
 # Sign In And Complete Authentication
 
-[Google and GitHub sign-in, source preview](./social-login.md) · [Guardian index](./index.md) · [Documentation index](../../index.md)
+[Google and GitHub sign-in](./social-login.md) · [Guardian index](./index.md) · [Documentation index](../../index.md)
 
 Password login proves the user's current password and then evaluates live
 account, MFA and tenant policy. A valid password alone does not bypass a

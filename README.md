@@ -19,6 +19,12 @@ called **Guardian**. This is a documentation/product name; its established
 `auth.*` configuration, `/auth/*` routes, and `@zero/framework/auth` API remain
 unchanged.
 
+Guardian includes optional [Google and GitHub sign-in](./docs-next/backend/guardian/social-login.md)
+for the web and hosted desktop and mobile sign-in. Storage supports
+[local disk, R2 and S3](./docs-next/backend/storage/cloud-drives.md) by drive
+and [Cloudflare or CloudFront delivery](./docs-next/backend/storage/cloud-delivery.md).
+Use `bunx --bun zero plugins --list` in an updated app to see the setup commands.
+
 Email supports first-class [SMTP delivery](./docs-next/backend/email/smtp.md)
 alongside Resend, plus optional [IMAP mailboxes](./docs-next/backend/email/mailbox.md)
 with MIME/attachments, drafts, flags and live IDLE updates. Configure them

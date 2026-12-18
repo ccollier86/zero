@@ -52,10 +52,11 @@ function Connections({ auth, providers, blocked }: {
       if (!active) return;
       setError(null);
       try {
-        const provider = consumeSocialReturn();
-        if (provider && providers.includes(provider)) {
+        const marker = consumeSocialReturn();
+        if (marker && providers.includes(marker.provider)) {
+          const { provider, attemptId } = marker;
           try {
-            const result = await finishSocialLink(provider);
+            const result = await finishSocialLink(provider, attemptId);
             if (active && result?.linked) setNotice(`${socialNames[provider]} connected.`);
           } catch (cause) {
             if (active) setError(socialFailure('finishSocialLink', cause));

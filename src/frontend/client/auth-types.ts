@@ -529,11 +529,12 @@ export interface AuthUserPropertyConfig {
 export type AuthSocialProvider = 'google' | 'github';
 
 export type AuthSocialRegistrationParams = Pick<RegisterParams,
-  'username' | 'password' | 'firstName' | 'lastName' | 'mfaEnrollment' | 'nativeContinuation'>;
+  'username' | 'password' | 'firstName' | 'lastName' | 'mfaEnrollment' | 'nativeContinuation'> & { readonly attemptId: string };
 
 /** Identifies the verified email for an enrollment. It confers no session. */
 export interface AuthSocialRegistrationRequired {
   readonly registrationRequired: true;
+  readonly attemptId: string;
   readonly provider: AuthSocialProvider;
   readonly email: string;
 }

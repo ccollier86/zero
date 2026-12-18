@@ -27,14 +27,14 @@ export function expired(): AuthError {
 }
 
 /** A pinned absolute redirect prevents normalized paths from becoming network-path references. */
-export function socialReturnUrl(origin: string, path: string, provider: SocialProviderId): string {
+export function socialReturnUrl(origin: string, path: string, provider: SocialProviderId, attemptId: string): string {
   const safe = normalizeAbsoluteLocalPath(path);
   if (!safe) throw expired();
   const url = new URL(safe, origin);
   if (url.searchParams.has('zero_social') || url.pathname.startsWith('/auth/social/')) {
     throw expired();
   }
-  url.searchParams.set('zero_social', provider);
+  url.searchParams.set('zero_social', provider + '.' + attemptId);
   return url.href;
 }
 
@@ -66,6 +66,15 @@ export class SocialFlow {
     }
     this.id = socialDigest(scope + this.browser);
     this.key = createHmac('sha256', credentials.clientSecret).update('zero-social-v1:' + this.id + this.browser).digest();
+  }
+
+  /** Public correlation only. A stale tab must never consume a newer browser's proof. */
+  get attemptId(): string {
+    return socialDigest('return:' + this.id);
+  }
+
+  assertAttempt(attemptId: string): void {
+    if (this.attemptId !== attemptId) throw expired();
   }
 
   cookie(clear = false): string {

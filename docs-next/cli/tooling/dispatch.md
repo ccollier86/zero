@@ -24,8 +24,8 @@ reviewed_against:
 [Tooling index](./index.md) · [Documentation index](../../index.md)
 
 The package declares two executable bins: `zero` and `create-zero`.
-`zero` dispatches seven subcommands in the 2.5.0 source: `add`, `build`, `create`,
-`doctor`, `migrate`, `pdf`, and `update`. The four `zero-*` workstation launchers are installed
+Zero 2.20.0 dispatches `add`, `build`, `create`, `doctor`, `migrate`, `pdf`,
+`plugins` and `update`. The four `zero-*` workstation launchers are installed
 separately; they are not npm bins.
 
 ```sh
@@ -37,6 +37,21 @@ bunx --bun zero --help
 These help examples describe intent; no command was executed for this manual.
 `zero --help` / `-h` exits zero; no command prints usage and exits one.
 An unknown command prints an error/usage and exits one.
+
+## Bundled providers
+
+```sh
+bunx --bun zero plugins --list
+bunx --bun zero plugins setup google github --origin https://app.example.com
+bunx --bun zero plugins setup r2 s3
+```
+
+Choose any combination of the four adapters. The command prints server
+settings, required variable names and exact web callbacks for the supplied
+origin. It leaves app configuration, secrets and dependencies untouched.
+These providers ship with Zero. For activation see [Guardian](../../backend/guardian/social-login.md)
+and [Cloud storage](../../backend/storage/cloud-drives.md). Separately
+distributed [plugins](../../plugins/index.md) retain their own setup guides.
 
 ## Operational Subcommands
 

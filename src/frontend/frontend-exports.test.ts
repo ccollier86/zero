@@ -80,13 +80,6 @@ test('curated facades preserve every original ordered named/type/star source con
     'src/logging/logging-directory-contracts', 'src/logging/logging-result-contracts', 'src/logging/logging-activity-summary',
     'src/frontend/client/logging-collector', 'src/frontend/client/logging-hooks', 'src/components/logging']);
   const loggingAdditive = result.records.filter(record => loggingTargets.has(record.target));
-  const feedbackTargets = new Set(['src/frontend/client/notification-feedback-provider', 'src/frontend/client/notification-audio', 'src/frontend/client/notification-feedback']);
-  const feedbackAdditive = result.records.filter(record => feedbackTargets.has(record.target));
-  expect(feedbackAdditive).toHaveLength(4);
-  expect(feedbackAdditive.flatMap(record => Array.isArray(record.clause) ? record.clause.map(item => item.name) : []).sort()).toEqual([
-    'NotificationFeedbackProvider', 'NotificationFeedbackProviderProps', 'NotificationSoundOptions', 'NotificationSoundStatus',
-    'isConversationSurfaceActive', 'useNotificationConversation', 'useNotificationInterruption', 'useNotificationSounds',
-  ].sort());
   const domainPart = (record: ExportRecord) => !record.type && record.clause === null && ['src/components/email-inbox', 'src/components/messaging'].includes(record.target);
   expect(result.records.filter(domainPart)).toHaveLength(2);
   const drawerPart = (record: ExportRecord) => record.target === 'src/drawers';
@@ -124,6 +117,40 @@ test('curated facades preserve every original ordered named/type/star source con
   const namedAddition = (target: string, type: boolean, names: string[]): ExportRecord => ({
     target, type, clause: names.map(name => ({ name, local: name, type: false })),
   });
+  const expectedFeedbackAdditions: ExportRecord[] = [
+    namedAddition('src/frontend/client/notification-feedback-provider', false, [
+      'NotificationFeedbackProvider', 'useNotificationSounds', 'useNotificationConversation', 'useNotificationInterruption',
+    ]),
+    namedAddition('src/frontend/client/notification-feedback-provider', true, ['NotificationFeedbackProviderProps']),
+    namedAddition('src/frontend/client/notification-audio', true, ['NotificationSoundOptions', 'NotificationSoundStatus']),
+    { target: 'src/components/profile-settings/notification-sound-settings', type: false, clause: [
+      { name: 'NotificationSoundSettings', local: 'NotificationSoundSettings', type: false },
+      { name: 'NotificationSoundSettingsProps', local: 'NotificationSoundSettingsProps', type: true },
+    ] },
+    namedAddition('src/frontend/client/notification-sound-policy', true, ['NotificationSoundEvent', 'NotificationSoundPreferences', 'NotificationTone']),
+    namedAddition('src/frontend/client/notification-feedback', true, ['NotificationSoundKind']),
+    namedAddition('src/frontend/client/notification-feedback', false, ['isConversationSurfaceActive']),
+  ];
+  const feedbackTargets = new Set(expectedFeedbackAdditions.map(record => record.target));
+  expect(result.records.filter(record => feedbackTargets.has(record.target))).toEqual(expectedFeedbackAdditions);
+  // Verify insertions inside existing type declarations at their original anchors.
+  // Removing just those slices leaves any duplicate, reordered or other new names in the digest.
+  for (const [target, anchor, names] of [
+    ['src/frontend/client/auth-client', 'AuthPublicConfig', [
+      'AuthSocialProvider', 'AuthSocialLoginResult', 'AuthSocialRegistrationParams', 'AuthSocialRegistrationRequired',
+    ]],
+    ['src/storage/storage-studio-contracts', 'StorageStudioDrive', [
+      'StorageStudioPlacement', 'StorageDeliveryRequest', 'StorageDeliveryResult',
+    ]],
+  ] as const) {
+    const owners = result.records.filter(record => record.target === target && record.type
+      && Array.isArray(record.clause) && record.clause.some(item => item.name === anchor));
+    expect(owners).toHaveLength(1);
+    const clause = owners[0]!.clause;
+    if (!Array.isArray(clause)) throw new Error('Expected named type exports');
+    const start = clause.findIndex(item => item.name === anchor) + 1;
+    expect(clause.splice(start, names.length)).toEqual(names.map(name => ({ name, local: name, type: false })));
+  }
   const expectedJobsAdditions: ExportRecord[] = [
     namedAddition('src/frontend/client/jobs-hooks', false, ['useJobSchedules']),
     namedAddition('src/frontend/client/jobs-hooks', true, ['UseJobSchedulesResult']),
