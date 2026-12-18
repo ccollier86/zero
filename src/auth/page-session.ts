@@ -212,7 +212,7 @@ function getRefreshToken(response: unknown): string | null {
   return typeof token === 'string' && token.length > 0 ? token : null;
 }
 
-function appendSetCookieHeader(set: ResponseSet, value: string): void {
+export function appendSetCookieHeader(set: ResponseSet, value: string): void {
   const existing = set.headers['set-cookie'];
   if (Array.isArray(existing)) {
     set.headers['set-cookie'] = [...existing, value];

@@ -19,7 +19,9 @@ import { Label } from '#zero/components/ui/label';
 import { PasswordInput } from '#zero/components/auth/password-input';
 import { AuthHeader } from '#zero/components/auth/auth-header';
 import { AuthFlowContinuation } from '#zero/components/auth/auth-flow-continuation';
-import { SocialLoginGroup, type SocialProvider } from '#zero/components/auth/social-login-group';
+import type { SocialProvider } from './social-login-group';
+import { useSocialSignIn } from './use-social-sign-in';
+import { PendingEmailVerification } from './pending-email-verification';
 import { AnimateIcon } from '#zero/components/animate-ui/icons/icon';
 import { CircleX } from '#zero/components/animate-ui/icons/circle-x';
 import { Loader } from '#zero/components/animate-ui/icons/loader';
@@ -65,6 +67,7 @@ interface LoginFormProps {
   identifierLabel?: string;
   identifierPlaceholder?: string;
   identifierAutoComplete?: React.HTMLInputAutoCompleteAttribute;
+  /** Overrides the configured provider buttons. Pass [] to suppress them. */
   socialProviders?: SocialProvider[];
   className?: string;
 }
@@ -87,13 +90,13 @@ function LoginForm({
   socialProviders,
   className,
 }: LoginFormProps) {
+  const auth = useAuth();
   const {
     login,
-    isLoading,
     error,
     authenticationContinuation,
     clearAuthenticationContinuation,
-  } = useAuth();
+  } = auth;
   const authConfig = useAuthConfig();
   const [email, setEmail] = React.useState('');
   const [password, setPassword] = React.useState('');
@@ -110,6 +113,13 @@ function LoginForm({
   const emailId = `${fieldId}-email`;
   const passwordId = `${fieldId}-password`;
 
+  const [pendingVerificationEmail, setPendingVerificationEmail] = React.useState<string | null>(null);
+  const social = useSocialSignIn({
+    onEmailVerificationRequired: setPendingVerificationEmail,
+    auth, config: authConfig, overrides: socialProviders, onSuccess, className,
+    error: localError, onError: setLocalError, onPasswordChangeRequired, onAccountSuspended,
+  });
+  const isLoading = auth.isLoading || social.pending;
   const displayError = localError ?? error;
   const canShowRegisterLink = canShowRegistrationLink(
     showRegisterLink,
@@ -130,6 +140,7 @@ function LoginForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (social.pending) return;
     setLocalError(null);
     try {
       const result = await login(email, password);
@@ -160,6 +171,12 @@ function LoginForm({
       />
     );
   }
+
+  if (pendingVerificationEmail) {
+    return <PendingEmailVerification email={pendingVerificationEmail} className={className}
+      onBack={() => setPendingVerificationEmail(null)} />;
+  }
+  if (social.enrollmentForm) return social.enrollmentForm;
 
   return (
     <form
@@ -253,9 +270,7 @@ function LoginForm({
         )}
       </Button>
 
-      {socialProviders && socialProviders.length > 0 && (
-        <SocialLoginGroup providers={socialProviders} />
-      )}
+      {social.buttons}
 
       {canShowRegisterLink && (
         <p className="text-center text-xs text-muted-foreground">

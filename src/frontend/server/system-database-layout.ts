@@ -8,6 +8,8 @@ export const LEGACY_SYSTEM_TABLE_SENTINELS = Object.freeze([
   '_auth_sessions',
   '_auth_config',
   '_auth_api_keys',
+  '_auth_social_identities',
+  '_auth_social_flows',
   '_credentials',
   '_refresh_tokens',
   '_zero_action_tokens',

@@ -22,6 +22,7 @@ import { getPublicAuthErrorMessage } from './auth-error-response';
 import { createAuthApplicationAdministrationPlugin } from './auth-application-administration.plugin';
 import { createAuthAuthorizationPlugin } from './auth-authorization.plugin';
 import { createAuthAuditPlugin } from './auth-audit.plugin';
+import { createSocialRuntime } from './auth-social-config';
 import { resolveAuthBehaviorConfig } from './auth-config';
 import { createAuthMfaPlugin } from './auth-mfa.plugin';
 import {
@@ -72,6 +73,7 @@ export {
 export function createAuthPlugin(config: AuthPluginConfig) {
   config = { ...config, userAvatarReadPolicy: snapshotAuthUserAvatarReadPolicy(config.userAvatarReadPolicy) };
   const authConfig = resolveAuthBehaviorConfig(authBehaviorConfig(config));
+  const social = createSocialRuntime(config.social, authConfig.social, config.webOrigin);
   const nativeRuntime = resolveNativeRuntimeConfig(config, authConfig);
   const runtime = createAuthRuntime(config, authConfig);
   const emitCode = createAuthPlatformCodeEmitter(config.runtime);
@@ -300,6 +302,7 @@ export function createAuthPlugin(config: AuthPluginConfig) {
       };
     })
     .use(createAuthSessionPlugin({
+      ...(social ? { social: { ...social, db: config.db } } : {}),
       webOrigin: config.webOrigin,
       getUserStore,
       getTokenService,
@@ -506,6 +509,7 @@ function authBehaviorConfig(config: AuthPluginConfig): AuthBehaviorConfig {
     profileContactSchemaInstallAllowed: _profileContactSchemaInstallAllowed,
     profileCompletionSchemaInstallAllowed: _profileCompletionSchemaInstallAllowed,
     presenceSchemaInstallAllowed: _presenceSchemaInstallAllowed,
+    socialSchemaInstallAllowed: _socialSchemaInstallAllowed,
     phoneVerificationAdapter: _phoneVerificationAdapter,
     userAvatarReadPolicy: _userAvatarReadPolicy,
     ...behavior

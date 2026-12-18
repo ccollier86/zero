@@ -526,7 +526,34 @@ export interface AuthUserPropertyConfig {
   description?: string;
 }
 
+export type AuthSocialProvider = 'google' | 'github';
+
+export type AuthSocialRegistrationParams = Pick<RegisterParams,
+  'username' | 'password' | 'firstName' | 'lastName' | 'mfaEnrollment' | 'nativeContinuation'>;
+
+/** Identifies the verified email for an enrollment. It confers no session. */
+export interface AuthSocialRegistrationRequired {
+  readonly registrationRequired: true;
+  readonly provider: AuthSocialProvider;
+  readonly email: string;
+}
+
+export type AuthSocialLoginResult = AuthCompletionResult | AuthSocialRegistrationRequired;
+
+export function isAuthSocialProvider(value: unknown): value is AuthSocialProvider {
+  return value === 'google' || value === 'github';
+}
+
+export function isAuthSocialProviderList(value: unknown): value is readonly AuthSocialProvider[] {
+  return Array.isArray(value) && value.length <= 2
+    && value.every(isAuthSocialProvider) && new Set(value).size === value.length;
+}
+
 export interface AuthPublicConfig {
+  /** Enabled browser sign-in providers. No OAuth client settings are public. */
+  socialProviders?: readonly AuthSocialProvider[];
+  /** True only when the server permits first-time social account creation. */
+  socialRegistration?: boolean;
   /** Own-profile policy and installed-schema readiness. Absent on older servers. */
   userProfile?: import('../../auth/auth-user-profile-types').UserProfileCapabilities;
   /** Resolved tenancy capability. Missing on older Zero servers means single. */

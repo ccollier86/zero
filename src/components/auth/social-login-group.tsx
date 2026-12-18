@@ -18,6 +18,8 @@ interface SocialProvider {
 interface SocialLoginGroupProps {
   providers: SocialProvider[];
   dividerText?: string;
+  disabled?: boolean;
+  stacked?: boolean;
   className?: string;
 }
 
@@ -26,6 +28,8 @@ interface SocialLoginGroupProps {
 function SocialLoginGroup({
   providers,
   dividerText = 'OR',
+  disabled = false,
+  stacked = false,
   className,
 }: SocialLoginGroupProps) {
   if (providers.length === 0) return null;
@@ -39,7 +43,7 @@ function SocialLoginGroup({
         </span>
       </div>
       <div className={cn(
-        providers.length > 1 ? 'grid grid-cols-1 gap-2 sm:grid-cols-2' : 'flex',
+        stacked ? 'grid grid-cols-1 gap-2' : providers.length > 1 ? 'grid grid-cols-1 gap-2 sm:grid-cols-2' : 'flex',
       )}>
         {providers.map((provider) => (
           <Button
@@ -47,7 +51,8 @@ function SocialLoginGroup({
             type="button"
             variant="outline"
             size="sm"
-            className="h-auto min-h-8 w-full min-w-0 whitespace-normal"
+            className={cn('h-auto min-h-8 w-full min-w-0 whitespace-normal', stacked && 'min-h-10 text-sm')}
+            disabled={disabled}
             onClick={provider.onClick}
           >
             {provider.icon}

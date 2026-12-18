@@ -31,6 +31,7 @@ import type { ObservabilityConfig } from '../../observability/types';
 import { resolveManagedLoggingConfig, type ManagedLoggingConfig, type ResolvedManagedLoggingConfig } from '../../logging/logging-managed-config';
 import { assertLoggingDirectoryIsolation } from '../../logging/logging-directory-isolation';
 import { assertManagedLoggingDurability } from './app-logging-durability';
+import { requireSocialOrigin } from '../../auth/auth-social-config';
 import { resolveAuthBehaviorConfig } from '../../auth/auth-config';
 import { snapshotAuthUserAvatarReadPolicy } from '../../auth/auth-user-avatar-read-policy';
 import type {
@@ -713,6 +714,7 @@ export function resolveConfig(
     }),
   };
   const authBehavior = auth === false ? null : validateAppAuthConfig(auth);
+  if (authBehavior?.social) requireSocialOrigin(config.app?.publicUrl);
   const blog = resolveBlogConfig(config.blog, authBehavior);
   const blogContent = blog.enabled ? resolveBlogContentConfig(blog.content, projectRoot) : false;
   const messaging = resolveMessagingConfig(config.messaging, projectRoot, authBehavior);

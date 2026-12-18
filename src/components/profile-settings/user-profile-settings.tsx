@@ -198,7 +198,7 @@ function UserProfileSettingsEditor({ snapshot, profile, onReload, mode = 'full',
     {contacts && <UserContactSettings readOnly={readOnly} className="profile-settings__section" />}
     {presence && <UserPresenceSettings readOnly={readOnly} />}
     {sounds && <NotificationSoundSettings readOnly={readOnly} />}
-    {security && <UserProfileSecurity readOnly={readOnly} />}
+    {security && <UserProfileSecurity readOnly={readOnly} hasUnsavedChanges={form.isDirty || profile.isSaving || Boolean(savingField)} />}
     {additionalProperties && !readOnly && <section className="profile-settings__additional"><UserPropertiesForm title="Additional settings"
       description="The extra settings this application lets you control." emptyState={null} /></section>}
     {children}

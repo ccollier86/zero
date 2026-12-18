@@ -55,6 +55,10 @@ import type {
   AuthMfaSetupVerifyResult,
   AuthPasswordUpdatedResult,
   AuthPublicConfig,
+  AuthSocialProvider,
+  AuthSocialLoginResult,
+  AuthSocialRegistrationParams,
+  AuthSocialRegistrationRequired,
   AuthRegistrationResult,
   AuthSessionResult,
   AuthSessionTransitionState,
@@ -286,6 +290,10 @@ export type {
   AuthMfaSetupVerifyResult,
   AuthPasswordUpdatedResult,
   AuthPublicConfig,
+  AuthSocialProvider,
+  AuthSocialLoginResult,
+  AuthSocialRegistrationParams,
+  AuthSocialRegistrationRequired,
   AuthSessionResult,
   AuthSessionTransitionState,
   AuthTenantListResult,
@@ -508,6 +516,17 @@ export interface Client extends AuthAdminSdkSurface {
 
   /** Register a new account. Returns a session or account/MFA continuation payload. */
   register(params: RegisterParams): Promise<AuthRegistrationResult>;
+
+  /** The caller navigates to the returned provider URL in this browser. */
+  startSocialLogin(provider: AuthSocialProvider, returnTo: string): Promise<{ url: string }>;
+  /** Redeem the returned first-party flow once. An enrollment proves no app session. */
+  finishSocialLogin(provider: AuthSocialProvider): Promise<AuthSocialLoginResult>;
+  registerSocial(provider: AuthSocialProvider, params: AuthSocialRegistrationParams): Promise<AuthRegistrationResult>;
+  listSocialLinks(): Promise<{ providers: readonly AuthSocialProvider[] }>;
+  startSocialLink(provider: AuthSocialProvider, returnTo: string, password: string): Promise<{ url: string }>;
+  finishSocialLink(provider: AuthSocialProvider): Promise<{ linked: true; provider: AuthSocialProvider }>;
+  /** Revokes sessions. Acknowledgement also retires this browser's current session. */
+  unlinkSocialProvider(provider: AuthSocialProvider, password: string): Promise<{ unlinked: true }>;
 
   /** Load public auth config for registration/bootstrap UI decisions. */
   getAuthConfig(): Promise<AuthPublicConfig>;
@@ -1469,6 +1488,13 @@ export function createClient(config: ClientConfig): Client {
     get token() { return authClient?.accessToken ?? null; },
     login: async (username: string, password: string) => requireAuthClient().login(username, password),
     register: async (params: RegisterParams) => requireAuthClient().register(params),
+    startSocialLogin: async (provider: AuthSocialProvider, returnTo: string) => requireAuthClient().startSocialLogin(provider, returnTo),
+    finishSocialLogin: async (provider: AuthSocialProvider) => requireAuthClient().finishSocialLogin(provider),
+    registerSocial: async (provider: AuthSocialProvider, params: AuthSocialRegistrationParams) => requireAuthClient().registerSocial(provider, params),
+    listSocialLinks: async () => requireAuthClient().listSocialLinks(),
+    startSocialLink: async (provider: AuthSocialProvider, returnTo: string, password: string) => requireAuthClient().startSocialLink(provider, returnTo, password),
+    finishSocialLink: async (provider: AuthSocialProvider) => requireAuthClient().finishSocialLink(provider),
+    unlinkSocialProvider: async (provider: AuthSocialProvider, password: string) => requireAuthClient().unlinkSocialProvider(provider, password),
     getAuthConfig: async () => requireAuthClient().getConfig(),
     get userProfile() { return requireAuthClient().profile; },
     get userContacts() { return requireAuthClient().contacts; },

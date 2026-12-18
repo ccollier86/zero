@@ -1,3 +1,4 @@
+import { isAuthSocialProviderList } from './auth-types';
 import type {
   AuthMfaMethodType,
   AuthPublicConfig,
@@ -12,7 +13,9 @@ export function isAuthPublicConfig(value: unknown): value is AuthPublicConfig {
   const config = record(value);
   if (!config || !isRegistration(config.registration)) return false;
 
-  return optional(config.tenancy, isTenancy)
+  return optional(config.socialProviders, isAuthSocialProviderList)
+    && optionalBoolean(config.socialRegistration)
+    && optional(config.tenancy, isTenancy)
     && optional(config.authorization, isAuthorization)
     && optional(config.apiKeys, isApiKeys)
     && optional(config.bootstrap, isBootstrap)

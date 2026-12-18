@@ -8,7 +8,8 @@
 import { AuthAccountTransport, changePasswordThroughTransport } from './auth-account-transport';
 import { AuthApiKeyTransport } from './auth-api-key-transport';
 import type { AuthApiKeySdkSurface } from './auth-api-key-types';
-import type { AuthAuthenticationAttempt } from './auth-authentication-attempt';
+import { AuthSocialTransport } from './auth-social-transport';
+import { runAuthenticationExchange, type AuthAuthenticationAttempt } from './auth-authentication-attempt';
 import { AuthActionTransport } from './auth-action-transport';
 import { AuthAdminTransport } from './auth-admin-transport';
 import { AuthAuthorizationController } from './auth-authorization-controller';
@@ -59,6 +60,7 @@ import {
 import { AuthPlatformAdministrationTransport } from './auth-platform-administration-transport';
 import type { AuthPlatformAdminSdkSurface } from './auth-platform-administration-types';
 import {
+  type AuthCredentialIssuanceLease,
   AuthSessionController,
   AuthSessionSynchronizationError,
 } from './auth-session';
@@ -80,6 +82,9 @@ import type {
   AuthMfaSetupVerifyResult,
   AuthPasswordUpdatedResult,
   AuthPublicConfig,
+  AuthSocialProvider,
+  AuthSocialLoginResult,
+  AuthSocialRegistrationParams,
   AuthRegistrationResult,
   AuthSessionRecoveryResult,
   AuthSessionResult,
@@ -236,6 +241,10 @@ export type {
   AuthPasswordUpdatedResult,
   AuthProfileCompletionRequiredResult,
   AuthPublicConfig,
+  AuthSocialProvider,
+  AuthSocialLoginResult,
+  AuthSocialRegistrationParams,
+  AuthSocialRegistrationRequired,
   AuthRegistrationResult,
   AuthRegistrationTenant,
   AuthSessionRecoveryResult,
@@ -338,6 +347,7 @@ export class AuthClient {
   private readonly session: AuthSessionController;
   private readonly authorizationController: AuthAuthorizationController;
   private readonly account: AuthAccountTransport;
+  private readonly social: AuthSocialTransport;
   private readonly actions: AuthActionTransport;
   private readonly mfa: AuthMfaTransport;
   private readonly properties: AuthPropertyTransport;
@@ -410,6 +420,7 @@ export class AuthClient {
       revalidateIntervalMs: options.authorizationRevalidationIntervalMs,
     });
 
+    this.social = new AuthSocialTransport(baseUrl, (url, init) => this.fetchWithAuth(url, init));
     this.account = new AuthAccountTransport({
       baseUrl,
       authenticatedFetch: (url, init) => this.fetchWithAuth(url, init),
@@ -736,6 +747,85 @@ export class AuthClient {
 
   register(params: RegisterParams): Promise<AuthRegistrationResult> {
     return this.account.register(params);
+  }
+
+  private beginSocialLoginAttempt() {
+    if (this.user || this.hasRecoverableSession || this.isLoading || this.authenticationContinuation) {
+      throw new Error('Sign out or finish the current sign-in attempt first.');
+    }
+    // The enrollment form owns its pending state. Keep it mounted for retry.
+    return this.beginAuthenticationAttempt(false);
+  }
+
+  async startSocialLogin(provider: AuthSocialProvider, returnTo: string) {
+    return runAuthenticationExchange(this.beginSocialLoginAttempt(), async attempt => {
+      const result = await this.social.start(provider, returnTo, attempt.signal, { intent: 'login' });
+      attempt.assertCurrent();
+      return result;
+    });
+  }
+
+  async finishSocialLogin(provider: AuthSocialProvider): Promise<AuthSocialLoginResult> {
+    return runAuthenticationExchange(this.beginSocialLoginAttempt(), async attempt => {
+      const result = await this.social.finish(provider, attempt.signal);
+      attempt.assertCurrent();
+      if ('registrationRequired' in result) return result;
+      return this.completeAuthenticationAttempt(result, attempt);
+    });
+  }
+
+  async registerSocial(provider: AuthSocialProvider, params: AuthSocialRegistrationParams): Promise<AuthRegistrationResult> {
+    return runAuthenticationExchange(this.beginSocialLoginAttempt(), async attempt => {
+      const result = await this.social.register(provider, params, attempt.signal);
+      attempt.assertCurrent();
+      return this.completeAuthenticationAttempt(result, attempt);
+    });
+  }
+
+  private requireSocialActor() {
+    if (!this.user || !this.isAuthenticated) {
+      throw new AuthClientError('Sign in to manage connected accounts.', 401, 'UNAUTHORIZED', null);
+    }
+  }
+
+  async listSocialLinks() {
+    this.requireSocialActor();
+    return this.runAuthorizationScopeOperation(async attempt => {
+      const request = new AuthSessionRecoveryRequest();
+      const cancel = () => request.cancel();
+      attempt.signal.addEventListener('abort', cancel, { once: true });
+      try { return await request.run(signal => this.social.list(signal)); }
+      finally { attempt.signal.removeEventListener('abort', cancel); }
+    });
+  }
+
+  async startSocialLink(provider: AuthSocialProvider, returnTo: string, password: string) {
+    this.requireSocialActor();
+    return this.runOwnedAccountMutation(async (request, lease, assertCurrent) => {
+      const result = await new AuthSocialTransport(this.baseUrl, request)
+        .start(provider, returnTo, lease.signal, { intent: 'link', password });
+      assertCurrent();
+      return result;
+    });
+  }
+
+  async finishSocialLink(provider: AuthSocialProvider) {
+    this.requireSocialActor();
+    return this.runOwnedAccountMutation(async (request, lease, assertCurrent) => {
+      const result = await new AuthSocialTransport(this.baseUrl, request).finishLink(provider, lease.signal);
+      assertCurrent();
+      return result;
+    });
+  }
+
+  async unlinkSocialProvider(provider: AuthSocialProvider, password: string) {
+    this.requireSocialActor();
+    return this.runOwnedAccountMutation(async (request, lease, assertCurrent, consume) => {
+      const result = await new AuthSocialTransport(this.baseUrl, request).unlink(provider, password, lease.signal);
+      assertCurrent();
+      await lease.retireSession(consume);
+      return result;
+    });
   }
 
   getConfig(signal?: AbortSignal): Promise<AuthPublicConfig> {
@@ -1306,6 +1396,24 @@ export class AuthClient {
   }
 
   async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    return this.runOwnedAccountMutation((authenticatedFetch, lease, assertCurrent) =>
+      changePasswordThroughTransport({
+        baseUrl: this.baseUrl,
+        authenticatedFetch,
+        updateTokens: async (accessToken, refreshToken, response) => {
+          this.assertAuthenticatedResponseCurrent(response);
+          await lease.updateTokens(accessToken, refreshToken, undefined, assertCurrent);
+        },
+      }, currentPassword, newPassword));
+  }
+
+  /** Protect cookie-writing account requests and their local commit under one credential lease. */
+  private async runOwnedAccountMutation<T>(operation: (
+    authenticatedFetch: (url: string, init?: RequestInit) => Promise<Response>,
+    lease: AuthCredentialIssuanceLease,
+    assertCurrent: () => void,
+    consumeStartingScope: () => void,
+  ) => Promise<T>): Promise<T> {
     const attempt = this.beginAuthorizationScopeAttempt();
     let startingScopeConsumed = false;
     const assertCurrent = () => {
@@ -1317,36 +1425,29 @@ export class AuthClient {
       attempt.dispose();
     };
     try {
-      await this.session.runCredentialIssuance(assertCurrent, async lease => {
+      return await this.session.runCredentialIssuance(assertCurrent, async lease => {
         const ownedSignal = composeAuthorizationScopeSignal(attempt.signal, lease.signal);
         try {
-          await changePasswordThroughTransport({
-            baseUrl: this.baseUrl,
-            authenticatedFetch: async (url, init) => lease.requestWithAuth(async accessToken => {
+          return await operation(async (url, init) => lease.requestWithAuth(async accessToken => {
+            assertCurrent();
+            const requestUrl = resolveAuthRequestUrl(this.baseUrl, url);
+            const headers = new Headers(init?.headers);
+            if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
+            const requestSignal = composeAuthorizationScopeSignal(init?.signal, ownedSignal.signal);
+            try {
+              const response = await fetch(requestUrl, {
+                ...init,
+                headers,
+                signal: requestSignal.signal,
+              });
               assertCurrent();
-              const requestUrl = resolveAuthRequestUrl(this.baseUrl, url);
-              const headers = new Headers(init?.headers);
-              if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
-              const requestSignal = composeAuthorizationScopeSignal(init?.signal, ownedSignal.signal);
-              try {
-                const response = await fetch(requestUrl, {
-                  ...init,
-                  headers,
-                  signal: requestSignal.signal,
-                });
-                assertCurrent();
-                const scopedResponse = guardResponseAuthorizationScope(response, assertCurrent);
-                authenticatedResponseScopeAssertions.set(scopedResponse, assertCurrent);
-                return scopedResponse;
-              } finally {
-                requestSignal.dispose();
-              }
-            }, consumeStartingScope),
-            updateTokens: async (accessToken, refreshToken, response) => {
-              this.assertAuthenticatedResponseCurrent(response);
-              await lease.updateTokens(accessToken, refreshToken, undefined, assertCurrent);
-            },
-          }, currentPassword, newPassword);
+              const scopedResponse = guardResponseAuthorizationScope(response, assertCurrent);
+              authenticatedResponseScopeAssertions.set(scopedResponse, assertCurrent);
+              return scopedResponse;
+            } finally {
+              requestSignal.dispose();
+            }
+          }, consumeStartingScope), lease, assertCurrent, consumeStartingScope);
         } finally {
           ownedSignal.dispose();
         }

@@ -90,9 +90,13 @@ export async function bootstrapAuthRuntimeServices(
   } = input;
 
   config.db.exec('PRAGMA foreign_keys = ON');
-  defineAuthTables(config.db, { profileSchemaInstallAllowed: config.profileSchemaInstallAllowed,
+  defineAuthTables(config.db, {
+    profileSchemaInstallAllowed: config.profileSchemaInstallAllowed,
     profileContactSchemaInstallAllowed: config.profileContactSchemaInstallAllowed,
-    profileCompletionSchemaInstallAllowed: config.profileCompletionSchemaInstallAllowed });
+    profileCompletionSchemaInstallAllowed: config.profileCompletionSchemaInstallAllowed,
+    socialSchema: !authConfig.social ? 'skip'
+      : config.socialSchemaInstallAllowed === false ? 'require' : 'install',
+  });
   await config.identityProjection?.initialize?.();
 
   services.auditService = new AuthAuditService(

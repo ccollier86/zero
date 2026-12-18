@@ -6,9 +6,10 @@ import { KeyRound } from 'lucide-react';
 import { Button } from '../ui/button';
 import { ControlledModal } from '../../modals/modal-controlled';
 import { ChangePasswordForm } from '../auth/change-password-form';
+import { ProfileSocialConnections } from './profile-social-connections';
 import { MFAManagementPanel } from '../auth/mfa-management-panel';
 
-export function UserProfileSecurity({ readOnly = false }: { readOnly?: boolean }) {
+export function UserProfileSecurity({ readOnly = false, hasUnsavedChanges = false }: { readOnly?: boolean; hasUnsavedChanges?: boolean }) {
   const [changingPassword, setChangingPassword] = useState(false);
   const prefix = useId(), trigger = useRef<HTMLButtonElement | null>(null), formId = `change-password-${prefix}`;
   if (readOnly) return null;
@@ -19,6 +20,7 @@ export function UserProfileSecurity({ readOnly = false }: { readOnly?: boolean }
       <p className="profile-settings__hint">Use a unique password you don’t use elsewhere.</p></div>
       <Button ref={trigger} type="button" variant="outline" size="sm" onClick={() => setChangingPassword(true)}><KeyRound />Change password</Button>
     </div>
+    <ProfileSocialConnections blocked={hasUnsavedChanges} />
     <MFAManagementPanel className="profile-settings__mfa" />
     <ControlledModal<void> open={changingPassword} onOpenChange={setChangingPassword} descriptor={{
       title: 'Change your password', description: 'Update the password for the signed-in account.', icon: <KeyRound />, size: 'sm', trigger: trigger.current,

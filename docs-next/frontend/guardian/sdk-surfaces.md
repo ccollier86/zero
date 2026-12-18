@@ -94,6 +94,13 @@ These are type guards, not security verification of arbitrary JSON.
 The auth component barrel has its separately named UI guards documented in
 [authentication flows](./authentication-flows.md).
 
+## Optional Google and GitHub sign-in
+
+See the [source preview and SDK table](../../backend/guardian/social-login.md#custom-web-forms)
+for `startSocialLogin`, `finishSocialLogin`, `registerSocial`, `listSocialLinks`,
+`startSocialLink`, `finishSocialLink` and `unlinkSocialProvider`. The server
+owns provider credentials and all verification.
+
 ## Own Profiles, Contacts, Avatars And Presence
 
 The adaptive-profile source adds `client.userProfile` (`auth.profile`),

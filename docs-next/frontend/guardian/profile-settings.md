@@ -178,6 +178,15 @@ presentation contracts; the app still owns its real delivery rules/OAuth
 connection service. They are not a built-in social login manager or an invented
 notification preference endpoint.
 
+## Connect sign-in methods
+
+In the [Google and GitHub source preview](../../backend/guardian/social-login.md),
+`UserProfileSecurity` discovers enabled sign-in methods from Guardian.
+Mount it on a page the browser can return to after provider consent.
+Connecting requires the same active web session, the current password and
+a matching verified provider email. Disconnecting revokes active sessions.
+Public social links in the profile remain ordinary display fields.
+
 ## Limits And Troubleshooting
 
 Blocked profile/media/contact storage shows an actionable migration/readiness

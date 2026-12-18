@@ -20,12 +20,12 @@ import { Checkbox } from '#zero/components/animate-ui/components/radix/checkbox'
 import { PasswordInput } from '#zero/components/auth/password-input';
 import { AuthHeader } from '#zero/components/auth/auth-header';
 import { AuthFlowContinuation } from '#zero/components/auth/auth-flow-continuation';
-import { SocialLoginGroup, type SocialProvider } from '#zero/components/auth/social-login-group';
+import type { SocialProvider } from './social-login-group';
+import { useSocialSignIn } from './use-social-sign-in';
 import { AnimateIcon } from '#zero/components/animate-ui/icons/icon';
-import { CircleCheck } from '#zero/components/animate-ui/icons/circle-check';
 import { CircleX } from '#zero/components/animate-ui/icons/circle-x';
 import { Loader } from '#zero/components/animate-ui/icons/loader';
-import { Send } from '#zero/components/animate-ui/icons/send';
+import { PendingEmailVerification } from './pending-email-verification';
 import { getAuthDisplayMessage, reportAuthUiError } from './auth-error';
 import {
   isAuthConfigPending,
@@ -62,6 +62,7 @@ interface RegisterFormProps {
   showPasswordStrength?: boolean;
   respectRegistrationPolicy?: boolean;
   unavailable?: React.ReactNode;
+  /** Overrides the configured provider buttons. Pass [] to suppress them. */
   socialProviders?: SocialProvider[];
   className?: string;
 }
@@ -80,14 +81,13 @@ function RegisterForm({
   socialProviders,
   className,
 }: RegisterFormProps) {
+  const auth = useAuth();
   const {
     register,
-    resendVerificationEmail,
-    isLoading,
     error,
     authenticationContinuation,
     clearAuthenticationContinuation,
-  } = useAuth();
+  } = auth;
   const authConfig = useAuthConfig();
   const [form, setForm] = React.useState({
     email: '',
@@ -102,8 +102,6 @@ function RegisterForm({
   const loginHint = useNativeLoginHint();
   const nativeContinuation = useNativeAuthContinuation();
   const [pendingVerificationEmail, setPendingVerificationEmail] = React.useState<string | null>(null);
-  const [resendingVerification, setResendingVerification] = React.useState(false);
-  const [verificationResent, setVerificationResent] = React.useState(false);
   const [requestMfaEnrollment, setRequestMfaEnrollment] = React.useState(false);
   const [createTenantOnRegistration, setCreateTenantOnRegistration] = React.useState(false);
   const [authContinuation, setAuthContinuation] = React.useState<
@@ -114,6 +112,11 @@ function RegisterForm({
       ? authenticationContinuation
       : null);
 
+  const social = useSocialSignIn({
+    auth, config: authConfig, overrides: socialProviders, onSuccess, className,
+    error: localError, onError: setLocalError, registration: true, onEmailVerificationRequired: setPendingVerificationEmail,
+  });
+  const isLoading = auth.isLoading || social.pending;
   const displayError = localError ?? error;
   const hasNames = fields.includes('firstName') || fields.includes('lastName');
   const configPending = isAuthConfigPending(respectRegistrationPolicy, authConfig);
@@ -162,8 +165,8 @@ function RegisterForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (social.pending) return;
     setLocalError(null);
-    setVerificationResent(false);
     try {
       const result = await register({
         email: form.email,
@@ -191,22 +194,6 @@ function RegisterForm({
     } catch (err) {
       reportAuthUiError('register', err);
       setLocalError(getAuthDisplayMessage(err, 'Registration failed'));
-    }
-  }
-
-  async function handleResendVerification() {
-    if (!pendingVerificationEmail || resendingVerification) return;
-    setResendingVerification(true);
-    setVerificationResent(false);
-    setLocalError(null);
-    try {
-      await resendVerificationEmail(pendingVerificationEmail, nativeContinuation ?? undefined);
-      setVerificationResent(true);
-    } catch (err) {
-      reportAuthUiError('resendVerificationEmail', err);
-      setLocalError(getAuthDisplayMessage(err, 'Failed to request verification email'));
-    } finally {
-      setResendingVerification(false);
     }
   }
 
@@ -241,75 +228,11 @@ function RegisterForm({
   }
 
   if (pendingVerificationEmail) {
-    return (
-      <div className={cn('space-y-4', className)}>
-        <AuthHeader
-          title="Check your email"
-          description={`We sent a verification link to ${pendingVerificationEmail}.`}
-        />
-
-        <div className="flex items-start gap-2 rounded-md border border-success/35 bg-success/10 px-3 py-2.5 text-sm text-foreground dark:border-success/45 dark:bg-success/15">
-          <AnimateIcon animate>
-            <CircleCheck size={16} className="mt-px flex-shrink-0 text-success" />
-          </AnimateIcon>
-          Verify your email before signing in.
-        </div>
-
-        <AnimatePresence>
-          {displayError && (
-            <motion.div
-              initial={authFeedbackInitial}
-              animate={authFeedbackAnimate}
-              exit={authFeedbackExit}
-              transition={authPresenceTransition}
-              className="overflow-hidden"
-            >
-              <div
-                className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2.5"
-                role="alert"
-              >
-                <AnimateIcon animate>
-                  <CircleX size={16} className="mt-px flex-shrink-0 text-destructive" />
-                </AnimateIcon>
-                <p className="text-xs font-medium leading-relaxed text-destructive">
-                  {displayError}
-                </p>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        <Button
-          type="button"
-          variant="outline"
-          className="h-10 w-full"
-          disabled={resendingVerification}
-          onClick={handleResendVerification}
-        >
-          {resendingVerification ? (
-            <AnimateIcon animate loop>
-              <Loader size={16} />
-            </AnimateIcon>
-          ) : (
-            <AnimateIcon animateOnHover>
-              <Send size={16} />
-            </AnimateIcon>
-          )}
-          Send another link
-        </Button>
-
-        {verificationResent && (
-          <p className="text-center text-xs text-muted-foreground">
-            If the account still needs verification, a new link was sent.
-          </p>
-        )}
-
-        <a href={continuedLoginHref} className="block text-center text-sm text-primary hover:underline">
-          Back to sign in
-        </a>
-      </div>
-    );
+    return <PendingEmailVerification email={pendingVerificationEmail}
+      className={className} loginHref={continuedLoginHref} />;
   }
+
+  if (social.enrollmentForm) return social.enrollmentForm;
 
   return (
     <form
@@ -527,9 +450,7 @@ function RegisterForm({
         )}
       </Button>
 
-      {!authConfig.bootstrapRequired && socialProviders && socialProviders.length > 0 && (
-        <SocialLoginGroup providers={socialProviders} />
-      )}
+      {!authConfig.bootstrapRequired && social.buttons}
 
       {showLoginLink && (
         <p className="text-center text-xs text-muted-foreground">

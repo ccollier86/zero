@@ -71,8 +71,9 @@ state settles. Configure already-signed-in login routing on the server; form
 `onSuccess` is a distinct app navigation callback.
 
 `respectRegistrationPolicy`/`respectEmailPolicy` default true. False
-customizes UI gating only; it is not a server bypass. Social provider arrays
-contain callbacks, not provider credentials/configuration. Remember-me is a
+customizes UI gating only; it is not a server bypass. In the [social sign-in preview](../../backend/guardian/social-login.md),
+leave `socialProviders` unset for server discovery. An explicit array supplies
+custom callbacks and overrides discovery. Keep credentials on the server. Remember-me is a
 deprecated no-op UI prop; do not document it as session persistence.
 
 Native auth pages use the existing continuation helpers rather than arbitrary

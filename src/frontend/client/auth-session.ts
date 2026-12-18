@@ -71,6 +71,8 @@ export interface AuthSessionControllerOptions {
 export interface AuthCredentialIssuanceLease {
   readonly signal: AbortSignal;
   completeAuthentication(data: AuthCompletionResult, assertCurrent?: () => void): Promise<AuthCompletionResult>;
+  /** After an acknowledged server revocation that also expired the page cookie. */
+  retireSession(consumeStartingScope: () => void): Promise<void>;
   updateTokens(accessToken: string, refreshToken: string, activeTenant?: AuthTenantSummary, assertCurrent?: () => void): Promise<void>;
   requestWithAuth<T extends { status: number }>(
     request: (accessToken: string | null) => Promise<T>,
@@ -339,6 +341,16 @@ export class AuthSessionController {
                   signal?.removeEventListener('abort', cancel);
                   finishNetwork();
                 });
+              },
+              retireSession: async consumeStartingScope => {
+                assertOwned();
+                if (consumed) throw new DOMException('Credential exchange was retired', 'AbortError');
+                await this.commitLogoutWithScopeBarrier('logout', () => {
+                  consumeStartingScope();
+                  scopeConsumed = consumed = true;
+                  signal?.removeEventListener('abort', cancel);
+                  finishNetwork();
+                }, true);
               },
               updateTokens: async (accessToken, refreshToken, activeTenant, assertCurrent = () => {}) => {
                 assertOwned(); assertCurrent();

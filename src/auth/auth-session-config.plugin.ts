@@ -83,6 +83,10 @@ export function createAuthSessionConfigPlugin(config: AuthSessionPluginConfig) {
       },
       bootstrap,
       registration,
+      ...(!bootstrapRequired && authConfig.social ? {
+        socialProviders: authConfig.social.providers,
+        socialRegistration: authConfig.social.registration && registration.publicRegistrationEnabled,
+      } : {}),
       accountEmails: {
         adminCreatedUser: authConfig.accountEmails.adminCreatedUser && accountEmailReady,
         passwordReset: authConfig.accountEmails.passwordReset && accountEmailReady,

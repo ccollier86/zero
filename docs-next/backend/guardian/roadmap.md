@@ -47,11 +47,10 @@ future extension or release/security qualification.
 
 ## Recorded Product Direction
 
-- [ ] Integrate the separately developed external OAuth plugin with current
-  Guardian account linking, MFA, tenancy, audit, system-plane storage and
-  Fabric service boundaries. External social/provider login is different from
-  Guardian's existing installed-app OIDC provider.
-- [ ] Extend the authentication-provider ecosystem with social OAuth, enterprise
+- [ ] Qualify [Google and GitHub sign-in](./social-login.md) with live
+  provider clients and physical devices before release. The source preview
+  uses Guardian account linking, MFA, consent, audit and SYSTEM storage.
+- [ ] Extend the authentication-provider ecosystem with enterprise
   SSO, passkeys and CAPTCHA/bot-control capabilities where coherent plugin
   boundaries can share the same account/session lifecycle.
 - [ ] Design network allow/deny policy across appropriate app, administrator,

@@ -37,12 +37,23 @@ test('password rotation owns HTTP, refresh retry, body parsing and token commit 
 
 test('a rejected password refresh retires the session inline and preserves the useful request failure', async () => {
   const fixture = clientFixture();
-  mock(url => url.endsWith('/auth/login') ? sessionResult() : Response.json({ error: 'Rejected' }, { status: 401 }));
+  mock(url => url.endsWith('/auth/login') ? sessionResult() : Response.json({
+    code: url.endsWith('/auth/refresh') ? 'INVALID_REFRESH_TOKEN' : 'UNAUTHORIZED',
+    error: 'Rejected',
+  }, { status: 401 }));
   await fixture.client.login('user', 'password');
   await expect(fixture.client.changePassword('current', 'replacement')).rejects.toMatchObject({ status: 401 });
   expect(fixture.admissions()).toBe(2);
   expect(fixture.client.user).toBeNull();
   expect(fixture.client.accessToken).toBeNull();
+});
+
+test('an ambiguous gateway rejection during a credential change cannot confirm revocation', async () => {
+  const fixture = clientFixture();
+  mock(url => url.endsWith('/auth/login') ? sessionResult() : Response.json({ error: 'Rejected' }, { status: 401 }));
+  await fixture.client.login('user', 'password');
+  await expect(fixture.client.changePassword('current', 'replacement')).rejects.toThrow('Unable to verify');
+  expect(fixture.client.hasRecoverableSession).toBe(true);
 });
 
 test('disposal aborts a password response body and prevents its late token installation', async () => {

@@ -14,7 +14,7 @@ import { LOCAL_FRAMEWORK_DEPENDENCY } from './create-zero/local-framework-packag
 import { runCreateZeroCli } from './create-zero/run';
 
 const EXPECTED_MIGRATION_VERSIONS = Array.from(
-  { length: 55 }, // Includes private per-drive placement and cleanup (055).
+  { length: 56 }, // Includes private Guardian social sign-in records (056).
   (_, index) => String(index + 1).padStart(3, '0'),
 );
 const PACKAGE_RUNTIME_SMOKE_TIMEOUT_MS = 180_000;
@@ -59,6 +59,12 @@ describe('package distribution', () => {
       expect(contents).toContain('package/src/auth/auth-email-outbox.ts');
       expect(contents).toContain('package/src/auth/auth-email-outbox-failure-classification.ts');
       expect(contents).toContain('package/src/auth/auth-stop-lifecycle.ts');
+      for (const file of [
+        'auth/auth-social.plugin.ts', 'auth/auth-social-providers.ts',
+        'frontend/client/auth-social-transport.ts', 'components/auth/use-social-sign-in.tsx',
+        'components/profile-settings/profile-social-connections.tsx',
+        'migrations/definitions/056_guardian_social_login_schema.ts',
+      ]) expect(packagedFiles).toContain(`package/src/${file}`);
       expect(contents).toContain('package/src/email/email-failure-policy.ts');
       expect(contents).toContain('package/src/frontend/server/app-signal-dispatcher.ts');
       expect(contents).toContain('package/src/frontend/server/app-signal-lifecycle.ts');

@@ -4,6 +4,7 @@ These are internal product/design notes, not current API documentation or
 release claims. They intentionally live outside `docs/` and `docs-next/` and
 are not in the framework's current package publication list.
 
+- [Guardian sign-in with Google and GitHub](./guardian-social-login.md) covers web sign-in, account linking and the native desktop and mobile browser flow.
 - [Zero Storage with Cloudflare R2 or Amazon S3](./storage-r2-cdn.md) records the
   original design. Use [the 2.19.0 setup guide](../docs-next/backend/storage/cloud-drives.md)
   for placement, moving files and enabling either CDN.

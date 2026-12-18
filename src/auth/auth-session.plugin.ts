@@ -3,6 +3,7 @@
 import { Elysia } from 'elysia';
 import { createAuthChangePasswordPlugin } from './auth-change-password.plugin';
 import { createAuthCurrentUserPlugin } from './auth-current-user.plugin';
+import { createAuthSocialPlugin } from './auth-social.plugin';
 import { createAuthLoginPlugin } from './auth-login.plugin';
 import { createAuthRegistrationPlugin } from './auth-registration.plugin';
 import { createAuthSessionConfigPlugin } from './auth-session-config.plugin';
@@ -17,6 +18,7 @@ export function createAuthSessionPlugin(config: AuthSessionPluginConfig) {
     .use(createAuthSessionConfigPlugin(config))
     .use(createAuthRegistrationPlugin(config))
     .use(createAuthLoginPlugin(config))
+    .use(config.social ? createAuthSocialPlugin(config, config.social) : new Elysia())
     .use(createAuthTenantSessionPlugin(config))
     .use(createAuthSessionTokenPlugin(config))
     .use(createAuthChangePasswordPlugin(config))

@@ -35,15 +35,16 @@ Backend expansion remains owned by the
   whitelisted core/expanded fields, regional settings, private avatar crop/upload,
   contact possession, availability and required completion. See the
   [current contracts](./profile-settings.md) and their configuration boundaries.
-- [ ] Extend account/settings presentation alongside future passkey, social
-  linking or session-device management only when those backend contracts exist.
+- [ ] Qualify [Google and GitHub account linking](../../backend/guardian/social-login.md)
+  against live provider registrations. The feature branch includes the account security UI.
+- [ ] Extend account settings when passkey and session-device APIs are available.
 
 - [ ] Continue refining the adaptable list/detail/action control plane without
   replacing it with disconnected one-action cards.
 - [ ] Expand organization-aware convenience gates where they remove repeated
   composition; keep backend permission declarations authoritative.
 - [ ] Add optional account/organization controls alongside future verified
-  social OAuth, SSO, passkey and machine-security features only when their
+  enterprise SSO, passkey and machine-security features only when their
   server contracts actually exist.
 - [ ] Make mode-specific onboarding/error/recovery guidance easier to discover
   while preserving one shared SDK transport.

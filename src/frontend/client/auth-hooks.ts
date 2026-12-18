@@ -41,6 +41,10 @@ import type {
   AuthTenantSelectionRequiredResult,
   AuthTenantSummary,
   AuthPublicConfig,
+  AuthSocialProvider,
+  AuthSocialLoginResult,
+  AuthSocialRegistrationParams,
+  AuthSocialRegistrationRequired,
   AuthRegistrationResult,
   AuthRegistrationTenant,
   AuthUserPropertyConfig,
@@ -86,6 +90,10 @@ export type {
   AuthTenantSelectionRequiredResult,
   AuthTenantSummary,
   AuthPublicConfig,
+  AuthSocialProvider,
+  AuthSocialLoginResult,
+  AuthSocialRegistrationParams,
+  AuthSocialRegistrationRequired,
   AuthRegistrationResult,
   AuthRegistrationTenant,
   AuthUserPropertyConfig,
@@ -107,7 +115,17 @@ export interface AuthState {
   sessionTransition: AuthSessionTransitionState;
 }
 
-export interface AuthActions {
+interface SocialActions {
+  startSocialLogin(provider: AuthSocialProvider, returnTo: string): Promise<{ url: string } | null>;
+  finishSocialLogin(provider: AuthSocialProvider): Promise<AuthSocialLoginResult | null>;
+  registerSocial(provider: AuthSocialProvider, params: AuthSocialRegistrationParams): Promise<AuthRegistrationResult | null>;
+  listSocialLinks(): Promise<{ providers: readonly AuthSocialProvider[] } | null>;
+  startSocialLink(provider: AuthSocialProvider, returnTo: string, password: string): Promise<{ url: string } | null>;
+  finishSocialLink(provider: AuthSocialProvider): Promise<{ linked: true; provider: AuthSocialProvider } | null>;
+  unlinkSocialProvider(provider: AuthSocialProvider, password: string): Promise<{ unlinked: true } | null>;
+}
+
+export interface AuthActions extends SocialActions {
   login: (username: string, password: string) => Promise<AuthCompletionResult | null>;
   register: (params: RegisterParams) => Promise<AuthRegistrationResult | null>;
   getConfig: () => Promise<AuthPublicConfig | null>;
@@ -178,6 +196,13 @@ const SSR_AUTH_DEFAULTS: AuthState & AuthActions = {
   sessionTransition: SSR_AUTH_SNAPSHOT.sessionTransition,
   login: SSR_AUTH_NOOP as any,
   register: SSR_AUTH_NOOP as any,
+  startSocialLogin: async () => null,
+  finishSocialLogin: async () => null,
+  registerSocial: async () => null,
+  listSocialLinks: async () => null,
+  startSocialLink: async () => null,
+  finishSocialLink: async () => null,
+  unlinkSocialProvider: async () => null,
   getConfig: async () => null,
   forgotPassword: SSR_AUTH_NOOP as any,
   resendVerificationEmail: SSR_AUTH_NOOP as any,
@@ -281,6 +306,27 @@ export function useAuth(): AuthState & AuthActions {
     },
     [authClient, authDisabled, runScopeChangingAction],
   );
+
+  const social = useMemo<SocialActions>(() => {
+    const requireAuth = () => {
+      if (!authClient) throw createAuthDisabledError();
+      return authClient;
+    };
+    return {
+      startSocialLogin: (provider, returnTo) =>
+        runAccountAction(() => requireAuth().startSocialLogin(provider, returnTo)),
+      finishSocialLogin: provider =>
+        runScopeChangingAction(() => requireAuth().finishSocialLogin(provider)),
+      registerSocial: (provider, params) => runScopeChangingAction(() =>
+        runRegistrationWithConfigRefresh(requireAuth(), () => requireAuth().registerSocial(provider, params))),
+      listSocialLinks: () => runAccountAction(() => requireAuth().listSocialLinks()),
+      startSocialLink: (provider, returnTo, password) =>
+        runAccountAction(() => requireAuth().startSocialLink(provider, returnTo, password)),
+      finishSocialLink: provider => runAccountAction(() => requireAuth().finishSocialLink(provider)),
+      unlinkSocialProvider: (provider, password) =>
+        runScopeChangingAction(() => requireAuth().unlinkSocialProvider(provider, password)),
+    };
+  }, [authClient, runScopeChangingAction, runAccountAction]);
 
   const logout = useCallback(
     async () => {
@@ -526,6 +572,7 @@ export function useAuth(): AuthState & AuthActions {
     sessionTransition: state.sessionTransition,
     login,
     register,
+    ...social,
     getConfig,
     forgotPassword,
     resendVerificationEmail,

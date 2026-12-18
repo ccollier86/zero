@@ -7,6 +7,7 @@
 
 import { defineNativePendingRefresh } from '../migrations/definitions/054_native_pending_refresh_schema';
 import { defineNativeRefreshRecoveryTables } from '../migrations/definitions/052_native_refresh_recovery_schema';
+import { defineGuardianSocialLogin } from '../migrations/definitions/056_guardian_social_login_schema';
 import type { ReactiveDB } from '../sync/reactive-db';
 import {
   ensureNativeMfaAssuranceColumns,
@@ -43,7 +44,14 @@ import { reconcileProfileCompletionSchema } from './auth-user-profile-completion
  * tables use raw SQL and `_` prefixes so they have no client Sync surface.
  * Non-internal table delivery is still controlled by composed Sync policy.
  */
-export function defineAuthTables(db: ReactiveDB, options: { profileSchemaInstallAllowed?: boolean; profileContactSchemaInstallAllowed?: boolean; profileCompletionSchemaInstallAllowed?: boolean } = {}): void {
+export function defineAuthTables(db: ReactiveDB, options: {
+  profileSchemaInstallAllowed?: boolean;
+  profileContactSchemaInstallAllowed?: boolean;
+  profileCompletionSchemaInstallAllowed?: boolean;
+  socialSchema?: 'install' | 'require' | 'skip';
+} = {}): void {
+  // Check a pinned installation before attempting any compatibility DDL.
+  if (options.socialSchema === 'require') defineGuardianSocialLogin(db, 'require');
   defineAuthAuditTables(db);
   // Create/upgrade users before defineTable() prepares statements for all
   // lifecycle columns. Existing databases may have been created before these
@@ -252,6 +260,9 @@ export function defineAuthTables(db: ReactiveDB, options: { profileSchemaInstall
   for (const statement of createNativeAuthIndexStatements()) db.exec(statement);
   defineNativeRefreshRecoveryTables(sql => db.exec(sql));
   defineNativePendingRefresh(sql => db.exec(sql));
+  if ((options.socialSchema ?? 'install') === 'install') {
+    db.transaction(() => defineGuardianSocialLogin(db));
+  }
   reconcileUserContactSchema(db, (options.profileContactSchemaInstallAllowed ?? options.profileSchemaInstallAllowed) !== false);
   reconcileProfileCompletionSchema(db, (options.profileCompletionSchemaInstallAllowed ?? options.profileSchemaInstallAllowed) !== false);
 }

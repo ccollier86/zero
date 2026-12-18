@@ -60,6 +60,8 @@ describe('legacy combined database fence', () => {
     for (const table of [
       '_credentials',
       '_refresh_tokens',
+      '_auth_social_identities',
+      '_auth_social_flows',
       '_zero_action_tokens',
       '_zero_resume_tokens',
     ]) {

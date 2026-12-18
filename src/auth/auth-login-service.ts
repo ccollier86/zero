@@ -16,7 +16,7 @@ export async function loginUser(
   if (typeof input.username !== 'string' || typeof input.password !== 'string') {
     throw invalidCredentials();
   }
-  let user = isEmailLoginIdentifier(input.username)
+  const user = isEmailLoginIdentifier(input.username)
     ? services.store.getUserByEmail(input.username)
     : services.store.getUserByUsername(input.username);
   if (!user) throw invalidCredentials();
@@ -26,7 +26,16 @@ export async function loginUser(
     input.password,
   );
   if (!proof) throw invalidCredentials();
-  user = services.store.getUserById(proof.userId)!;
+  return completeVerifiedLogin(config, proof);
+}
+
+/** Apply the same live account, MFA and tenant gates to every verified login proof. */
+export async function completeVerifiedLogin(
+  config: AuthSessionPluginConfig,
+  proof: { userId: string; authGeneration: number },
+) {
+  const services = requireSessionServices(config);
+  let user = services.store.getUserById(proof.userId)!;
   if (!user) throw invalidCredentials();
   if (user.status === 'suspended') {
     throw new AuthError('Account is suspended', 'ACCOUNT_SUSPENDED', 403);

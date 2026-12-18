@@ -161,10 +161,10 @@ than provider stack traces or secrets.
 back to names. In 2.15.0 provider buttons stack on narrow
 screens and use two columns from the `sm` breakpoint.
 
-This component does not add social authentication to Guardian. A provider plugin
-or application flow must implement the callback, callback URL handling and
-server-side identity verification. Do not claim that rendering a provider button
-configures a usable OAuth backend.
+The standalone group renders the callbacks you supply. It also accepts
+`stacked` and `disabled` in the [Google and GitHub source preview](../../backend/guardian/social-login.md).
+For managed sign-in configure Guardian and leave the forms' `socialProviders`
+override unset. Guardian handles the provider callback and server verification.
 
 ## Verification And Related Guides
 

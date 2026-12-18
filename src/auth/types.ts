@@ -671,6 +671,9 @@ export interface ResolvedUserPropertyFieldConfig {
   description?: string;
 }
 
+export type { AuthSocialConfig, ResolvedAuthSocialConfig } from './auth-social-config';
+export type { SocialProviderId, SocialProviderCredentials } from './auth-social-providers';
+
 /** Developer-authored auth behavior config. */
 export interface AuthBehaviorConfig {
   /** Contain spent browser proofs to a proven grant by default. */
@@ -707,6 +710,8 @@ export interface AuthBehaviorConfig {
   strictUserProperties?: boolean;
   /** Registered desktop/mobile public clients using OIDC Authorization Code + PKCE. */
   nativeApps?: NativeAuthConfig;
+  /** Optional server-side Google and GitHub browser sign-in adapters. */
+  social?: import('./auth-social-config').AuthSocialConfig | false;
   /** User-bound, explicitly scoped API credentials. Disabled by default. */
   apiKeys?: AuthApiKeyConfig;
 }
@@ -739,6 +744,7 @@ export interface ResolvedAuthBehaviorConfig {
   userProperties: Record<string, ResolvedUserPropertyFieldConfig>;
   strictUserProperties: boolean;
   nativeApps: ResolvedNativeAuthConfig;
+  social?: import('./auth-social-config').ResolvedAuthSocialConfig;
   apiKeys: ResolvedAuthApiKeyConfig;
 }
 
@@ -769,6 +775,8 @@ export interface AuthPluginConfig extends AuthBehaviorConfig {
   profileContactSchemaInstallAllowed?: boolean;
   profileCompletionSchemaInstallAllowed?: boolean;
   presenceSchemaInstallAllowed?: boolean;
+  /** @internal File-backed managed apps can require a pre-installed SYSTEM migration 056. */
+  socialSchemaInstallAllowed?: boolean;
 
   /** @internal Synchronous system-db outbox hook installed by createApp. */
   identityProjection?: IdentityProjectionLifecycleHook;

@@ -6,6 +6,7 @@
  * order and resolved config shape used by runtime code.
  */
 
+import { resolveSocialConfig } from './auth-social-config';
 import { resolveAuthAuditConfig } from './auth-audit-config';
 import {
   resolveAuthApiKeyConfig,
@@ -61,6 +62,7 @@ const AUTH_BEHAVIOR_FIELDS = [
   'userProperties',
   'strictUserProperties',
   'nativeApps',
+  'social',
   'apiKeys',
   'userProfile',
   'presence',
@@ -104,7 +106,9 @@ export function resolveAuthBehaviorConfig(
   const apiKeys = resolveAuthApiKeyConfig(config.apiKeys);
   validateAuthApiKeyRoles(apiKeys, tenancy, authorization);
 
+  const social = resolveSocialConfig(config.social);
   return {
+    ...(social ? { social } : {}),
     audit: resolveAuthAuditConfig(config.audit),
     refreshReplayPolicy: config.refreshReplayPolicy ?? 'family',
     tenancy,

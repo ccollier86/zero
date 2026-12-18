@@ -50,6 +50,8 @@ export async function registerUser(
   config: AuthSessionPluginConfig,
   input: RegistrationInput,
   auditRequest?: AuthAuditRequestContext,
+  /** Trusted server-only callback inside the serialized ordinary-user insert. */
+  bindIdentity?: (userId: string) => void,
 ) {
   const registration = Object.freeze({
     username: input.username,
@@ -124,6 +126,10 @@ export async function registerUser(
     bootstrapSecret: registration.bootstrapSecret,
     emitCode,
   }), (created, resolvedPolicy) => {
+    if (bindIdentity) {
+      if (resolvedPolicy.isBootstrap) throw new AuthError('Registration disabled', 'REGISTRATION_DISABLED', 403);
+      bindIdentity(created.userId);
+    }
     claimRegistrationContinuation(nativeAuthorization, nativeContinuation, created.userId);
     // Persist the deliberate pre-verification owner state in the same
     // transaction as identity/tenant provisioning. This intent outlives the
