@@ -955,6 +955,9 @@ export type {
   StorageStudioCapabilities,
   StorageStudioControlCapabilities,
   StorageStudioDrive,
+  StorageStudioPlacement,
+  StorageDeliveryRequest,
+  StorageDeliveryResult,
   StorageStudioDriveListRequest,
   StorageStudioDrivePage,
   StorageStudioDriveProfileView,
@@ -1312,3 +1315,6 @@ export type * from '../auth/auth-user-avatar-types';
 export type * from '../auth/auth-user-profile-completion-types';
 export { guardianPresenceRealmContribution } from '../presence/presence-realm';
 export type * from '../blog/types';
+
+export { cloudBucketFromEnv, resolveStorageCloud, issueCloudFrontCookies } from '../storage';
+export type { CloudRegistry, StorageCloudConfig, CloudDriveConfig, CloudBucketConfig, CloudDeliveryConfig, CloudPurgeConfig } from '../storage';

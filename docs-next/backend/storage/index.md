@@ -27,6 +27,13 @@ Storage combines durable bytes, system-database metadata, hierarchical access
 and signed capabilities. Storage Studio adds optional owner-aware drive
 provisioning and lifecycle controls; it is not a second byte adapter.
 
+## Select storage by drive
+
+Starting with 2.19.0, keep local disk or choose [Cloudflare R2 or Amazon
+S3](./cloud-drives.md) for selected application and organization drives.
+[Cloudflare CDN and Amazon CloudFront](./cloud-delivery.md) are separate,
+optional delivery choices. Existing Zero download routes remain available.
+
 ## Core Storage
 
 - [Composition](./composition.md): managed app versus standalone plugin ownership.

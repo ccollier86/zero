@@ -80,6 +80,10 @@ describe('package exports', () => {
     await buildSmokeEntry('signature.tsx', signatureSmokeSource, 'browser');
   }, 120_000);
 
+  test('the standalone R2 Worker builds in the browser without server credential imports', async () => {
+    await buildSmokeEntry('storage-worker.ts', "export { default } from '@zero/framework/storage/worker';", 'browser');
+  }, 120_000);
+
   test('native auth package subpath builds without React or server imports', async () => {
     await buildSmokeEntry('native.ts', nativeSmokeSource, 'browser');
   }, 120_000);

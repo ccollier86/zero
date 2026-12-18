@@ -281,6 +281,7 @@ export async function mountPlatformServices({
       captureUploadGrantCommitFence: avatars.captureUploadGrantCommitFence,
       defaultPresignedTTL: config.storage.defaultPresignedTTL,
       studio: config.storage.studio,
+      cloud: config.storage.cloud,
       runtime,
       getTokenService,
       authorization,

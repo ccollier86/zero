@@ -25,12 +25,18 @@ reviewed_against:
 
 ## Managed App
 
+For a copyable 2.19.0 configuration, see [local, R2 and S3
+drives](./cloud-drives.md) and [CDN setup](./cloud-delivery.md).
+These server settings require Guardian and enabled Studio.
+
 storageDir defaults .storage and owns the local byte root.
 It must not overlap database/control/build output roots.
 AppStorageConfig options:
 
 | Setting | Default / precedence |
 | --- | --- |
+| cloud.buckets | optional server-only named connections |
+| cloud.drives | optional mapping of Studio keys to bucket aliases or scoped placement rules |
 | signingSecret | explicit, ZERO_STORAGE_SIGNING_SECRET, retained random system secret |
 | defaultPresignedTTL | 3600 positive integer seconds |
 | studio.enabled | false |

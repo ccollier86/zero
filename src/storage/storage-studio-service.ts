@@ -51,7 +51,9 @@ export class StorageStudioService {
 
   constructor(options: StorageStudioServiceOptions) {
     this.config = options.config;
-    const store = new StorageStudioStore(options.db);
+    const cloud = options.storage.cloud;
+    const store = new StorageStudioStore(options.db, cloud
+      ? () => options.db.afterCommit(() => cloud.wake()) : undefined);
     this.store = store;
     const audit = new StorageStudioAudit(options.audit);
     this.catalog = new StorageStudioCatalog({

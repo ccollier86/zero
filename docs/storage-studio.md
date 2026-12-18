@@ -41,6 +41,13 @@ and start/stop lifecycle, `bun:sqlite` backs the system-plane records through
 ReactiveDB, and the configured Storage adapter owns streamed blob I/O. Studio
 does not introduce a Node service, sidecar, or second HTTP authority layer.
 
+## Drive storage and delivery
+
+In 2.19.0, configure [local disk, R2 or S3](../docs-next/backend/storage/cloud-drives.md)
+by application or organization drive key. See [CDN setup](../docs-next/backend/storage/cloud-delivery.md)
+for private Cloudflare Worker access, CloudFront signed URLs and explicit
+public image publication. Changing a populated drive requires an approved move.
+
 ## Enable and configure Studio
 
 Merge the advanced-authorization fragments into the app's Guardian registry,

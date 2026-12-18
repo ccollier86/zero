@@ -23,6 +23,12 @@ reviewed_against:
 
 [Storage UI index](./index.md) · [Documentation index](../../index.md)
 
+In 2.19.0 the Studio drive inspector shows the active backend, move destination
+and delivery option from [server configuration](../../backend/storage/cloud-drives.md).
+File sharing can copy temporary links, publish an approved image or withdraw
+a public release using [the version-specific SDK](../../backend/storage/cloud-delivery.md).
+Unconfigured drives and older servers keep the ordinary Zero download controls.
+
 `StorageManagement` preserves the established entry point while supporting a caller-provided native/custom controller.
 
 ```tsx

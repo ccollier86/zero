@@ -14,7 +14,7 @@ import { LOCAL_FRAMEWORK_DEPENDENCY } from './create-zero/local-framework-packag
 import { runCreateZeroCli } from './create-zero/run';
 
 const EXPECTED_MIGRATION_VERSIONS = Array.from(
-  { length: 54 }, // Includes the pending native rotation ledger (054).
+  { length: 55 }, // Includes private per-drive placement and cleanup (055).
   (_, index) => String(index + 1).padStart(3, '0'),
 );
 const PACKAGE_RUNTIME_SMOKE_TIMEOUT_MS = 180_000;
@@ -142,6 +142,9 @@ describe('package distribution', () => {
       expect(contents).toContain('package/src/components/streaming-text/streaming-text.tsx');
       expect(contents).toContain('package/docs/start-here.md');
       expect(contents).toContain('package/docs-next/start-here.md');
+      expect(contents).toContain('package/docs-next/backend/storage/cloud-drives.md');
+      expect(contents).toContain('package/docs-next/backend/storage/cloud-delivery.md');
+      expect(contents).toContain('package/src/storage/cloud-delivery-worker.ts');
       expect(contents).toContain('package/docs-next/index.md');
       expect(contents).toContain('package/docs-next/agents/index.md');
       expect(contents).toContain('package/docs-next/backend/resources/array-overlap.md');

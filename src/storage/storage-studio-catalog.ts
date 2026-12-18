@@ -148,6 +148,7 @@ export class StorageStudioCatalog {
     return Object.freeze({
       drive: Object.freeze({ ...drive, access }),
       profile: projectStorageProfile(profile),
+      ...(this.options.storage.cloud && { placement: this.options.storage.cloud.placement(profile.drive_id) }),
       control: Object.freeze({
         canManage,
         canDelete: authority.canDelete || personalOwner,

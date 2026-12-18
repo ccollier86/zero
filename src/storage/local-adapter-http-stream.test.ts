@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LocalStorageAdapter } from './local-adapter';
 
-const scratch = '/Volumes/code-bank/tmp/scratch/zero-platform';
+import { packageScratch as scratch } from '../test-support/package-storage';
 
 test('native HTTP upload persists exact bytes across async file writes and reader cleanup', async () => {
   await mkdir(scratch, { recursive: true }); const root = await mkdtemp(join(scratch, 'storage-http-stream-'));

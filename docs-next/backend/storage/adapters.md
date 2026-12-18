@@ -27,6 +27,11 @@ The adapter owns bytes by SHA-256 content identity; the storage engine owns
 logical object metadata and reference counts. LocalStorageAdapter uses Bun
 file/stream operations under the admitted private storage root.
 
+Zero 2.19.0 supports [per-drive cloud placement](./cloud-drives.md).
+The local adapter contract below still applies to local files. Remote
+objects use immutable provider keys and deferred cleanup after the last
+reference. Select them with `storage.cloud` and leave the local adapter intact.
+
 ## Adapter Contract
 
 StorageAdapter supplies writeBlob, readBlob, readBlobRange, blobExists/blobSize

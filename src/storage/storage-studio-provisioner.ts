@@ -200,6 +200,7 @@ export class StorageStudioProvisioner {
             updated_at: now,
           });
           this.options.store.insertProfile(ready);
+          this.options.storage.cloud?.bind(ready);
           // Persist the complete ACL intent with the drive/profile reservation
           // so recovery never reconstructs policy from changed configuration.
           for (const grant of storageProvisioningGrants(

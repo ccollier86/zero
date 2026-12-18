@@ -34,7 +34,7 @@ test('migration 052 preserves legacy credentials and an older registry fails clo
       db.run(`INSERT INTO _auth_native_refresh_keys (token_id, thumbprint)
           VALUES ('legacy-token', 'synthetic-thumbprint')`);
       const boundBefore = db.query('SELECT * FROM _auth_native_refresh_keys').all();
-      const latest = new Migrator({ ...config, migrations });
+      const latest = new Migrator({ ...config, migrations: migrations.filter(entry => entry.version <= '054') });
       try {
         expect(latest.run()).toEqual(['054']);
         expect(latest.run()).toEqual([]);

@@ -752,6 +752,15 @@ export function resolveConfig(
   const kv = resolveKvConfig(config.kv);
   const pdf = resolvePdfConfig(config.pdf, env);
   const storage = resolveAppStorageConfig(config.storage, env);
+  if (storage.cloud) {
+    if (!authBehavior) throw new Error('[app] storage.cloud requires Guardian authentication.');
+    const multi = authBehavior.tenancy.mode === 'multi';
+    if (storage.cloud.rules.some((rule) => Boolean(rule.tenantId) !== multi)) {
+      throw new Error(multi
+        ? '[app] Every storage.cloud drive placement requires tenantId in multi-tenant mode.'
+        : '[app] Omit tenantId from storage.cloud drive placements in single-tenant mode.');
+    }
+  }
   const stateSync = config.stateSync ?? false;
   const syncAuth = config.syncAuth ?? (auth === false ? 'public' : 'required');
   const syncAuthDefaulted = auth !== false && config.syncAuth === undefined;

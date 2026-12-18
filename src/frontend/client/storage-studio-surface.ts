@@ -7,6 +7,9 @@
  */
 
 import type {
+  StorageDeliveryRequest,
+  StorageDeliveryResult,
+  StorageStudioPlacement,
   StorageStudioDriveListRequest,
   StorageStudioDriveUpdateRequest,
   StorageStudioLifecycleRequest,
@@ -25,6 +28,8 @@ import {
   verifyStorageStudioMutationResponse,
 } from './storage-studio-mutation';
 import {
+  invalidStorageStudioResponse,
+  parseDelivery,
   parseStorageStudioCapabilities,
   parseStorageStudioDrive,
   parseStorageStudioDrivePage,
@@ -92,6 +97,45 @@ export function createStorageStudioSdkSurface(
     ));
   };
 
+  const getDrive: StorageStudioSdkSurface['getDrive'] = (driveId, options = {}) =>
+    scoped(async () => parseStorageStudioDrive(await fetch<unknown>(
+      `${STORAGE_STUDIO_API_PREFIX}/drives/${encodeURIComponent(driveId)}`,
+      { method: 'GET', signal: options.signal },
+    )));
+
+  const delivery = (action: StorageDeliveryRequest['action']) => async (
+    driveId: string,
+    file: Pick<StorageDeliveryRequest, 'objectId' | 'path' | 'checksum'>,
+    options: StorageStudioMutationOptions & { readonly placement?: StorageStudioPlacement } = {},
+  ): Promise<StorageDeliveryResult> => {
+    const path = `/storage/drives/${encodeURIComponent(driveId)}/delivery`;
+    const body = { action, objectId: file.objectId, path: file.path, checksum: file.checksum };
+    if (action === 'publish' || action === 'withdraw') {
+      return mutate(path, 'POST', body, options, (value) => {
+        const result = parseDelivery(value);
+        if (result.kind !== 'public' || !result.state) throw invalidStorageStudioResponse('publication');
+        return result;
+      });
+    }
+    return scoped(async () => {
+      let placement: StorageStudioPlacement | undefined;
+      if (action === 'resolve') {
+        placement = options.placement;
+        if (!placement) {
+          const revision = scopeRevision;
+          const current = await getDrive(driveId, options);
+          if (revision !== scopeRevision) throw new DOMException('Storage Studio scope changed.', 'AbortError');
+          if (current.profile.driveId !== driveId) throw invalidStorageStudioResponse('delivery drive');
+          placement = current.placement;
+        }
+        if (!placement || placement.delivery === 'zero') return Object.freeze({ kind: 'zero' as const });
+      }
+      return parseDelivery(await fetch<unknown>(path, {
+        method: 'POST', signal: options.signal, body,
+      }), placement);
+    });
+  };
+
   return Object.freeze({
     setScope,
     clear,
@@ -114,12 +158,11 @@ export function createStorageStudioSdkSurface(
       )));
     },
 
-    getDrive(driveId: string, options: StorageStudioRequestOptions = {}) {
-      return scoped(async () => parseStorageStudioDrive(await fetch<unknown>(
-        `${STORAGE_STUDIO_API_PREFIX}/drives/${encodeURIComponent(driveId)}`,
-        { method: 'GET', signal: options.signal },
-      )));
-    },
+    getDrive,
+    inspectDelivery: delivery('inspect'),
+    resolveDelivery: delivery('resolve'),
+    publishDelivery: delivery('publish'),
+    withdrawDelivery: delivery('withdraw'),
 
     getDriveByKey(
       key: string,

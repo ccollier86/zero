@@ -7,6 +7,9 @@
  */
 
 import type {
+  StorageDeliveryRequest,
+  StorageDeliveryResult,
+  StorageStudioPlacement,
   StorageStudioCapabilities,
   StorageStudioDrive,
 } from '../../storage/storage-studio-contracts';
@@ -79,6 +82,11 @@ export interface StorageStudioOperations {
   readonly move?: (file: FileInfo, trigger?: Element | null) => void | Promise<void>;
   readonly copy?: (file: FileInfo, trigger?: Element | null) => void | Promise<void>;
   readonly share?: (file: FileInfo) => void | Promise<void>;
+  readonly delivery?: (
+    file: FileInfo,
+    action: StorageDeliveryRequest['action'],
+    options: { readonly signal: AbortSignal; readonly placement: StorageStudioPlacement; readonly operationId?: string },
+  ) => Promise<StorageDeliveryResult>;
   readonly setFileVisibility?: (
     file: FileInfo,
     isPublic: boolean,

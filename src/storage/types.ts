@@ -352,6 +352,8 @@ export interface StorageAdapterOperationOptions {
 // ─── Config ───────────────────────────────────────────────────────────────
 
 export interface StoragePluginConfig {
+  /** Use resolveStorageCloud() to validate and freeze server placement rules. */
+  cloud?: import('./cloud-config').CloudRegistry;
   /** ReactiveDB instance (for metadata tables). */
   db: import('../sync/reactive-db').ReactiveDB;
   /** Storage adapter for byte storage. Default: local filesystem. */

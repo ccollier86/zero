@@ -32,6 +32,7 @@ import type { StorageUploadAdmission } from './storage-upload-admission';
 interface SumRow { total: number }
 
 export interface StorageUploadPublication {
+  readonly cloudWrite?: import('./cloud-objects').CloudWrite;
   readonly driveId: string;
   readonly path: string;
   readonly checksum: string;
@@ -159,13 +160,20 @@ export class StorageObjectMutationStore {
         input.userId,
         drive.tenant_id,
       );
-      if (existing?.checksum !== input.checksum) {
-        this.blobs.incrementInTransaction(input.checksum, input.size);
-        if (existing?.checksum) this.blobs.decrementInTransaction(existing.checksum);
-      }
-
       const now = Date.now();
       const objectId = existing?.object_id ?? `obj_${crypto.randomUUID()}`;
+      const cloud = this.blobs.cloud;
+      if (cloud?.destination(input.driveId) !== input.cloudWrite?.backend) {
+        throw new StorageError(409, 'Storage placement changed. Retry the upload.');
+      }
+      if (input.cloudWrite) {
+        cloud!.objects.activate(input.cloudWrite, input.driveId);
+        if (existing) this.blobs.releaseObject(existing);
+        cloud!.link(objectId, input.cloudWrite.physicalId);
+      } else if (existing?.checksum !== input.checksum || cloud?.objects.get(objectId)) {
+        this.blobs.incrementInTransaction(input.checksum, input.size);
+        if (existing) this.blobs.releaseObject(existing);
+      }
       const record: ObjectRecord = existing
         ? {
             ...existing,

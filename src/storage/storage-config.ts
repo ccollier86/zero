@@ -6,6 +6,7 @@
  * database, provision drives, evaluate Guardian authority, or mount routes.
  */
 
+import { resolveStorageCloud, type StorageCloudConfig, type CloudRegistry } from './cloud-config';
 import type { GrantType, PermissionLevel } from './types';
 import {
   resolveStorageStudioDefaultGrants,
@@ -88,6 +89,8 @@ export interface AppStorageConfig {
   defaultPresignedTTL?: number;
   /** Optional managed organization/user drive control plane. */
   studio?: StorageStudioConfig;
+  /** Server-only placements for named Studio drives. */
+  cloud?: StorageCloudConfig;
 }
 
 /** Fully normalized byte and drive-count policy. */
@@ -126,12 +129,14 @@ export interface ResolvedAppStorageConfig {
   readonly signingSecret?: string;
   readonly defaultPresignedTTL: number;
   readonly studio: Readonly<ResolvedStorageStudioConfig>;
+  readonly cloud?: CloudRegistry;
 }
 
 const APP_STORAGE_KEYS = new Set([
   'signingSecret',
   'defaultPresignedTTL',
   'studio',
+  'cloud',
 ]);
 const STUDIO_KEYS = new Set([
   'enabled',
@@ -178,7 +183,11 @@ export function resolveAppStorageConfig(
   );
   const studio = resolveStorageStudioConfig(config.studio, defaultPresignedTTL);
 
+  if (config.cloud !== undefined && !studio.enabled) {
+    throw new Error('[app] storage.cloud requires storage.studio.enabled.');
+  }
   return Object.freeze({
+    ...(config.cloud !== undefined && { cloud: resolveStorageCloud(config.cloud) }),
     signingSecret,
     defaultPresignedTTL,
     studio,

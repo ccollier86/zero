@@ -55,6 +55,8 @@ import {
 } from './storage-blob-lifecycle';
 import { StorageDomainError, normalizeStorageError } from './storage-domain-error';
 import { StorageError } from './storage-error';
+import { CloudStorage } from './cloud-storage';
+import type { CloudWrite } from './cloud-objects';
 import {
   normalizeStorageByteLimit,
   normalizeStorageDriveId,
@@ -236,6 +238,7 @@ export interface StorageUploadGrantApi {
 }
 
 export interface StorageServiceOptions {
+  cloud?: import('./cloud-config').CloudRegistry;
   /** HMAC secret used by storage upload grant tokens. */
   uploadGrantSecret?: string;
   /** Default expiry in seconds for upload grants and presigned URLs. */
@@ -374,6 +377,7 @@ export class StorageService {
   /** Narrow domain identity for consumers that atomically compose private metadata with Storage. */
   getTransactionDomain(): ReturnType<ReactiveDB['getTransactionDomain']> { return this.db.getTransactionDomain(); }
   private stmts!: ReturnType<typeof this.prepareStatements>;
+  readonly cloud?: CloudStorage;
   private readonly blobLifecycle: StorageBlobLifecycle;
   private readonly objectMutations: StorageObjectMutationStore;
   private readonly permissionService: StoragePermissionService;
@@ -483,6 +487,8 @@ export class StorageService {
     assertStorageAdapterSafety(adapter);
     this.stmts = this.prepareStatements();
     this.blobLifecycle = new StorageBlobLifecycle(db, adapter);
+    this.cloud = CloudStorage.open(db, options.cloud, adapter, this.blobLifecycle, options.tenancyMode ?? 'single');
+    this.blobLifecycle.cloud = this.cloud;
     this.privateObjects = new StoragePrivateObjects(db, adapter, this.blobLifecycle, this.uploadOperations, value => this.settleBlobPublication(value));
     this.objectMutations = new StorageObjectMutationStore(
       db,
@@ -933,6 +939,7 @@ export class StorageService {
       options.overwrite === true,
     );
 
+    const backend = this.cloud?.destination(driveId);
     const declaredBytes = uploadInputByteLength(data, options.contentLength);
     const capabilityMaxSize = options.maxSize === undefined
       ? undefined
@@ -964,14 +971,14 @@ export class StorageService {
     try {
       try {
         operationContext?.setProviderHandoffSafe(
-          this.adapter.writeShutdownSafety === 'durable-publication',
+          !backend && this.adapter.writeShutdownSafety === 'durable-publication',
         );
         try {
           staged = await runWithStorageUploadHeartbeat(
             reservation,
-            () => this.adapter.writeBlob(data, maxFileSize, {
-              signal: operationContext?.signal,
-            }),
+            () => backend
+              ? this.cloud!.objects.stage(driveId, backend, data, declaredBytes, operationContext?.signal)
+              : this.adapter.writeBlob(data, maxFileSize, { signal: operationContext?.signal }),
             30_000,
             operationContext?.signal,
           );
@@ -1010,7 +1017,7 @@ export class StorageService {
               // concurrent cleanup won and removed the bytes.
               let blobExists = false;
               try {
-                blobExists = await this.adapter.blobExists(staged!.checksum);
+                blobExists = !!backend || await this.adapter.blobExists(staged!.checksum);
               } catch (cause) {
                 throw normalizeStorageProviderWriteError(cause);
               }
@@ -1026,6 +1033,7 @@ export class StorageService {
                 driveId,
                 path: normalizedPath,
                 checksum: staged!.checksum,
+                cloudWrite: backend ? staged as CloudWrite : undefined,
                 size: staged!.size,
                 detectedMime,
                 userId,
@@ -1057,7 +1065,9 @@ export class StorageService {
         throw error;
       }
       if (!published) reservation?.release();
-      if (staged) {
+      if (staged && backend) {
+        this.cloud!.objects.discard((staged as CloudWrite).physicalId);
+      } else if (staged) {
         await this.blobLifecycle.cleanupUnreferenced(staged.checksum, staged.size);
         this.settleBlobPublication(staged);
       }
@@ -1119,18 +1129,13 @@ export class StorageService {
 
     let stream: ReadableStream<Uint8Array> | null;
     try {
-      stream = await this.adapter.readBlob(obj.checksum);
+      const remote = this.cloud?.objects.get(obj.object_id);
+      stream = remote ? await this.cloud!.objects.read(remote) : await this.adapter.readBlob(obj.checksum);
     } catch (cause) {
       throw normalizeStorageProviderReadError(cause);
     }
     if (!stream) return null;
-    authorizeReturn?.();
-    this.options.managedObjectPolicy?.assertObjectAccessCurrent(
-      driveId,
-      expectedManagedGeneration ?? managedAccess?.generation,
-    );
-
-    return { stream, info: toStorageFileInfo(obj) };
+    return this.authorizeStream(stream, obj, authorizeReturn, expectedManagedGeneration ?? managedAccess?.generation);
   }
 
   async downloadRange(
@@ -1154,18 +1159,30 @@ export class StorageService {
 
     let stream: ReadableStream<Uint8Array> | null;
     try {
-      stream = await this.adapter.readBlobRange(obj.checksum, start, end);
+      const remote = this.cloud?.objects.get(obj.object_id);
+      stream = remote ? await this.cloud!.objects.read(remote, { start, end })
+        : await this.adapter.readBlobRange(obj.checksum, start, end);
     } catch (cause) {
       throw normalizeStorageProviderReadError(cause);
     }
     if (!stream) return null;
-    authorizeReturn?.();
-    this.options.managedObjectPolicy?.assertObjectAccessCurrent(
-      driveId,
-      expectedManagedGeneration ?? managedAccess?.generation,
-    );
+    return this.authorizeStream(stream, obj, authorizeReturn, expectedManagedGeneration ?? managedAccess?.generation);
+  }
 
-    return { stream, info: toStorageFileInfo(obj) };
+  private authorizeStream(stream: ReadableStream<Uint8Array>, obj: ObjectRecord,
+    authorizeReturn?: () => void, generation?: number) {
+    try {
+      authorizeReturn?.();
+      this.options.managedObjectPolicy?.assertObjectAccessCurrent(obj.drive_id, generation);
+      const current = this.objectMutations.getByPath(obj.drive_id, obj.path);
+      if (current?.object_id !== obj.object_id || current.checksum !== obj.checksum || current.public !== obj.public) {
+        throw new StorageError(409, 'Storage object changed. Retry the download.');
+      }
+      return { stream, info: toStorageFileInfo(obj) };
+    } catch (error) {
+      void stream.cancel().catch(() => {});
+      throw error;
+    }
   }
 
   getFileInfo(driveId: string, path: string): FileInfo | null {
@@ -1635,6 +1652,7 @@ export class StorageService {
 
   private async performProviderStop(): Promise<void> {
     const failures: unknown[] = [];
+    try { await this.cloud?.stop(); } catch (error) { failures.push(error); }
     try { await this.blobLifecycle.stop(); } catch (error) { failures.push(error); }
     try { await this.adapter.stop?.(); } catch (error) { failures.push(error); }
     if (failures.length > 0) throw failures[0];

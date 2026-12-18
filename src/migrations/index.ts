@@ -64,6 +64,7 @@ import { migration as m050 } from './definitions/050_messaging_attachment_leases
 import { migration as m051 } from './definitions/051_notification_effect_receipts';
 import { migration as m052 } from './definitions/052_native_refresh_recovery';
 import { migration as m053 } from './definitions/053_web_refresh_recovery';
+import { migration as m055 } from './definitions/055_storage_cloud';
 import { migration as m054 } from './definitions/054_native_pending_refresh';
 
 export {
@@ -165,4 +166,5 @@ export const migrations: Migration[] = [
   m052,
   m053,
   m054,
+  m055,
 ];

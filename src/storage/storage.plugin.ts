@@ -77,7 +77,8 @@ import {
   storageContentTypeMatches,
   storageContentTypeMatchesAny,
 } from './storage-capability-http';
-import { parseStorageMetadataInput } from './storage-input';
+import { readAuthBearerToken } from '../auth/auth-bearer-token';
+import { normalizeStoragePath, parseStorageMetadataInput } from './storage-input';
 import { parseStorageHttpByteRange } from './storage-http-range';
 import {
   readStorageGrantType,
@@ -309,7 +310,9 @@ export function createStoragePlugin(config: StoragePluginConfig) {
         config.db,
         config.signingSecret,
       );
+      if (config.cloud && !studioConfig.enabled) throw new Error('Cloud storage requires Storage Studio.');
       created = new StorageService(config.db, adapter, {
+        cloud: config.cloud,
         uploadGrantSecret: signingSecret,
         defaultPresignedTTL: defaultTTL,
         isPolicyTrustedProperty,
@@ -321,6 +324,7 @@ export function createStoragePlugin(config: StoragePluginConfig) {
         managedObjectPolicy: ingressPolicy ?? undefined,
         aclAudit: getAuditService(),
       });
+      if (!studioConfig.publicAccess.allowPublicObjects) created.cloud?.withdrawPublic();
       createdStudio = studioConfig.enabled
         ? new StorageStudioService({
             db: config.db,
@@ -618,6 +622,68 @@ export function createStoragePlugin(config: StoragePluginConfig) {
       },
       { params: t.Object({ driveId: t.String() }) }
     )
+
+    .post('/edge/authorize', ({ request, body, set }) => {
+      set.headers['cache-control'] = 'private, no-store';
+      const file = requireStorage().cloud?.links.authorize(body.url, request.headers.get('x-zero-edge-secret') ?? '');
+      if (!file) { set.status = 403; return { error: 'Access denied.' }; }
+      return file;
+    }, { body: t.Object({
+      url: t.String({ maxLength: 8192 }), method: t.Union([t.Literal('GET'), t.Literal('HEAD')]),
+    }) })
+
+    .post('/drives/:driveId/delivery', async ({ params, body, access, request, set }) => {
+      set.headers['cache-control'] = 'private, no-store';
+      const auth = access.requireUser();
+      const scope = requestScope(access);
+      const svc = requireStorage();
+      const driveId = params.driveId;
+      const path = normalizeStoragePath(body.path);
+      const drive = svc.getDriveForScope(driveId, scope);
+      if (!drive) throw new StorageError(404, 'Drive not found.');
+      const level = body.action === 'publish' || body.action === 'withdraw' ? 'admin' : 'read';
+      requireDriveAccess(svc, driveId, auth, scope, access, level, path);
+      const fence = createAccessCommitFence(svc, auth, scope, access, [{ driveId, level, path }]);
+      const check = () => {
+        fence();
+        const file = svc.getFileInfo(driveId, path);
+        if (!file || file.type !== 'file' || file.id !== body.objectId || file.checksum !== body.checksum) {
+          throw new StorageError(409, 'Select the current file version.');
+        }
+        if (body.action === 'publish') studioIngressPolicy?.assertObjectVisibilityAllowed(driveId, true);
+        return file;
+      };
+      check();
+      if (!svc.cloud) {
+        if (level === 'admin') throw new StorageError(403, 'Public delivery is disabled.');
+        return { kind: 'zero' };
+      }
+      // A bearer timestamp can only shorten the server ceiling. Authority comes from the live fence.
+      const delivery = svc.cloud.placement(driveId)?.delivery;
+      let expiresAt: number | undefined;
+      if (body.action === 'resolve' && (delivery === 'worker' || delivery === 'cloudfront')) {
+        const bearer = readAuthBearerToken(request);
+        try {
+          if (!bearer || auth.credentialKind === 'api-key') throw new Error();
+          const payload = JSON.parse(Buffer.from(bearer.split('.')[1], 'base64url').toString());
+          if (!Number.isSafeInteger(payload.exp)) throw new Error();
+          expiresAt = Math.min(payload.exp * 1000, Date.now() + studioConfig.maxCapabilityTTL * 1000);
+        } catch { throw new StorageError(403, 'A live access token is required for CDN delivery.'); }
+      }
+      try {
+        return await svc.cloud.links.request(driveId, body, {
+          actor: auth.userId, admin: resolveDriveAccess(svc, drive, auth, scope, access, path).canAdmin,
+          allowPublic: studioConfig.publicAccess.allowPublicObjects, check, expiresAt,
+        });
+      } finally {
+        if (level === 'admin') svc.cloud.wake();
+      }
+    }, { params: t.Object({ driveId: t.String() }), body: t.Object({
+      path: t.String({ maxLength: 1024 }), objectId: t.String({ maxLength: 200 }),
+      checksum: t.String({ pattern: '^[a-f0-9]{64}$' }),
+      action: t.Union([t.Literal('inspect'), t.Literal('resolve'), t.Literal('publish'), t.Literal('withdraw')]),
+      operationId: t.Optional(t.String({ maxLength: 128 })),
+    }) })
 
     // ─── Upload ────────────────────────────────────────
 

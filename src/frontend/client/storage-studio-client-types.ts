@@ -7,6 +7,8 @@
  */
 
 import type {
+  StorageDeliveryRequest,
+  StorageDeliveryResult,
   StorageStudioCapabilities,
   StorageStudioDrive,
   StorageStudioDriveListRequest,
@@ -15,12 +17,15 @@ import type {
   StorageStudioLifecycleRequest,
   StorageStudioJobPage,
   StorageStudioMutationReceipt,
+  StorageStudioPlacement,
   StorageStudioProvisionRequest,
 } from '../../storage/storage-studio-contracts';
 
 export interface StorageStudioRequestOptions {
   readonly signal?: AbortSignal;
 }
+
+type DeliveryTarget = Pick<StorageDeliveryRequest, 'path' | 'objectId' | 'checksum'>;
 
 export interface StorageStudioMutationOptions extends StorageStudioRequestOptions {
   /** Reuse this value when retrying a mutation whose outcome is unknown. */
@@ -55,6 +60,16 @@ export interface StorageStudioSdkSurface {
     owner?: 'organization' | 'personal',
     options?: StorageStudioRequestOptions,
   ): Promise<StorageStudioDrive>;
+  /** Query the current publication and eligible actions without minting a link. */
+  inspectDelivery(driveId: string, file: DeliveryTarget, options?: StorageStudioRequestOptions): Promise<StorageDeliveryResult>;
+  /** Supply placement from this drive's current catalog entry to skip a metadata read. */
+  resolveDelivery(
+    driveId: string,
+    file: DeliveryTarget,
+    options?: StorageStudioRequestOptions & { readonly placement?: StorageStudioPlacement },
+  ): Promise<StorageDeliveryResult>;
+  publishDelivery(driveId: string, file: DeliveryTarget, options?: StorageStudioMutationOptions): Promise<StorageDeliveryResult>;
+  withdrawDelivery(driveId: string, file: DeliveryTarget, options?: StorageStudioMutationOptions): Promise<StorageDeliveryResult>;
   listDriveJobs(
     driveId: string,
     request?: { readonly cursor?: string; readonly limit?: number },

@@ -1,6 +1,7 @@
 /** Real-browser coverage for Storage Studio editing and responsive selection. */
 
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { Browser, Page } from 'playwright';
@@ -23,6 +24,10 @@ declare global {
       provisions: () => { name: string; owner: string; key: string }[];
       deletions: () => number;
       openExtra: () => void;
+      showDelivery: (kind: 'worker' | 'public' | null) => void;
+      completeLink: () => void;
+      deliveryCalls: () => string[];
+      copied: () => number;
     };
     __storagePermissionHarness: {
       write(kind:'grant'|'revoke',target:string):Promise<void>;
@@ -48,7 +53,8 @@ beforeAll(async () => {
   if (!playwrightTestBrowserAvailable) throw new Error('Storage UI acceptance requires the existing Chromium fixture browser.');
   browserLease = await acquirePlaywrightTestBrowser();
   browser = browserLease.browser;
-  const scratchRoot = '/Volumes/code-bank/tmp/scratch/zero-platform';
+  const scratchRoot = process.platform === 'darwin'
+    ? '/Volumes/code-bank/tmp/scratch/zero-platform' : process.env.ZERO_TEST_SCRATCH_ROOT ?? tmpdir();
   await mkdir(scratchRoot, { recursive: true });
   buildDir = await mkdtemp(join(scratchRoot, 'storage-studio-browser-'));
   const entrypoint = join(buildDir, 'entry.tsx');
@@ -99,7 +105,8 @@ beforeAll(async () => {
   stylesheetPath = join(buildDir, 'fixture.css');
   await Bun.write(stylesheetPath, await Bun.file(styled).text() + '\n'
     + (await Bun.file(join(buildDir, 'bundle.css')).exists() ? await Bun.file(join(buildDir, 'bundle.css')).text() : ''));
-  const artifactRoot = '/Volumes/code-bank/artifacts/zero-platform/diagnostics/storage-studio-permissions';
+  const artifactRoot = process.platform === 'darwin'
+    ? '/Volumes/code-bank/artifacts/zero-platform/diagnostics/storage-studio-permissions' : buildDir;
   await mkdir(artifactRoot, { recursive: true }); evidenceDir = await mkdtemp(join(artifactRoot, 'acceptance-'));
 }, TEST_TIMEOUT);
 
@@ -107,11 +114,58 @@ afterAll(async () => {
   try {
     if (buildDir) await rm(buildDir, { recursive: true, force: true });
   } finally {
-    browserLease?.release();
+    if (process.platform === 'darwin') browserLease?.release();
+    else await browserLease?.releaseAndWait();
   }
 }, TEST_TIMEOUT);
 
 describe('StorageStudioWorkspace browser contract', () => {
+  browserTest('requires a confirmed public release before copying and supports withdrawal', async () => {
+    const page = await openHarness(true);
+    try {
+      await page.setViewportSize({ width: 375, height: 780 });
+      await page.evaluate(() => window.__storageStudioHarness.showDelivery('public'));
+      const button = (name: string) => page.getByRole('button', { name, exact: true });
+      const confirm = async (name: string) => {
+        await button(name).click();
+        const dialog = page.getByRole('alertdialog');
+        await dialog.getByRole('button', { name, exact: true }).focus();
+        await page.keyboard.down('Space');
+        try { await dialog.waitFor({ state: 'detached' }); }
+        finally { await page.keyboard.up('Space'); }
+      };
+      await button('Publish').waitFor();
+      expect(await button('Copy published URL').count()).toBe(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await confirm('Publish');
+      await button('Copy published URL').click();
+      await page.getByText('Published URL copied.').waitFor();
+      expect(await page.evaluate(() => window.__storageStudioHarness.copied())).toBe(1);
+      await confirm('Withdraw');
+      await button('Publish').waitFor();
+      expect(await page.evaluate(() => window.__storageStudioHarness.deliveryCalls()))
+        .toEqual(['inspect', 'publish', 'resolve', 'withdraw']);
+    } finally { await page.close(); }
+  }, TEST_TIMEOUT);
+
+  browserTest('does not leak a pending temporary link after the file is deselected', async () => {
+    const page = await openHarness();
+    try {
+      await page.evaluate(() => window.__storageStudioHarness.showDelivery('worker'));
+      const copy = page.getByRole('button', { name: 'Copy temporary link' });
+      await copy.click();
+      await page.evaluate(() => window.__storageStudioHarness.showDelivery(null));
+      await copy.waitFor({ state: 'detached' });
+      await page.evaluate(() => window.__storageStudioHarness.completeLink());
+      await page.evaluate(() => window.__storageStudioHarness.showDelivery('worker'));
+      await copy.click();
+      await page.evaluate(() => window.__storageStudioHarness.completeLink());
+      await page.getByText(/Link copied. Expires at/).waitFor();
+      expect(await page.evaluate(() => window.__storageStudioHarness.copied())).toBe(1);
+      expect(await page.locator('#root').innerHTML()).not.toContain('synthetic-ticket-value');
+    } finally { await page.close(); }
+  }, TEST_TIMEOUT);
+
   for (const hosted of [false, true]) browserTest(`native provisioning uses one ${hosted ? 'inherited' : 'fallback'} modal scene and scoped labels across stacked forms`, async () => {
     const page = await openHarness(hosted);
     try {
@@ -389,6 +443,8 @@ function fixtureSource(componentPath: string): string {
 import * as React from ${JSON.stringify(Bun.resolveSync('react', import.meta.dir))};
 import { createRoot } from ${JSON.stringify(Bun.resolveSync('react-dom/client', import.meta.dir))};
 import { StorageStudioWorkspace } from ${JSON.stringify(componentPath)};
+import { StorageStudioFileSharing } from ${JSON.stringify(join(import.meta.dir, 'storage-studio-file-inspector.tsx'))};
+import { createStorageStudioSdkSurface } from ${JSON.stringify(join(import.meta.dir, '../../frontend/client/storage-studio-client.ts'))};
 import { useStorageStudioOperations } from ${JSON.stringify(join(import.meta.dir, 'use-storage-studio-operations.tsx'))};
 import { openStorageStudioProvisionDialog } from ${JSON.stringify(join(import.meta.dir, 'storage-studio-provision-dialog.tsx'))};
 import { ModalManager } from ${JSON.stringify(join(import.meta.dir, '../../modals/index.ts'))};
@@ -407,7 +463,29 @@ let permissionTarget='drive-1',permissionAdmin=true,permissionVisible=true;
 let grantSequence=0,permissionRefreshes=0,permissionChanges=0;
 const permissionWrites=[],permissionEvents=[];
 const provisionDrafts=[]; let deletionCount=0;
+const deliveryCalls=[];
+let deliveryMode = null, published = false, completeLink = null, copies = 0;
+const origin = 'https://media.example.invalid';
+const delivery = createStorageStudioSdkSurface(async (path, init) => {
+  const { action, objectId, checksum } = init.body;
+  if (path !== '/storage/drives/drive-1/delivery' || objectId !== 'file-1' || checksum !== 'v1') throw new Error('Wrong revision');
+  deliveryCalls.push(action);
+  if (action === 'resolve') {
+    if (deliveryMode === 'worker') return new Promise(resolve => {
+      completeLink = () => resolve({kind:'worker', url:origin + '/assets?ticket=synthetic-ticket-value',expiresAt:Date.now()+60000});
+    });
+    return {kind:'public', state:'published', url:origin + '/image.png'};
+  }
+  if (action === 'publish') published = true;
+  if (action === 'withdraw') published = false;
+  return {kind:'public', state:published?'published':'unpublished',canPublish:!published,canWithdraw:published};
+});
+Object.defineProperty(navigator, 'clipboard', {value:{
+  async writeText(url) { if (url.startsWith(origin + '/')) copies++; },
+  async write(items) { const text = await (await items[0].getType('text/plain')).text(); await this.writeText(text); },
+}});
 const surface={
+  ...delivery,
   async provisionDrive(request){provisionDrafts.push({name:request.name,owner:request.owner,key:request.key});return {value:drive(),replayed:false}},
   async changeDriveLifecycle(){deletionCount+=1;return {value:drive(),replayed:false}},
 };
@@ -465,6 +543,14 @@ function StorageFixture({controller}) {
     ready:true,stable:true,phase:'idle',dataRevision:0},capabilities:capabilities(),selectedDriveId:selected,currentPath:null,
     upsertDrive(){},refreshCatalog(){},refreshFolder(){},refreshSelectedAccess(){},refreshJobs(){},clearSelectedFile(){},updateSelectedFile(){},
     selectDrive:controller.selectDrive,showDriveCatalog:controller.showDriveCatalog});
+  if (deliveryMode) {
+    const file = { driveId:'drive-1', id:'file-1', name:'image.png', path:'/image.png', type:'file',
+      mimeType:'image/png', isPublic:true, checksum:'v1', updatedAt:createdAt };
+    controller.selectedDrive.placement = {backend:'r2', delivery:deliveryMode, origin};
+    controller.capabilities.policy.allowPublicObjects = true;
+    return React.createElement(StorageStudioFileSharing, {file, controller:{ ...controller, selectedFile:file,
+      selectedFileAccess:controller.selectedDrive.drive.access, operations:native.operations }});
+  }
   return React.createElement(React.Fragment,null,React.createElement(StorageStudioWorkspace, { controller:{...controller,busy:native.busy,
     error:native.error?.message??null,operations:{...native.operations,renameDrive:controller.operations.renameDrive}},
     inspectorSlots:{driveAccess:()=>React.createElement('div',{'data-testid':'grant-context','data-target':permissionTarget,
@@ -504,6 +590,10 @@ window.__storagePermissionHarness={
 };
 
 window.__storageStudioHarness = {
+  showDelivery(kind) { deliveryMode = kind; selected = kind ? 'drive-1' : null; render(); },
+  completeLink() { completeLink?.(); completeLink = null; },
+  deliveryCalls() { return deliveryCalls; },
+  copied() { return copies; },
   resolve() { pending?.(); pending = null; },
   remote(name) { driveName = name; revision += 1; render(); },
   clearSelection() { selected = null; render(); },

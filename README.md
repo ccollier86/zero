@@ -283,6 +283,9 @@ apps. Start with the
 - [Storage Studio](./docs/storage-studio.md): opt-in managed-drive ownership,
   Guardian permissions, configuration, lifecycle, quotas, jobs, browser and
   scoped-server APIs, adaptive UI, routes, and upgrade behavior.
+- [Drive placement](./docs-next/backend/storage/cloud-drives.md) covers local
+  disk, Cloudflare R2 and Amazon S3. Add [Cloudflare or CloudFront delivery](./docs-next/backend/storage/cloud-delivery.md)
+  independently.
 - [Storage Studio And Vector Studio Roadmap](./docs/control-plane-roadmap.md):
   shipped Storage Studio context plus future Vector Studio direction.
 - [Auth System](./docs/auth/README.md): canonical auth index for installation

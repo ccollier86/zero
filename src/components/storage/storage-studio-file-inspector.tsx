@@ -14,6 +14,7 @@ import { Button } from '../ui/button';
 import type { FileInfo } from '../../storage/types';
 import { formatStorageBytes } from './storage-format';
 import { StorageFilePreview } from './storage-file-preview';
+import { StorageFileDelivery } from './storage-studio-delivery';
 import type {
   StorageManagementController,
   StorageStudioInspectorSlots,
@@ -207,6 +208,7 @@ export function StorageStudioFileSharing({
             )}
           </div>
         </StorageInspectorSection>
+      <StorageFileDelivery controller={controller} file={file} />
       <StorageInspectorSection title="Temporary link" description="Short-lived links do not change durable object visibility.">
         <div className="flex items-start gap-3 rounded-lg border border-border/80 bg-muted/20 p-3">
           <KeyRound className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />

@@ -13,6 +13,7 @@ import { Badge } from '../ui/badge';
 import { Progress } from '../ui/progress';
 import type { StorageStudioDrive } from '../../storage/storage-studio-contracts';
 import { formatStorageBytes } from './storage-format';
+import { StorageDrivePlacement } from './storage-studio-delivery';
 import type {
   StorageManagementController,
   StorageStudioInspectorSlots,
@@ -51,7 +52,8 @@ export function StorageStudioDriveInspector({
       <StorageInspectorTabs labels={['overview', 'access', 'settings', 'usage', 'jobs']} />
       <div className="min-h-0 flex-1 overflow-auto">
         <TabsContents mode="layout" className="min-h-full">
-          <TabsContent value="overview" className="p-4">
+          <TabsContent value="overview" className="space-y-5 p-4">
+            {drive.placement && <StorageDrivePlacement placement={drive.placement} />}
             <DriveOverview drive={drive} />
           </TabsContent>
           <TabsContent value="access" className="p-4">

@@ -13,13 +13,25 @@ import {
   type PlatformDoctorFindingSink,
 } from './platform-doctor-contracts';
 
-/** Validate production key durability and operator-provided HMAC strength. */
+/** Check delivery policy in all environments and key durability in production. */
 export function checkStorage(
   resolved: ResolvedConfig,
   findings: PlatformDoctorFindingSink,
   env: Record<string, string | undefined>,
 ): void {
-  if (resolved.auth === false || !isProduction(env)) return;
+  if (resolved.auth === false) return;
+  if (!resolved.storage.studio.publicAccess.allowPublicObjects
+    && resolved.storage.cloud?.rules.some(rule => rule.delivery?.type === 'public')) {
+    addFinding(findings, {
+      severity: 'warning',
+      code: 'storage.cloud.public_access_disabled',
+      path: 'storage.studio.publicAccess.allowPublicObjects',
+      message: 'Public CDN delivery is configured while Storage Studio blocks new public releases.',
+      hint: 'Keep the release destination configured until existing releases have been withdrawn. Enable allowPublicObjects only if public image publishing is intended.',
+      docs: './docs-next/backend/storage/cloud-delivery.md',
+    });
+  }
+  if (!isProduction(env)) return;
 
   const signingSecret = resolved.storage.signingSecret;
   if (signingSecret && !isStrongStorageCapabilitySigningSecret(signingSecret)) {

@@ -167,8 +167,11 @@ export class StorageObjectTreeMutationStore {
                 'STORAGE_QUOTA_EXCEEDED',
               );
             }
-            const blob = this.blobs.getRecord(source.checksum);
-            if (!blob || blob.ref_count < 1) throw invalidReferenceState();
+            const remote = this.blobs.cloud?.objects.get(source.object_id);
+            if (!remote) {
+              const blob = this.blobs.getRecord(source.checksum);
+              if (!blob || blob.ref_count < 1) throw invalidReferenceState();
+            }
 
             this.assertPathCapacity(driveId, to, true);
             const parentId = this.ensureParentFolders(
@@ -177,7 +180,7 @@ export class StorageObjectTreeMutationStore {
               source.created_by,
               source.tenant_id,
             );
-            this.blobs.incrementInTransaction(source.checksum, source.size_bytes);
+            if (!remote) this.blobs.incrementInTransaction(source.checksum, source.size_bytes);
             const now = Date.now();
             const copy: ObjectRecord = {
               object_id: `obj_${crypto.randomUUID()}`,
@@ -197,6 +200,8 @@ export class StorageObjectTreeMutationStore {
               updated_at: now,
             };
             this.db.insert('storage_objects', copy as unknown as Row);
+            if (remote) this.blobs.cloud!.link(copy.object_id, remote.id);
+            this.blobs.cloud?.copied(driveId, remote?.backend);
             return toStorageFileInfo(copy);
           }),
         );
@@ -221,7 +226,7 @@ export class StorageObjectTreeMutationStore {
           : [];
         for (const candidate of [...descendants, object]) {
           if (candidate.type === 'file' && candidate.checksum) {
-            this.blobs.decrementInTransaction(candidate.checksum);
+            this.blobs.releaseObject(candidate);
           }
           this.stmts.deletePermissionsByObject.run(candidate.object_id);
         }

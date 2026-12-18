@@ -296,3 +296,104 @@ describe('Storage Studio browser transport', () => {
     );
   });
 });
+
+describe('Storage Studio file delivery', () => {
+  const file = { path: '/image.png', objectId: 'obj_alpha', checksum: 'a'.repeat(64) };
+  const origin = 'https://media.example.invalid';
+  const placement = { backend: 'r2', delivery: 'worker', origin, maxTtlSeconds: 60 } as const;
+  const link = { kind: 'worker', url: origin + '/image?ticket=synthetic', expiresAt: Date.now() + 60_000 } as const;
+
+  test('projects only display-safe placement and checks the catalog origin before returning a grant', async () => {
+    const calls: Array<{ path: string; init?: FetchInit }> = [];
+    const studio = createStorageStudioSdkSurface(async (path, init) => {
+      calls.push({ path, init });
+      return (init?.method === 'GET'
+        ? { ...drive, placement: { ...placement, migratingTo: 's3', secret: 'omit' } }
+        : { ...link, bucket: 'omit' }) as never;
+    });
+    const catalog = await studio.getDrive('drv_alpha');
+    expect(catalog.placement).toEqual({ ...placement, migratingTo: 's3' });
+    expect(Object.isFrozen(catalog.placement)).toBe(true);
+    const signal = new AbortController().signal;
+    expect(await studio.resolveDelivery('drv_alpha', file, { signal })).toEqual(link);
+    expect(calls[2]).toEqual({
+      path: '/storage/drives/drv_alpha/delivery',
+      init: { method: 'POST', signal, body: { ...file, action: 'resolve' } },
+    });
+    expect(await studio.resolveDelivery('drv_alpha', file, { placement })).toEqual(link);
+    expect(calls).toHaveLength(4);
+  });
+
+  test('keeps the normal download path on local, Zero-only and older servers', async () => {
+    let calls = 0;
+    const studio = createStorageStudioSdkSurface(async () => { calls++; return drive as never; });
+    expect(await studio.resolveDelivery('drv_alpha', file)).toEqual({ kind: 'zero' });
+    expect(await studio.resolveDelivery('drv_alpha', file, {
+      placement: { backend: 's3', delivery: 'zero' },
+    })).toEqual({ kind: 'zero' });
+    expect(calls).toBe(1);
+  });
+
+  test('accepts signed CloudFront links on the configured distribution and rejects missing signatures', async () => {
+    const profile = { backend: 's3', delivery: 'cloudfront', origin } as const;
+    const url = origin + '/media/image?Policy=example&Signature=synthetic~_&Key-Pair-Id=id&Hash-Algorithm=SHA256';
+    const resolve = (url: string) => createStorageStudioSdkSurface(async () => ({
+      kind: 'cloudfront', url, expiresAt: Date.now() + 60_000,
+    }) as never).resolveDelivery('drv_alpha', file, { placement: profile });
+    expect((await resolve(url)).url).toBe(url);
+    await expect(resolve(origin + '/media/image')).rejects.toThrow('Invalid Storage Studio delivery response.');
+  });
+
+  test('refuses credentials, unsupported origins, mismatched delivery modes and expired grants without echoing URLs', async () => {
+    for (const change of [
+      { url: 'javascript:alert(1)' }, { url: '//media.example.invalid/file' },
+      { url: 'https://user@media.example.invalid/file' }, { url: 'https://media.example.invalid.evil.invalid/file' },
+      { url: 'http://media.example.invalid/file' }, { url: origin + '/image#secret' },
+      { url: 'https://[invalid?ticket=synthetic' }, { kind: 'cloudfront' }, { kind: 'public' },
+      { expiresAt: Date.now() - 1 }, { expiresAt: undefined },
+    ]) {
+      const studio = createStorageStudioSdkSurface(async () => ({ ...link, ...change }) as never);
+      const result = await studio.resolveDelivery('drv_alpha', file, { placement }).catch((error) => error);
+      expect(result).toBeInstanceOf(TypeError);
+      expect(result.message).not.toContain('synthetic');
+    }
+    const studio = createStorageStudioSdkSurface(async () => ({ ...drive, placement: {
+      ...placement, origin: origin + '/bucket/path',
+    } }) as never);
+    await expect(studio.getDrive('drv_alpha')).rejects.toThrow('Invalid Storage Studio placement response.');
+  });
+
+  test('passes the exact revision and stable mutation IDs and projects no URLs from inspection or mutations', async () => {
+    const requests: unknown[] = [];
+    const studio = createStorageStudioSdkSurface(async (_path, init) => {
+      requests.push(init?.body);
+      return { kind: 'public', state: 'published', canWithdraw: true, url: origin + '/release.png' } as never;
+    });
+    const inspected = await studio.inspectDelivery('drv_alpha', file);
+    expect(inspected).toEqual({ kind: 'public', state: 'published', canWithdraw: true });
+    expect(await studio.publishDelivery('drv_alpha', file, { operationId: 'publish-one' })).toEqual(inspected);
+    expect(await studio.withdrawDelivery('drv_alpha', file, { operationId: 'withdraw-one' })).toEqual(inspected);
+    expect(requests).toEqual([
+      { ...file, action: 'inspect' },
+      { ...file, action: 'publish', operationId: 'publish-one' },
+      { ...file, action: 'withdraw', operationId: 'withdraw-one' },
+    ]);
+    expect((await studio.resolveDelivery('drv_alpha', file, {
+      placement: { backend: 's3', delivery: 'public', origin },
+    })).url).toBe(origin + '/release.png');
+  });
+
+  test('invalidates in-flight links and preserves the mutation key on scope changes', async () => {
+    const studio = createStorageStudioSdkSurface(async (_path, init) => (
+      (init?.body as { action: string }).action === 'resolve' ? link : { kind: 'public', state: 'published' }
+    ) as never);
+    studio.setScope('tenant:alpha');
+    const pending = studio.resolveDelivery('drv_alpha', file, { placement });
+    const publishing = studio.publishDelivery('drv_alpha', file, { operationId: 'retry-this-key' }).catch((error) => error);
+    studio.setScope('tenant:beta');
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(await publishing).toMatchObject({
+      operationId: 'retry-this-key', outcome: 'unknown', requiresSameIdempotencyKey: true,
+    });
+  });
+});

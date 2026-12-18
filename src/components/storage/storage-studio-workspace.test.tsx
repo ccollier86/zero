@@ -451,3 +451,69 @@ function fileFixture(): FileInfo {
     updatedAt: timestamp,
   };
 }
+
+describe('Storage Studio drive placement and delivery', () => {
+  const origin = 'https://edge.example.invalid';
+  const drive: StorageStudioDrive = {
+    ...driveFixture(),
+    placement: { backend: 's3', delivery: 'cloudfront', origin, maxTtlSeconds: 60, migratingTo: 'r2' },
+  };
+  const file = fileFixture();
+  const controller = controllerFixture({
+    selectedDrive: drive,
+    drives: [drive],
+    files: [file],
+    selectedFile: file,
+    selectedFileAccess: drive.drive.access,
+    operations: {
+      share: () => undefined,
+      delivery: async () => { throw new Error('Rendering must never mint a link'); },
+    },
+  });
+
+  test('shows configured storage, migration destination and expiry policy only on supported drives', () => {
+    const markup = renderToStaticMarkup(<StorageStudioWorkspace controller={{
+      ...controller, selectedFile: null, selectedFileAccess: null,
+    }} />);
+    expect(markup).toContain('Amazon S3');
+    expect(markup).toContain('Amazon CloudFront');
+    expect(markup).toContain('Moving to');
+    expect(markup).toContain('Cloudflare R2');
+    expect(markup).toContain('Valid until expiry');
+    expect(markup).toContain('Up to 60 seconds');
+    expect(renderToStaticMarkup(<StorageStudioWorkspace controller={controllerFixture()} />))
+      .not.toContain('Storage and delivery');
+  });
+
+  test('separates private CDN access from standard sharing and only exposes eligible file actions', () => {
+    const sharing = (overrides: Partial<StorageManagementController>, target: FileInfo = file) =>
+      renderToStaticMarkup(<StorageStudioFileSharing controller={{ ...controller, ...overrides }} file={target} />);
+    const markup = sharing({});
+    expect(markup).toContain('Copy temporary link');
+    expect(markup).toContain('even after access changes');
+    expect(markup).toContain('Presigned download');
+    expect(markup).not.toContain('Copy published URL');
+    expect(sharing({ selectedFileAccess: null })).not.toContain('Copy temporary link');
+    expect(sharing({ selectedFileAccess: { ...drive.drive.access, canRead: false } })).not.toContain('Copy temporary link');
+    expect(sharing({ selectedDrive: driveFixture() })).not.toContain('Copy temporary link');
+    expect(sharing({ operations: {} })).not.toContain('Copy temporary link');
+    expect(sharing({}, { ...file, type: 'folder' })).not.toContain('Copy temporary link');
+    expect(sharing({}, { ...file, driveId: 'other' })).not.toContain('Copy temporary link');
+    expect(sharing({}, { ...file, checksum: null })).not.toContain('Copy temporary link');
+  });
+
+  test('explains Worker checks and gates release controls on server inspection', () => {
+    const sharing = (delivery: 'worker' | 'public') => renderToStaticMarkup(
+      <StorageStudioFileSharing controller={{
+        ...controller, selectedDrive: { ...drive, placement: { backend: 'r2', delivery, origin } },
+      }} file={file} />,
+    );
+    expect(sharing('worker')).toContain('Access is checked on every request.');
+    const markup = sharing('public');
+    expect(markup).toContain('Cached copies can outlive withdrawal.');
+    expect(markup).not.toContain('Copy temporary link');
+    expect(markup).not.toContain('Copy published URL');
+    expect(markup).not.toContain('>Publish<');
+    expect(markup).not.toContain('>Withdraw<');
+  });
+});

@@ -43,7 +43,7 @@ export class StorageStudioStore {
   private readonly profiles: StorageStudioProfileStore;
   private readonly operations: StorageStudioOperationStore;
 
-  constructor(db: ReactiveDB) {
+  constructor(db: ReactiveDB, private readonly onProfileChange?: () => void) {
     this.profiles = new StorageStudioProfileStore(db);
     this.operations = new StorageStudioOperationStore(db);
   }
@@ -84,13 +84,16 @@ export class StorageStudioStore {
 
   updateProfile(profile: StorageStudioDriveProfile): void {
     this.profiles.update(profile);
+    this.onProfileChange?.();
   }
 
   updateProfileAtRevision(
     profile: StorageStudioDriveProfile,
     expectedRevision: number,
   ): boolean {
-    return this.profiles.updateAtRevision(profile, expectedRevision);
+    const changed = this.profiles.updateAtRevision(profile, expectedRevision);
+    if (changed) this.onProfileChange?.();
+    return changed;
   }
 
   getOperation(

@@ -8,7 +8,7 @@ visibility: internal
 system: cross-system
 feature: upgrade
 maturity: supported
-applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1", "2.17.0", "2.18.0"]
+applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1", "2.17.0", "2.18.0", "2.19.0"]
 modes: [single, multi, simple-RBAC, advanced-RBAC, single-topology, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -26,6 +26,26 @@ reviewed_against:
 An installed package update and an application migration are different
 operations. The normal updater does not rewrite app source, move data, change
 secrets or migrate tenants.
+
+## Zero 2.19.0 cloud storage
+
+1. Save and test a consistent backup of SYSTEM and file bytes. Verify
+   `zero-release --status` and run `zero-update . --dry-run` before
+   `zero-update . --check`. Check the installed archive SHA-256 and source
+   commit. Apply additive SYSTEM migration 055 with the updated server.
+   Older migration registries reject 055. Keep the prior backup for recovery.
+2. Leave `storage.cloud` unset for an unchanged local installation. No
+   credentials or drive moves are needed. Check uploads, range downloads,
+   permissions, quotas and deletes before adding any provider.
+3. To opt in, follow [the drive guide](../backend/storage/cloud-drives.md).
+   Stop older writers and use the same server settings for the entire
+   deployment. Perform the first trial on an empty drive. Moving existing
+   files requires explicit consent. Keep source credentials through cleanup.
+4. Upgrade browser assets after the server. Configure [edge delivery](../backend/storage/cloud-delivery.md)
+   separately. Restrict original buckets and test with synthetic files and
+   two accounts. Withdraw public releases before removing delivery settings.
+   Reverse a completed move using the same version's migration support.
+   A package downgrade alone cannot recover remote objects.
 
 ## Zero 2.18.0 floating chat
 

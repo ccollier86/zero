@@ -2,6 +2,17 @@
 
 All notable Zero Platform changes are tracked here.
 
+## 2.19.0 - 2026-12-18
+
+- Choose [local disk, Cloudflare R2 or Amazon S3](docs-next/backend/storage/cloud-drives.md)
+  per managed application or organization drive. Existing drives stay local
+  until explicitly moved. Retain the Storage API, access checks and quotas.
+- Add optional [CDN delivery](docs-next/backend/storage/cloud-delivery.md)
+  with Cloudflare Worker authorization, signed CloudFront URLs and explicit
+  public image release and withdrawal. Show placement and delivery actions in Studio.
+- Follow [the upgrade guide](docs-next/guides/upgrade.md#zero-2190-cloud-storage)
+  for SYSTEM migration 055 and resumable moves. Provider tests use local fixtures.
+
 ## 2.18.0 - 2026-12-18
 
 - Add an opt-in [floating inbox](docs-next/frontend/messaging/workspace.md#floating-chat)

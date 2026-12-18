@@ -1,6 +1,6 @@
 {
   "name": "@zero/framework",
-  "version": "2.18.0",
+  "version": "2.19.0",
   "description": "Bun/Elysia full-stack app framework with Guardian auth, ReactiveDB Fabric, Torrent workflow orchestration, reactive data, and reusable React UI.",
   "type": "module",
   "engines": {
@@ -435,6 +435,10 @@
       "types": "./src/scheduler/index.ts",
       "import": "./src/scheduler/index.ts"
     },
+    "./storage/worker": {
+      "types": "./src/storage/cloud-delivery-worker.ts",
+      "import": "./src/storage/cloud-delivery-worker.ts"
+    },
     "./storage": {
       "types": "./src/storage/index.ts",
       "import": "./src/storage/index.ts"
@@ -833,7 +837,7 @@
     "@tailwindcss/oxide": "4.3.3",
     "@tailwindcss/vite": "^4.3.3",
     "@tanstack/react-table": "^8.21.3",
-    "@tanstack/react-virtual": "^3",
+    "@tanstack/react-virtual": "3.14.13",
     "@tiptap/core": "3.32.0",
     "@tiptap/extension-bubble-menu": "3.32.0",
     "@tiptap/extension-code": "3.32.0",
@@ -846,6 +850,7 @@
     "@xstate/store": "^3.16.0",
     "@zvec/zvec": "0.5.0",
     "ai": "7.0.127",
+    "aws4fetch": "1.0.20",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",

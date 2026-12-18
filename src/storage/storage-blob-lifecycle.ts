@@ -54,6 +54,13 @@ export function storageBlobMutationKey(
 
 /** Coordinate reference changes with retryable physical blob cleanup. */
 export class StorageBlobLifecycle {
+  cloud?: import('./cloud-storage').CloudStorage;
+
+  releaseObject(object: import('./types').ObjectRecord) {
+    if (this.cloud?.unlink(object.object_id)) return;
+    if (object.checksum) this.decrementInTransaction(object.checksum);
+  }
+
   private readonly coordinator = new StorageMutationCoordinator();
   private readonly durableLeases: StorageBlobLeaseCoordinator;
   private readonly stmts;

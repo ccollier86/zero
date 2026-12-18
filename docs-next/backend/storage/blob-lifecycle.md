@@ -28,6 +28,13 @@ Storage coordinates them with publication receipts, reference counts,
 leases and bounded reconciliation rather than assuming a successful stream
 automatically means an object record committed.
 
+For [cloud drives](./cloud-drives.md) in 2.19.0, each write gets an opaque
+generation. After digest and readback verification the object references
+that exact version. Copies can share a reference. Cleanup waits for the last
+reference and current reader leases before deleting that generation. Read
+[provider recovery](./cloud-drives.md#provider-setup-and-recovery) when a
+remote delete is pending. The local checksum lifecycle follows.
+
 ## Upload
 
 The adapter validates streams/size and publishes bytes under their checksum.

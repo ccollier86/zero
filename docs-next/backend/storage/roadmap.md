@@ -25,6 +25,9 @@ reviewed_against:
 
 ## Known Directions
 
+- [ ] Qualify [per-drive local, Cloudflare R2 and Amazon S3 storage](./cloud-drives.md)
+  and [CDN delivery](./cloud-delivery.md) against live provider deployments.
+  Zero 2.19.0 exercises these options with synthetic local fixtures.
 - [ ] Investigate stronger physical organization/drive isolation and additional
   byte adapters with demonstrable publication/deletion/recovery contracts.
 - [ ] Continue reusable file-browser/preview/control-plane polish on the existing

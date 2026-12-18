@@ -76,11 +76,40 @@ export interface StorageStudioControlCapabilities {
   readonly canRestore: boolean;
 }
 
+/** Safe location and link policy for a drive. Never includes bucket credentials or paths. */
+export interface StorageStudioPlacement {
+  readonly backend: 'local' | 'r2' | 's3';
+  readonly delivery: 'zero' | 'worker' | 'cloudfront' | 'public';
+  readonly origin?: string;
+  readonly maxTtlSeconds?: number;
+  readonly migratingTo?: StorageStudioPlacement['backend'];
+}
+
+/** A selected file revision. The server checks current authority and exact contents. */
+export interface StorageDeliveryRequest {
+  readonly path: string;
+  readonly objectId: string;
+  readonly checksum: string;
+  readonly action: 'inspect' | 'resolve' | 'publish' | 'withdraw';
+  readonly operationId?: string;
+}
+
+/** Treat resolved URLs as secrets. Expiry is an absolute timestamp in milliseconds. */
+export interface StorageDeliveryResult {
+  readonly kind: StorageStudioPlacement['delivery'];
+  readonly url?: string;
+  readonly expiresAt?: number;
+  readonly state?: 'unpublished' | 'published' | 'withdrawing';
+  readonly canPublish?: boolean;
+  readonly canWithdraw?: boolean;
+}
+
 /** One adaptive catalog item composed from canonical drive and sidecar rows. */
 export interface StorageStudioDrive {
   readonly drive: DriveRecordWithAccess;
   readonly profile: StorageStudioDriveProfileView;
   readonly control: StorageStudioControlCapabilities;
+  readonly placement?: StorageStudioPlacement;
 }
 
 export interface StorageStudioDrivePage {

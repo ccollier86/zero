@@ -52,7 +52,7 @@ export class StorageDrivePurgeStore {
     const objects = this.selectBatch.all(driveId, limit) as ObjectRecord[];
     for (const object of objects) {
       if (object.type === 'file' && object.checksum) {
-        this.blobs.decrementInTransaction(object.checksum);
+        this.blobs.releaseObject(object);
       }
       this.deletePermissionsByObject.run(object.object_id);
       this.db.delete('storage_objects', object.object_id);

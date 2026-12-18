@@ -3,7 +3,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const SCRATCH = '/Volumes/code-bank/tmp/scratch/zero-platform';
+import { packageScratch as SCRATCH, packageCache } from '../../test-support/package-storage';
 const roots = new Set<string>();
 const commands = new Map<Pick<Bun.Subprocess, 'kill' | 'exited'>, Promise<void>>();
 let retiring = false;
@@ -71,7 +71,7 @@ async function checked(args: string[], cwd: string): Promise<string> {
   await Bun.write(Bun.stdout, JSON.stringify({ qualification: 'legacy-state', stage, state: 'started' }) + '\n');
   const child = Bun.spawn([process.execPath, '--no-env-file', ...args], {
     cwd, stdout: 'pipe', stderr: 'pipe', env: { PATH: process.env.PATH,
-      TMPDIR: SCRATCH, PROJECT_SCRATCH_DIR: SCRATCH, BUN_INSTALL_CACHE_DIR: '/Volumes/code-bank/caches/bun/install-cache' },
+      TMPDIR: SCRATCH, PROJECT_SCRATCH_DIR: SCRATCH, BUN_INSTALL_CACHE_DIR: packageCache },
   });
   let settle!: () => void;
   commands.set(child, new Promise<void>(resolve => { settle = resolve; }));

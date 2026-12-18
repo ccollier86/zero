@@ -6,6 +6,8 @@
  */
 
 import type {
+  StorageDeliveryResult,
+  StorageStudioPlacement,
   StorageStudioCapabilities,
   StorageStudioDrive,
   StorageStudioDrivePage,
@@ -36,6 +38,9 @@ const ISOLATION_MODES = new Set(['shared-cas']);
 const PERMISSIONS = new Set<PermissionLevel>(['read', 'write', 'admin']);
 const JOB_KINDS = new Set(['provision', 'delete', 'restore', 'transfer', 'reconcile', 'cleanup']);
 const JOB_STATUSES = new Set(['queued', 'running', 'succeeded', 'failed', 'cancelled']);
+const BACKENDS = new Set<StorageStudioPlacement['backend']>(['local', 's3', 'r2']);
+const DELIVERY_KINDS = new Set<StorageStudioPlacement['delivery']>(['zero', 'worker', 'cloudfront', 'public']);
+const RELEASE_STATES = new Set<NonNullable<StorageDeliveryResult['state']>>(['unpublished', 'published', 'withdrawing']);
 
 export function parseStorageStudioCapabilities(value: unknown): StorageStudioCapabilities {
   const record = responseRecord(value, 'capabilities');
@@ -108,6 +113,7 @@ export function parseStorageStudioDrive(value: unknown): StorageStudioDrive {
   }
   return Object.freeze({
     drive,
+    ...(record.placement === undefined ? {} : { placement: parsePlacement(record.placement) }),
     profile: Object.freeze({
       driveId: requiredString(profile.driveId, 'drive profile'),
       key: requiredString(profile.key, 'drive profile'),
@@ -136,6 +142,69 @@ export function parseStorageStudioDrive(value: unknown): StorageStudioDrive {
       canRestore: responseBoolean(control.canRestore, 'drive controls'),
     }),
   });
+}
+
+function parsePlacement(value: unknown): StorageStudioPlacement {
+  const record = responseRecord(value, 'placement');
+  const backend = enumValue(record.backend, BACKENDS, 'placement');
+  const delivery = enumValue(record.delivery, DELIVERY_KINDS, 'placement');
+  const origin = record.origin === undefined ? undefined : requiredString(record.origin, 'placement');
+  if (origin && parseHttpsAddress(origin).origin !== origin) {
+    throw invalidStorageStudioResponse('placement');
+  }
+  return Object.freeze({
+    backend, delivery,
+    ...(origin ? { origin } : {}),
+    ...(record.maxTtlSeconds === undefined ? {} : {
+      maxTtlSeconds: positiveInteger(record.maxTtlSeconds, 'placement'),
+    }),
+    ...(record.migratingTo === undefined ? {} : {
+      migratingTo: enumValue(record.migratingTo, BACKENDS, 'placement'),
+    }),
+  });
+}
+
+/** Never include a potentially signed URL in a parser error or an inspection result. */
+export function parseDelivery(
+  value: unknown,
+  placement?: StorageStudioPlacement,
+): StorageDeliveryResult {
+  const record = responseRecord(value, 'delivery');
+  const kind = enumValue(record.kind, DELIVERY_KINDS, 'delivery');
+  const status = {
+    kind,
+    ...(record.state === undefined ? {} : { state: enumValue(record.state, RELEASE_STATES, 'delivery') }),
+    ...(record.canPublish === undefined ? {} : { canPublish: responseBoolean(record.canPublish, 'delivery') }),
+    ...(record.canWithdraw === undefined ? {} : { canWithdraw: responseBoolean(record.canWithdraw, 'delivery') }),
+  };
+  if (!placement) return Object.freeze(status);
+  if (kind !== placement.delivery) throw invalidStorageStudioResponse('delivery');
+  if (kind === 'zero') return Object.freeze(status);
+  const url = requiredString(record.url, 'delivery');
+  if (url.length > 16384 || /[\s\\#]/.test(url)) throw invalidStorageStudioResponse('delivery');
+  const address = parseHttpsAddress(url);
+  if (address.origin !== placement.origin || address.href !== url || address.pathname === '/'
+    || (kind === 'worker' && !address.searchParams.get('ticket'))
+    || (kind === 'cloudfront' && ['Policy', 'Signature', 'Key-Pair-Id'].some((key) => !address.searchParams.get(key)))
+    || (kind === 'public' && (address.search || (status.state && status.state !== 'published')))) {
+    throw invalidStorageStudioResponse('delivery');
+  }
+  if (kind !== 'worker' && kind !== 'cloudfront') return Object.freeze({ ...status, url });
+  const expiresAt = positiveInteger(record.expiresAt, 'delivery');
+  if (expiresAt <= Date.now()) throw invalidStorageStudioResponse('delivery');
+  return Object.freeze({ ...status, url, expiresAt });
+}
+
+function parseHttpsAddress(value: string): URL {
+  try {
+    const address = new URL(value);
+    if (value.startsWith('https://') && !address.username && !address.password && !address.hash) {
+      return address;
+    }
+  } catch {
+    // Native parse errors may include their input.
+  }
+  throw invalidStorageStudioResponse('delivery address');
 }
 
 export function parseStorageStudioMutationReceipt(

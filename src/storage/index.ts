@@ -106,6 +106,9 @@ export type {
   StorageStudioCapabilities,
   StorageStudioControlCapabilities,
   StorageStudioDrive,
+  StorageStudioPlacement,
+  StorageDeliveryRequest,
+  StorageDeliveryResult,
   StorageStudioDriveListRequest,
   StorageStudioDrivePage,
   StorageStudioDriveProfileView,
@@ -159,3 +162,9 @@ export type {
   StorageHttpFailure,
   StorageHttpOperation,
 } from './storage-http-error';
+
+export { cloudBucketFromEnv, resolveStorageCloud } from './cloud-config';
+export type { CloudRegistry, StorageCloudConfig, CloudDriveConfig } from './cloud-config';
+export type { CloudBucketConfig } from './cloud-transport-signing';
+export { issueCloudFrontCookies } from './cloud-delivery';
+export type { CloudDeliveryConfig, CloudPurgeConfig } from './cloud-delivery-config';

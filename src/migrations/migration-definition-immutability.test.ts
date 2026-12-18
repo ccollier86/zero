@@ -81,6 +81,7 @@ const FROZEN_MIGRATION_DEFINITIONS: Readonly<Record<string, string>> = {
   '052_native_refresh_recovery.ts': 'd8190ae3efb04f362cff42ac1b1c05316d82751e8f582a999eef80bf1989bb6f',
   '053_web_refresh_recovery.ts': '496919de1485a05d0e2ecb82a6767ff2db4f6952ead13ea7f80e847cfd517781',
   '054_native_pending_refresh.ts': '3a9b3e39a9c90864020c74cc2275535ab2570937fe617b229fa2c75a8bce9f86',
+  '055_storage_cloud.ts': 'e679d17b22077c6b8af10f30226290ac7bc926358c92641b4432b685c8c27507',
 };
 
 /**
@@ -111,6 +112,7 @@ const FROZEN_LOCAL_DEPENDENCIES: Readonly<Record<string, string>> = {
   '052_native_refresh_recovery_schema.ts': '00ee1244ee5d2eea6366c271cb99150af1a73b3060bfe00175a0667147eb16bf',
   '053_web_refresh_recovery_schema.ts': '1c08f23aa790141e34e44fb97ae5c972e7c3f32ea0cf00caa74af3a6bda1b1ae',
   '054_native_pending_refresh_schema.ts': 'b94dc4bfb285a67087c27570908ca0485902abb94ba13b6979255930582e7702',
+  '055_storage_cloud_schema.ts': '3a074c216f4789531692133273070da0e04f0393c7b647b1988504a1333bcda9',
 };
 
 test('migration import inspection separates type-only declarations from runtime dependencies', () => {

@@ -202,6 +202,30 @@ export function useStorageStudioOperations(input: UseStorageStudioOperationsInpu
     runAction,
     storageActions,
   ]);
+  const delivery = React.useCallback<NonNullable<StorageStudioOperations['delivery']>>(
+    async (file, action, options) => {
+      const { surface, selectedDriveId, boundary } = input;
+      const assertCurrent = () => {
+        options.signal.throwIfAborted();
+        assertStorageStudioScopeCurrent(boundary.key, boundaryKeyRef.current, boundaryReadyRef.current);
+      };
+      assertCurrent();
+      if (!surface || file.type !== 'file' || file.driveId !== selectedDriveId || !file.checksum) {
+        throw new Error('Select the current file before requesting delivery.');
+      }
+      const target = { objectId: file.id, path: file.path, checksum: file.checksum };
+      const method = {
+        inspect: surface.inspectDelivery,
+        resolve: surface.resolveDelivery,
+        publish: surface.publishDelivery,
+        withdraw: surface.withdrawDelivery,
+      }[action];
+      const result = await method(file.driveId, target, options);
+      assertCurrent();
+      return result;
+    },
+    [input.surface, input.selectedDriveId, input.boundary.key],
+  );
   const operations = React.useMemo<StorageStudioOperations>(() => ({
     createDrive: canProvision ? createDrive : undefined,
     createFolder: legacy.createFolder,
@@ -212,6 +236,7 @@ export function useStorageStudioOperations(input: UseStorageStudioOperationsInpu
     copy: (file, trigger) => legacy.moveOrCopy('copy', file, trigger),
     updateFileMetadata,
     share: legacy.share,
+    delivery: input.surface?.resolveDelivery ? delivery : undefined,
     setFileVisibility,
     suspend: (drive) => changeLifecycle(drive, 'suspend'),
     restore: (drive) => changeLifecycle(drive, storageStudioLifecycleAction(drive.profile.lifecycle)),
@@ -222,6 +247,8 @@ export function useStorageStudioOperations(input: UseStorageStudioOperationsInpu
     changeLifecycle,
     createDrive,
     deleteDrive,
+    delivery,
+    input.surface,
     legacy,
     setFileVisibility,
     updateDrive,
