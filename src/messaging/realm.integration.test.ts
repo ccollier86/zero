@@ -7,7 +7,8 @@ import { DatabaseCoordinator } from '../databases/database-coordinator';
 import { createAsyncDatabaseClient } from '../databases/database-client';
 import { createSubprocessDatabaseExecutorFactory } from '../databases/subprocess-database-executor-factory';
 import type { AsyncDatabaseOperationExecutor, DatabaseSerializableValue } from '../databases/database-operations';
-import { messagingRealm } from './realm';
+import { messagingIntentTransportKey, messagingRealm } from './realm';
+import { messagingHash } from './validation';
 import { MESSAGING_ACTOR_FLAG } from './actor-bootstrap';
 import { readMessagingActorRejection } from './realm-errors';
 import { Database } from 'bun:sqlite';
@@ -160,11 +161,18 @@ test('mentions preserve pre-upgrade text receipts and fix selected recipients at
   const text = '@Bob', mentions = [{ userId: bob.id, start: 0, length: text.length }];
   try {
     const old = { ...send(1), text };
+    const identity = [alice.scopeId, alice.kind, alice.id, old.requestId, 'messaging.message.send', old];
+    const oldKey = 'messaging:' + messagingHash(identity);
     await f.command('messaging.conversation.create', { ...create(), userIds: [bob.id, carol.id] });
-    expect((await f.command('messaging.message.send', old)).ok).toBe(true);
+    expect((await f.command('messaging.message.send', old, oldKey)).ok).toBe(true);
     await f.fault(db => expect(db.query("SELECT name FROM pragma_table_info('messaging_messages') WHERE name='mentions_json'").all()).toEqual([]));
     await f.restart();
-    const replay = (await f.command('messaging.message.send', { ...old, mentions: [] })).value;
+    // The same old Fabric key is bound to the previous realm. A random test key would hide this collision.
+    await expect(f.command('messaging.message.send', old, oldKey)).rejects.toMatchObject({ code: 'DATABASE_CONFLICT' });
+    const currentKey = messagingIntentTransportKey('messaging', identity);
+    const replay = (await f.command('messaging.message.send', old, currentKey)).value;
+    expect((await f.command('messaging.message.send', old, currentKey)).value).toEqual(replay);
+    expect((await f.command('messaging.message.send', { ...old, mentions: [] })).value).toEqual(replay);
     expect(replay.id).toBe(old.id); expect(replay.mentions).toBeUndefined();
     expect((await f.command('messaging.message.send', { ...old, mentions, peerRevision: 1 })).code).toBe('MESSAGING_INTENT_CONFLICT');
     const selected = { ...send(2), text, mentions, peerRevision: 1, notificationsEnabled: true };

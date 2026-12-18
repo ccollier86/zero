@@ -4,7 +4,7 @@ import { defineDatabaseRealm, type DatabaseReadQueryHandler } from '../databases
 import { quoteSqlIdentifier } from '../sync/identity';
 import { MESSAGING_TABLES } from './realm-schema';
 import { messagingCommand } from './realm-errors';
-import { messagingFail, messagingId, messagingRecord } from './validation';
+import { messagingFail, messagingHash, messagingId, messagingRecord } from './validation';
 import { createMessagingConversation, changeMessagingConversation, markMessagingRead, ownMessagingConversation } from './conversation-commands';
 import { changeMessagingContact } from './contact-commands';
 import { changeMessagingMessage, reactMessagingMessage, sendMessagingMessage } from './message-commands';
@@ -191,3 +191,12 @@ export const messagingRealm = defineDatabaseRealm({
     'messaging.jobs.pending': query(pendingMessagingJobs), 'messaging.job.context': query(readMessagingJobContext),
     'messaging.reviews': query(listMessagingReviews), 'messaging.review': query(readMessagingReview), 'messaging.notification.context': query(readMessagingNotification) },
 });
+
+/**
+ * Only for user operations with their own durable messagingIntent receipt.
+ * Fabric rejects a transport key from another realm fingerprint. After an
+ * upgrade, let the current actor reauthorize and reconcile the same intent.
+ */
+export function messagingIntentTransportKey(kind: 'messaging' | 'visitor', identity: readonly unknown[]): string {
+  return kind + ':' + messagingHash([messagingRealm.fingerprint, ...identity]);
+}

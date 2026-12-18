@@ -7,6 +7,7 @@ import type { LoggingContext } from '../logging/logging-contracts';
 import type { MessagingDependencies } from './service';
 import type { ResolvedMessagingSupportEntry } from './support-entry-config';
 import type { MessagingActor } from './realm-model';
+import { messagingIntentTransportKey } from './realm';
 import type { ConversationRecord, DurableMessage, MessageHistoryQuery, MessagingMutationOptions, MessagingPage, MessagingPerson, MessagingReceipt, MessagingCapabilities } from './contracts';
 import { messagingChoice, messagingFail, messagingHash, messagingId, messagingInteger, messagingRecord, messagingText } from './validation';
 import { projectMessagingCommit } from './mutation-projection';
@@ -102,7 +103,7 @@ export class MessagingVisitors {
       ? runWithLoggingAttribution(this.deps.logging, this.context(entry, actor.visitor!.sessionId, opts.requestId), check, operation) : operation();
     const write = <T>(name: string, input: object, value: MessagingMutationOptions, fence?: () => void): Promise<T> => {
       const opts = options(value), guard = () => { check(); fence?.(); };
-      return attributed(opts, () => this.deps.runtime.write<T>(scope, name, { ...input, actor, requestId: opts.requestId }, 'visitor:' + messagingHash([actor.scopeId, actor.id, opts.requestId]), guard, opts.signal))
+      return attributed(opts, () => this.deps.runtime.write<T>(scope, name, { ...input, actor, requestId: opts.requestId }, messagingIntentTransportKey('visitor', [actor.scopeId, actor.id, opts.requestId]), guard, opts.signal))
         .then(result => { this.deps.jobs?.wake(scope); return result; }, failure => { if (failure?.code === 'DATABASE_OUTCOME_UNKNOWN') this.deps.jobs?.wake(scope); throw failure; });
     };
     const audit = <T>(action: 'conversation' | 'history', operation: () => Promise<T>) => auditMessagingRead(recordReads ? this.deps.logging : undefined,

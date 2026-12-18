@@ -9,6 +9,7 @@ import type { ResolvedMessagingConfig } from './config';
 import type { MessagingRuntime } from './runtime';
 import { createZeroRuntimeServiceKey } from '../runtime/zero-app-runtime';
 import type { MessagingActor } from './realm-model';
+import { messagingIntentTransportKey } from './realm';
 import { createMessagingActorResolver, sameMessagingAdmission } from './authority';
 import { messagingSupportInboxes, selectMessagingSupportInbox } from './support-inbox-policy';
 import { messagingArray, messagingChoice, messagingFail, messagingHash, messagingId, messagingInteger, messagingRecord, messagingText } from './validation';
@@ -125,7 +126,7 @@ export class MessagingService {
       // intent receipt independently binds the public request ID and user intent.
       // A policy/configuration change must not turn an unchanged public retry
       // into a transport-payload conflict or a second accepted domain operation.
-      const transport = 'messaging:' + messagingHash([scopeId, captured.kind, captured.id, opts.requestId, name, payload]);
+      const transport = messagingIntentTransportKey('messaging', [scopeId, captured.kind, captured.id, opts.requestId, name, payload]);
       return attributed(captured, opts, check, async () => { await prepare(name, payload as object); check(); return this.runtime.write<T>(scope, name, payload, transport, check, opts.signal); }).then(value => {
         this.deps.jobs?.wake(scope); return value;
       }, error => { if (error?.code === 'DATABASE_OUTCOME_UNKNOWN') this.deps.jobs?.wake(scope); throw error; });

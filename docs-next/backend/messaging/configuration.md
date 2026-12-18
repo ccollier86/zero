@@ -356,6 +356,11 @@ An app upgrading from 2.14.1 goes through all four steps automatically.
   Existing messages, intent hashes for ordinary sends and notification
   receipts retain their identities. A message without selections and a
   message with `mentions: []` have the same ordinary intent.
+  Across an upgrade, retry with the original public request ID. Zero scopes
+  the internal transport key to the installed realm and checks the durable
+  user intent under current authority. An identical admitted send returns
+  the same message. Changing the text or adding a selection to the same
+  request ID is a conflict.
 
 #### Rollout for retained chat data
 
