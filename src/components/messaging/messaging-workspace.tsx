@@ -1,7 +1,6 @@
 'use client';
 /** Managed organism over Zero's existing parts and native facade; renders inside, not instead of, AppShell. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { MessageCircle } from '../animate-ui/icons/message-circle';
 import { MessageSquare } from '../animate-ui/icons/message-square';
 import { RotateCw } from '../animate-ui/icons/rotate-cw';
 import { MessagingPrivateAvatar } from './messaging-private-avatar';
@@ -15,15 +14,17 @@ import { useMessagingWorkspace, type UseMessagingWorkspaceOptions } from './use-
 import { useMessagingTranscript } from './use-messaging-transcript';
 import { messagePreview, useWorkspaceTimeline } from './workspace-timeline';
 import { MessagingLayout } from './messaging-layout';
-import { ConversationHeader, ConversationList, ConversationListHeading, ConversationSeparator } from './conversation-parts';
+import { ConversationHeader, ConversationListHeading, ConversationSeparator } from './conversation-parts';
 import { WorkspaceMessage } from './workspace-message';
 import { useIsMobile } from '../../hooks/use-mobile';
 import { WorkspaceCalls, type MessagingCalls } from './workspace-calls';
 import { WorkspaceComposer } from './workspace-composer';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import type { MessagingWorkspaceState } from './workspace-state';
-import { WorkspaceStart } from './workspace-start';
-import { WorkspaceHistory } from './workspace-history';
+import { WorkspaceInboxTools } from './workspace-inbox-tools';
+import { WorkspaceInboxList } from './workspace-inbox-list';
+import { WorkspacePeople } from './workspace-people';
+import { useWorkspaceDrop } from './workspace-drop';
 import { WorkspaceJump } from './workspace-jump';
 import { WorkspaceManage } from './workspace-manage';
 import { WorkspaceSupportQueue } from './workspace-support-queue';
@@ -65,7 +66,7 @@ export function MessagingWorkspace(props: MessagingWorkspaceProps) {
 /** Render the active projection and scope transient participant and message controls to this selection. */
 function ReadyWorkspace({ controller, state, avatarShape, participantFor, participantActions, readPolicy = 'visible-end', publishTyping = true, sidebarAction, headerActions, calls, className, conversationId, layout = 'workspace', nativeTyping = true, conversationOptions = true, externalTyping, source }: MessagingWorkspaceProps & { controller: MessagingWorkspaceController; state: MessagingWorkspaceState }) {
   const [mobileView, setMobileView] = useState<'list' | 'conversation'>('list'), [query, setQuery] = useState(''), [supportQueue, setSupportQueue] = useState(false);
-  useEffect(() => { if (state.selectedId) setMobileView('conversation'); }, [state.selectedId]);
+  useEffect(() => { if (state.selectedId) { setMobileView('conversation'); setQuery(''); } }, [state.selectedId]);
   useEffect(() => { if (conversationId && controller.current()) void controller.select(conversationId); }, [controller, conversationId]);
   const mobile = useIsMobile();
   const active = !mobile || layout === 'conversation' || mobileView === 'conversation';
@@ -102,27 +103,42 @@ function ReadyWorkspace({ controller, state, avatarShape, participantFor, partic
     ? new Set(selected.participants.filter(person => person.id !== controller.userId).map(person => person.id)) : undefined,
   [selected?.participants, participantActions, controller.userId, state.loading]);
   const queue = supportQueue && state.capabilities?.canSupport === true;
-  return <MessagingLayout className={cn('zero-messaging-workspace', className)} viewportRef={transcript.viewportRef}
+  const [inbox, setInbox] = useState<HTMLDivElement | null>(null);
+  const filter = query.trim().toLowerCase();
+  const [startOpen, setStartOpen] = useState(false);
+  // Yield the optional directory stream while another panel needs network capacity.
+  const showPeople = !source && !historyOpen && !settingsId && !startOpen && !state.showArchived && !state.loadingConversations && !state.listError
+    && !state.capabilities?.portal && state.capabilities?.reuseMatchingDirect && (!mobile || !active)
+    && filter.length <= 100 && (filter || !state.conversationsCursor);
+  const drop = useWorkspaceDrop({ controller, state, disabled: !active || historyOpen || settingsId === state.selectedId || !!needsClaim });
+  const commandNotice = state.command && <div role={state.command.error ? 'alert' : 'status'} className="zero-messaging-workspace-notice">
+      {state.command.phase === 'running' ? `${state.command.label}…` : state.command.error}
+      {state.command.phase === 'unknown' && <><Button size="xs" variant="ghost" onClick={() => { void controller.checkCommand(); }}>Check pending change</Button><Button size="xs" variant="outline" onClick={() => { void controller.retryCommand(); }}>Retry original change</Button></>}
+    </div>;
+  return <MessagingLayout sidebarViewportRef={setInbox} {...drop} className={cn('zero-messaging-workspace', className)} viewportRef={transcript.viewportRef}
     hideSidebar={layout === 'conversation'} mobileView={mobileView} onBack={layout === 'conversation' ? undefined : () => setMobileView('list')}
-    sidebarHeader={<ConversationListHeading title={queue ? 'Support queue' : 'Messages'} action={<span className="zero-messaging-workspace-tools">
-      {state.capabilities?.canSupport && <Button size="icon-sm" variant={queue ? 'secondary' : 'ghost'} aria-label={queue ? 'Back to messages' : 'Open support queue'} aria-pressed={queue} onClick={() => setSupportQueue(value => !value)}>{queue ? <MessageSquare aria-hidden="true" /> : <MessageCircle aria-hidden="true" />}</Button>}
-      {!queue && state.capabilities?.historyPeriods && <WorkspaceHistory controller={controller} state={state} onOpenChange={setHistoryOpen} />}
-      {!queue && (sidebarAction ?? <WorkspaceStart controller={controller} state={state} shape={avatarShape} />)}</span>} query={queue ? undefined : query} onQueryChange={queue ? undefined : setQuery} />}
-    sidebar={queue ? <WorkspaceSupportQueue controller={controller} state={state} onOpen={() => setMobileView('conversation')} /> : <><ConversationList livePresence={!source} loading={state.loadingConversations} activeId={state.selectedId} onSelect={id => { setMobileView('conversation'); void controller.select(id); }}
-      emptyLabel={query ? 'No matching conversations on this page' : undefined}
-      conversations={state.conversations.map((conversation, index) => ({ id: conversation.id, participant: title(conversation), unreadCount: conversation.unreadCount,
-        preview: messagePreview(conversation.lastMessage),
-        channelLabel: conversation.kind === 'assistant' ? 'AI assistant' : conversation.kind === 'group' ? 'Group' : conversation.kind === 'support' ? conversation.inboxTitle ?? 'Support' : undefined,
-        updatedAtLabel: timeline.updated[index],
-      })).filter(row => !query || `${row.participant.label} ${row.preview}`.toLowerCase().includes(query.toLowerCase()))} />
-      {query && <p className="zero-messaging-workspace-hint">Filters the current conversation page.</p>}</>}
-    sidebarFooter={queue ? undefined : <>{state.listError && <p role="status" className="zero-messaging-workspace-hint">{state.listError}<Button size="xs" variant="ghost" onClick={() => controller.latestConversations()}>Retry conversation list</Button></p>}<Button size="xs" variant="ghost" onClick={() => controller.latestConversations(!state.showArchived)}>{state.showArchived ? 'Active conversations' : 'Archived conversations'}</Button><div className="zero-messaging-workspace-tools"><Button size="xs" variant="ghost" disabled={!state.conversationPage || state.loadingConversations} onClick={() => controller.previousConversations()}>Previous</Button>
-      <span className="zero-messaging-workspace-hint">Page {state.conversationPage + 1}</span><Button size="xs" variant="ghost" disabled={!state.conversationsCursor || state.loadingConversations} onClick={() => { void controller.moreConversations(); }}>Next</Button></div></>}
+    sidebarHeader={<><ConversationListHeading title={queue ? 'Support queue' : state.showArchived ? 'Archived' : 'Messages'}
+      action={<WorkspaceInboxTools controller={controller} state={state} shape={avatarShape} queue={queue}
+        onToggleQueue={() => setSupportQueue(value => !value)} onHistoryOpen={setHistoryOpen} onStartOpen={setStartOpen} sidebarAction={sidebarAction} />}
+      query={queue ? undefined : query} onQueryChange={queue ? undefined : setQuery} />{!active && commandNotice}</>}
+    sidebar={queue ? <WorkspaceSupportQueue controller={controller} state={state} onOpen={() => setMobileView('conversation')} /> :
+      <WorkspaceInboxList controller={controller} state={state} viewport={inbox} query={filter} livePresence={!source}
+        onSelect={id => { setMobileView('conversation'); void controller.select(id); }}
+        rows={state.conversations.map((conversation, index) => ({
+          id: conversation.id, participant: title(conversation), unreadCount: conversation.unreadCount,
+          preview: messagePreview(conversation.lastMessage),
+          authorLabel: conversation.lastMessage?.authorId === controller.userId && !conversation.lastMessage.deleted ? 'You' : undefined,
+          channelLabel: conversation.kind === 'assistant' ? 'AI assistant' : conversation.kind === 'group' ? 'Group'
+            : conversation.kind === 'support' ? conversation.inboxTitle ?? 'Support' : undefined,
+          updatedAtLabel: timeline.updated[index],
+        }))}>
+        {showPeople && <WorkspacePeople key={filter} controller={controller} state={state} shape={avatarShape} query={filter} />}
+      </WorkspaceInboxList>}
     header={selected && identity ? <ConversationHeader key={selected.id} participant={identity} livePresence={!source}
-      compactStatus={selected.kind === 'direct' && !selected.archived && state.live === 'connected'}
+      compactStatus={selected.kind === 'direct' && !selected.archived}
       avatarActions={selected.kind === 'direct' && actionTargets?.has(identity.id)
         ? participantActions?.(identity, selected.id) : undefined}
-      subtitle={selected.archived ? 'Archived conversation' : state.live === 'connected' ? callActions ? 'Private chat' : 'Private conversation' : state.live === 'unavailable' ? 'Live updates unavailable' : 'Connecting live updates…'}
+      subtitle={selected.archived ? 'Archived conversation' : callActions ? 'Private chat' : 'Private conversation'}
       actions={<>
         {callActions && <WorkspaceCalls calls={callActions} conversationId={selected.id} controller={controller} />}
         <WorkspaceSupportActions controller={controller} state={state} />
@@ -135,13 +151,11 @@ function ReadyWorkspace({ controller, state, avatarShape, participantFor, partic
     composer={selected ? <div className="zero-messaging-composer-content">{staff && <label className="zero-messaging-workspace-note"><Checkbox checked={visibility === 'staff'} disabled={busy || !!state.uploads.length} onCheckedChange={checked => controller.setVisibility(checked === true ? 'staff' : 'conversation', selected.id)} />Private team note</label>}
       {needsClaim && <p className="zero-messaging-workspace-notice" role="status">Take ownership before sending a public support reply. Private notes remain separate.</p>}
       {visibility === 'conversation' && <ConversationAssistantActivity activity={selected.assistantActivity ? { ...selected.assistantActivity, label: selected.assistantName ?? 'Assistant' } : null} />}
+      {state.uploadError && <p role="alert" className="zero-messaging-workspace-notice">{state.uploadError}</p>}
       <WorkspaceComposer key={`${selected.id}:${visibility}`} controller={controller} state={state} visibility={visibility} disabled={selected.archived || needsClaim}
         nativeTyping={nativeTyping} externalTyping={externalTyping} active={active} publish={publishTyping && active} participantFor={person} /></div> : undefined}>
     {state.error && <div role="alert" className="zero-messaging-workspace-notice">{state.error}<Button size="sm" variant="ghost" onClick={() => { void controller.retry(); }}>Retry conversation</Button></div>}
-    {state.command && <div role={state.command.error ? 'alert' : 'status'} className="zero-messaging-workspace-notice">
-      {state.command.phase === 'running' ? `${state.command.label}…` : state.command.error}
-      {state.command.phase === 'unknown' && <><Button size="xs" variant="ghost" onClick={() => { void controller.checkCommand(); }}>Check pending change</Button><Button size="xs" variant="outline" onClick={() => { void controller.retryCommand(); }}>Retry original change</Button></>}
-    </div>}
+    {active && commandNotice}
     {!selected && !state.loading && !state.error && <div className="zero-messaging-workspace-empty"><MessageSquare aria-hidden="true" /><p>{state.capabilities?.portal ? 'Select a conversation or start a new message to an available team.' : 'Select a conversation'}</p></div>}
     {state.loading && <p role="status">Loading messages…</p>}
     {state.hasOlder && <Button size="sm" variant="ghost" disabled={state.loadingOlder} onClick={() => { void controller.older(); }}>{state.loadingOlder ? 'Loading earlier messages…' : 'Load earlier messages'}</Button>}

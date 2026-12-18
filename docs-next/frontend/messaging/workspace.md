@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: managed-workspace
 maturity: experimental
-applies_to: ["2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1"]
+applies_to: ["2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1", "2.17.0"]
 ---
 
 # Native Messaging Workspace
@@ -82,7 +82,63 @@ Single tenancy selects the app's private messaging Fabric database. Multi
 tenancy selects the current Guardian organization's private database. Do not
 pass a tenant ID from a URL, selector, participant record or search field.
 
+## Browse the inbox
+
+Since 2.17.0, scroll in either direction through **Recent**. The workspace
+holds at most two adjacent live batches of 25 chats. It keeps a visible row
+in place when moving between them. Use the header to switch to archived
+chats, revisit past groups or start a conversation when available. Hover or
+focus icon controls for Zero tooltips. A group badge sits on the avatar.
+Times are local, with a day label for older conversations.
+
+- Select a row to open it. Use its **Preview and options** button to inspect
+  the latest admitted summary without opening the transcript or changing
+  read state. **Mute conversation** here and in conversation settings uses
+  the same personal preference. It requires the native notification service
+  and AppProvider sound preferences. [Enable alerts](../../guides/chat-alerts.md)
+  to show it. Muting leaves the conversation and unread history intact.
+- **People** appears below recent chats or while searching in the active
+  native inbox. It shows up to 50 admitted directory results or accepted
+  contacts from the first contact batch, excluding yourself and visible
+  direct peers. Search queries up to 100 characters filter the directory
+  by name or the loaded contacts locally. Use **New conversation** to page
+  through additional choices. Viewing a name creates nothing. Selecting it
+  reopens the most recently active eligible direct chat or starts a new one.
+  Archived chats and chats from a previous relationship stay separate.
+- The sidebar filters loaded names and previews. Use the range controls
+  when filtering a long inbox. For a full conversation, use the separate
+  [message search](#finding-messages-and-returning-to-the-latest) inside the open chat.
+- Open **Conversation settings** and choose **Shared items**. Filter Media
+  by image or video. The Files section includes voice notes. Links and Emails show
+  recognized web addresses and email addresses. Browse older ranges even
+  when a filter has no results in the current range. Private previews load
+  on request. Opening this panel does not contact external sites, advance
+  the transcript or disclose private notes or gaps in membership.
+- Drop files on the writable conversation to stage them with the existing
+  attachment controls. Check the destination and choose Send. A changed
+  destination, disabled uploads or an active recording prevents the drop.
+  The same file limits and private storage rules apply.
+- **Message options** offers a single reaction strip on desktop and larger
+  choices in two rows on touch screens. Your own messages also have edit
+  and remove actions. Composer focus follows the entire rounded outline.
+  Sent and received bubbles use the same theme radius on all four corners.
+
+Temporary live read failures recover in the background. The last admitted
+chat list stays usable while the SDK reconnects. A private shared preview
+closes on interruption and needs a fresh authorized read. Access loss and
+uncertain writes still require attention. Do not resend a message with a new
+request ID just because a connection was interrupted.
+
 ## Upgrading an existing chat app
+
+**Upgrading to 2.17.0** requires [private indexes 016 and 017](../../backend/messaging/configuration.md#messaging-realm-upgrade-after-2141).
+Rebuild server, actors, client and styles. A standard workspace gets the
+new layout automatically. People and Shared items depend on new server
+capabilities. Older servers and restricted portal clients omit them.
+Verify an existing pair reopens, an unread preview stays unread, and a
+quiet chat receives messages after a network interruption. Check your
+proxy allows streaming and leaves idle connections open through renewal.
+
 
 **Upgrading from 2.15.x to 2.16.x** requires [private migration 015](../../backend/messaging/configuration.md#messaging-realm-upgrade-after-2141).
 Follow the [presence, mentions and alerts checklist](../../guides/chat-alerts.md)
@@ -405,10 +461,9 @@ is independent of message text, typing and read state.
 
 ### Existing Workspace Behavior
 
-- Conversations are live, authorized keyset pages of 25. Previous/Next replace
-  the page rather than accumulate stale list snapshots. Archived conversations
-  have a separate selector. The search input filters the **current page**; it
-  is not advertised as global transcript search.
+- The [scrolling inbox](#browse-the-inbox) uses authorized keyset cursors.
+  Headless clients retain single-page navigation through
+  `moreConversations()` and `previousConversations()`.
 - New conversation opens the current admitted directory, paged in batches of
   50 with bounded search. One selected user starts a direct conversation;
   several start a group. Named assistants are listed separately. Contact

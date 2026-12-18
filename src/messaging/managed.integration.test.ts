@@ -207,6 +207,7 @@ test('an open past group drops edits and deletions promptly while the reader is 
     const next = await messages.send(group.id, { text: 'Retained second' }, { requestId: 'history-second' });
     await reader.messaging.conversations.removeParticipant(group.id, group.revision, id, { requestId: 'history-leave' });
     const period = (await reader.messaging.historyPeriods.list()).items[0]!;
+    await expect(reader.messaging.historyPeriods.messages(period.id, { shared: 'links' } as never)).rejects.toMatchObject({ status: 422 });
     const pages: string[][] = [], errors: unknown[] = [];
     let changed = Promise.withResolvers<void>();
     // Stay below the stream's periodic recheck to prove real commit invalidation.
@@ -234,6 +235,81 @@ test('an open past group drops edits and deletions promptly while the reader is 
     stop?.(); owner.disconnect(); reader.disconnect();
     await f.close(); await rm(f.root, { recursive: true, force: true });
   }
+}, 90000);
+
+test('People shortcuts atomically reopen current directs and preserve legacy creation, blocks and archives', async () => {
+  const f = await fixture(), alice = f.client(), bob = f.peer();
+  try {
+    await enroll(alice, 'people-alice'); await enroll(bob, 'people-bob');
+    expect((await alice.messaging.capabilities()).reuseMatchingDirect).toBe(true);
+    const a = alice.user!.userId, b = bob.user!.userId;
+    const input = { userIds: [b], reuseMatchingDirect: true };
+    const [first, reverse] = await Promise.all([
+      alice.messaging.conversations.create(input, { requestId: 'open-bob' }),
+      bob.messaging.conversations.create({ ...input, userIds: [a] }, { requestId: 'open-alice' }),
+    ]);
+    expect(first.id).toBe(reverse.id);
+    expect((await alice.messaging.conversations.list()).items).toHaveLength(1);
+    expect((await bob.messaging.receipt('open-alice'))?.resourceId).toBe(first.id);
+    await expect(alice.messaging.conversations.create({ ...input, reuseMatchingDirect: false }, { requestId: 'open-bob' })).rejects.toMatchObject({ status: 409 });
+    await expect(alice.messaging.conversations.create({ ...input, reuseMatchingDirect: 1 as never }, { requestId: 'bad-flag' })).rejects.toMatchObject({ status: 422 });
+    await expect(alice.messaging.conversations.create({ ...input, kind: 'group' }, { requestId: 'wrong-kind' })).rejects.toMatchObject({ status: 422 });
+    await bob.messaging.contacts.block(a, { requestId: 'block-alice' });
+    await expect(alice.messaging.conversations.create(input, { requestId: 'blocked' })).rejects.toMatchObject({ status: 409 });
+    await expect(alice.messaging.conversations.create(input, { requestId: 'open-bob' })).rejects.toThrow();
+    await bob.messaging.contacts.unblock(a, { requestId: 'unblock-alice' });
+    expect((await alice.messaging.conversations.create(input, { requestId: 'reopened' })).id).toBe(first.id);
+    const owner = first.participants.find(person => person.role === 'owner')!.id === a ? alice : bob;
+    await owner.messaging.conversations.archive(first.id, first.revision, true, { requestId: 'archive-original' });
+    await expect(alice.messaging.conversations.create(input, { requestId: 'open-bob' })).rejects.toThrow();
+    const fresh = await alice.messaging.conversations.create(input, { requestId: 'after-archive' });
+    expect(fresh.id).not.toBe(first.id);
+    const legacy = await alice.messaging.conversations.create({ userIds: [b] }, { requestId: 'legacy-open' });
+    expect(legacy.id).not.toBe(fresh.id);
+    expect((await alice.messaging.conversations.list({ archived: true })).items.map(row => row.id)).toEqual([first.id]);
+  } finally { alice.disconnect(); bob.disconnect(); await f.close(); }
+}, 90000);
+
+test('shared candidates follow current visibility, message edits, deletion and live cursor direction', async () => {
+  const f = await fixture(false, 'since-join'), alice = f.client(), bob = f.peer(), carol = f.peer();
+  let stop: (() => void) | undefined;
+  try {
+    await enroll(alice, 'shared-alice'); await enroll(bob, 'shared-bob'); await enroll(carol, 'shared-carol');
+    expect((await bob.messaging.capabilities()).sharedItems).toBe(true);
+    const group = await alice.messaging.conversations.create({ kind: 'group', userIds: [bob.user!.userId] }, { requestId: 'shared-group' });
+    const messages = alice.messaging.messages, id = group.id, read = bob.messaging.messages;
+    const first = await messages.send(id, { text: 'One HTTP://one.example.test' }, { requestId: 'one' });
+    await messages.send(id, { text: 'Ordinary text' }, { requestId: 'plain' });
+    const email = await messages.send(id, { text: 'Email user@example.test' }, { requestId: 'email' });
+    const recent = await messages.send(id, { text: 'www.example.test' }, { requestId: 'recent' });
+    const head = await read.list(id, { shared: 'links', limit: 1 });
+    expect(head.items.map(row => row.id)).toEqual([recent.id]);
+    expect(head.nextCursor).toBe(String(recent.sequence));
+    expect((await read.list(id, { shared: 'links', before: recent.sequence })).items.map(row => row.id)).toEqual([first.id]);
+    expect((await read.list(id, { shared: 'links', after: 0 })).items.map(row => row.id)).toEqual([first.id, recent.id]);
+    expect((await read.list(id, { shared: 'emails' })).items.map(row => row.id)).toEqual([email.id]);
+    await expect(read.list(id, { shared: 'links', search: 'one' })).rejects.toMatchObject({ status: 422 });
+    await expect(read.list(id, { shared: 'all' as never })).rejects.toMatchObject({ status: 422 });
+    await expect(carol.messaging.messages.list(id, { shared: 'links' })).rejects.toMatchObject({ status: 404 });
+    const updated = await alice.messaging.conversations.addParticipant(id, group.revision, carol.user!.userId, { requestId: 'since-join' });
+    expect((await carol.messaging.messages.list(id, { shared: 'links', after: 0 })).items).toEqual([]);
+    const pages: string[][] = [];
+    stop = bob.messaging.watchMessages(id, page => pages.push(page.items.map(row => row.id)), { query: { shared: 'links' } });
+    const wait = async (count: number) => {
+      const deadline = Date.now() + 5000;
+      while (pages.length < count && Date.now() < deadline) await Bun.sleep(20);
+      expect(pages.length).toBe(count);
+    };
+    await wait(1);
+    await messages.edit(id, first.id, first.revision, 'Plain edit', { requestId: 'edit' });
+    await wait(2);
+    await messages.remove(id, recent.id, recent.revision, { requestId: 'delete' });
+    await wait(3);
+    expect(pages).toEqual([[recent.id, first.id], [recent.id], []]);
+    stop(); stop = undefined;
+    await alice.messaging.conversations.removeParticipant(id, updated.revision, bob.user!.userId, { requestId: 'remove-reader' });
+    await expect(read.list(id, { shared: 'emails' })).rejects.toMatchObject({ status: 404 });
+  } finally { stop?.(); alice.disconnect(); bob.disconnect(); carol.disconnect(); await f.close(); }
 }, 90000);
 
 test('exact group reuse through the native SDK preserves the original roster, title, receipts and departure boundary', async () => {
@@ -324,6 +400,7 @@ test('application relationship policy enforces house moves, direct recipients, a
     secondStaffId = secondStaff.user!.userId;
     f.zero.db.createStrict('fixture_house', { id: 'resident', placement: 'first-admission' });
     expect((await resident.messaging.capabilities()).reuseMatchingGroup).toBeUndefined();
+    expect((await resident.messaging.capabilities()).reuseMatchingDirect).toBe(true);
 
     const directory = (await resident.messaging.directory()).items;
     expect(directory.map(item => item.id)).toEqual([firstStaffId]);
@@ -334,6 +411,7 @@ test('application relationship policy enforces house moves, direct recipients, a
     expect(firstHouse.participants.map(member => member.id).sort()).toEqual([firstStaffId, residentId].sort());
     expect((await firstStaff.messaging.conversations.people(firstHouse.id)).items.filter(item => item.mentionable).map(item => item.id)).toEqual([residentId]);
     const direct = await resident.messaging.conversations.create({ userIds: [firstStaffId] }, { requestId: 'first-direct' });
+    expect((await firstStaff.messaging.conversations.create({ userIds: [residentId], reuseMatchingDirect: true }, { requestId: 'same-placement' })).id).toBe(direct.id);
     await resident.messaging.messages.send(direct.id, { text: 'Synthetic private conversation' }, { requestId: 'direct-message' });
     expect((await firstStaff.messaging.messages.list(direct.id)).items).toHaveLength(1);
     const noticeDeadline = Date.now() + 8000;
@@ -358,7 +436,7 @@ test('application relationship policy enforces house moves, direct recipients, a
     await expect(resident.messaging.attachments.download(firstHouse.id, file.id)).rejects.toMatchObject({ status: 404 });
     await expect(resident.messaging.messages.list(direct.id)).rejects.toMatchObject({ status: 404 });
     expect((await resident.messaging.conversations.list()).items.some(item => item.id === direct.id)).toBe(false);
-    const replacement = await resident.messaging.conversations.create({ userIds: [firstStaffId] }, { requestId: 'return-direct' });
+    const replacement = await resident.messaging.conversations.create({ userIds: [firstStaffId], reuseMatchingDirect: true }, { requestId: 'return-direct' });
     expect(replacement.id).not.toBe(direct.id);
     expect((await resident.messaging.messages.list(replacement.id)).items).toEqual([]);
 
@@ -426,6 +504,8 @@ test('public native support binds a private expiring cookie to one entry and con
     await admin.messaging.messages.send(id, { text: 'SYNTHETIC_HUMAN_WEBSITE_REPLY', expectedOwnerEpoch: claim.ownerEpoch }, { requestId: 'website-reply' });
     const history = await (await call(thread + '/messages')).json() as any;
     expect(history.items.map((row: any) => row.sequence)).toEqual([2, 1]);
+    expect((await call(thread + '/messages?shared=links')).status).toBe(422);
+    expect((await call(thread + '/messages/live?shared=attachments')).status).toBe(422);
     expect(JSON.stringify(history)).not.toContain('SYNTHETIC_PRIVATE_WEBSITE_NOTE');
     const conversation = await (await call(thread)).json() as any; expect(conversation.reviewCount).toBeUndefined();
     const bytes = new TextEncoder().encode('Synthetic private website attachment'), checksum = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
@@ -934,6 +1014,7 @@ test('native private attachments qualify allocation, bytes, immutable associatio
     expect((await alice.messaging.attachments.upload(conversation.id, allocated.id, new Uint8Array([9]), { requestId: 'file-upload' })).checksum).toBe(checksum);
     const sent = await alice.messaging.messages.send(conversation.id, { text: '', attachmentIds: [allocated.id] }, { requestId: 'file-send' });
     expect(sent.attachmentIds).toEqual([allocated.id]);
+    expect((await bob.messaging.messages.list(conversation.id, { shared: 'attachments' })).items.map(row => row.attachmentIds)).toEqual([[allocated.id]]);
     const download = await bob.messaging.attachments.download(conversation.id, allocated.id);
     expect(await download.text()).toBe(new TextDecoder().decode(bytes));
     expect((await bob.messaging.attachments.get(conversation.id, allocated.id)).messageId).toBe(sent.id);

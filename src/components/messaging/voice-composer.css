@@ -3,7 +3,7 @@
   display:grid;
   gap:.375rem;
   padding:.625rem .375rem .375rem;
-  border-radius:calc(2.6 * var(--zero-theme-radius-surface, .625rem));
+  border-radius:var(--zero-theme-radius-surface, .625rem);
   background:color-mix(in oklab, var(--muted) 65%, var(--background));
 }
 .zero-messaging-voice-draft + .zero-messaging-workspace-hint { display:none }

@@ -10,7 +10,7 @@ import { assertMessagingHistoryPeriods, assertMessagingHistoryMessages } from '.
 import { createMessagingAttachmentClient, type MessagingBinaryTransport } from './messaging-attachment-client';
 import { assertMessagingReviewItem, assertMessagingReviewDetail, assertMessagingReviewResolution } from './messaging-review-response';
 export function messagingQueryString(input: object = {}): string {
-  const query = new URLSearchParams(); for (const key of ['before', 'after', 'limit', 'search', 'archived', 'owner', 'inboxId']) { const value = (input as Record<string, unknown>)[key]; if (value !== undefined) query.set(key, String(value)); }
+  const query = new URLSearchParams(); for (const key of ['before', 'after', 'limit', 'search', 'shared', 'archived', 'owner', 'inboxId']) { const value = (input as Record<string, unknown>)[key]; if (value !== undefined) query.set(key, String(value)); }
   return query.size ? '?' + query : '';
 }
 export function createMessagingClient(fetch: <T>(path: string, init?: FetchInit) => Promise<T>, raw?: MessagingBinaryTransport): MessagingClient {

@@ -1,11 +1,13 @@
 'use client';
 import { useState } from 'react';
-// The compact overflow/ellipsis glyph is not in Zero's current icon catalog.
-import { Ellipsis } from 'lucide-react';
+// The ellipsis and pencil glyphs are not in Zero's current icon catalog.
+import { Trash } from '../animate-ui/icons/trash';
+import { Ellipsis, Pencil } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
 import { Popover, PopoverContent, PopoverTrigger } from '../popover';
 import { useChatPopover } from './use-chat-popover';
+import { MessagingTooltip } from './messaging-tooltip';
 import { MESSAGING_REACTIONS, type DurableMessage } from '../../messaging/contracts';
 import { modals } from '../../modals';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
@@ -29,7 +31,9 @@ export function WorkspaceMessageActions({ message, controller }: { message: Dura
     }
   };
   return <Popover open={open} onOpenChange={value => { setOpen(value); if (!value) setEdit(null); }}>
-    <PopoverTrigger asChild><Button variant="ghost" size="icon-xs" aria-label="Message options" disabled={busy}><Ellipsis /></Button></PopoverTrigger>
+    <MessagingTooltip label="Message options" disabled={open || busy}>
+      <PopoverTrigger asChild><Button variant="ghost" size="icon-xs" aria-label="Message options" disabled={busy}><Ellipsis /></Button></PopoverTrigger>
+    </MessagingTooltip>
     <PopoverContent {...contentProps} align={own ? 'end' : 'start'} className="zero-messaging-message-actions" aria-label="Message actions">
       {edit ? <><Textarea aria-label="Edit message" value={edit.text} maxLength={state.capabilities?.maxMessageLength ?? 20000} disabled={busy}
         onChange={event => setEdit({ ...edit, text: event.target.value })} />
@@ -37,11 +41,13 @@ export function WorkspaceMessageActions({ message, controller }: { message: Dura
           <Button size="sm" disabled={busy || !edit.text.trim()} onClick={() => { void update('edit', edit.text); }}>Save message</Button></div></>
         : <><div className="zero-messaging-message-reaction-picker" role="group" aria-label="Choose reaction">{MESSAGING_REACTIONS.map(emoji => {
           const selected = message.reactions.some(row => row.emoji === emoji && row.selected);
-          return <Button key={emoji} size="icon-sm" variant={selected ? 'secondary' : 'ghost'} aria-label={`React ${emoji}`} aria-pressed={selected} disabled={busy}
-            onClick={() => { void update('reaction', emoji, !selected); }}>{emoji}</Button>;
+          return <MessagingTooltip key={emoji} label={`${selected ? 'Remove' : 'Add'} ${emoji} reaction`} disabled={busy}>
+            <Button size="icon-sm" variant={selected ? 'secondary' : 'ghost'} aria-label={`React ${emoji}`} aria-pressed={selected} disabled={busy}
+              onClick={() => { void update('reaction', emoji, !selected); }}><span aria-hidden="true">{emoji}</span></Button>
+          </MessagingTooltip>;
         })}</div>
-          {own && <><Button size="sm" variant="ghost" disabled={busy} onClick={() => setEdit({ text: message.text, revision: message.revision })}>Edit message</Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={event => { void remove(event.currentTarget); }}>Remove message</Button></>}
+          {own && <div className="zero-message-edit-actions"><Button size="sm" variant="ghost" disabled={busy} onClick={() => setEdit({ text: message.text, revision: message.revision })}><Pencil aria-hidden="true" />Edit message</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={event => { void remove(event.currentTarget); }}><Trash aria-hidden="true" />Remove message</Button></div>}
         </>}
       {state.command?.error && <p role="alert" className="zero-messaging-workspace-hint">{state.command.error}</p>}
     </PopoverContent>

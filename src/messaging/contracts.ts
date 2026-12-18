@@ -51,7 +51,11 @@ export interface DurableMessage {
 export interface MessagingPage<T> { readonly items: readonly T[]; readonly hasMore: boolean; readonly nextCursor: string | null;
   /** Authorized history grant; revision orders stale responses without using a wall clock. Other/legacy pages omit it. */
   readonly history?: { readonly from: number; readonly revision: number; readonly visibility: 'conversation' | 'staff' } }
-export interface MessageHistoryQuery { readonly before?: number; readonly after?: number; readonly limit?: number; readonly search?: string }
+export interface MessageHistoryQuery {
+  readonly before?: number; readonly after?: number; readonly limit?: number; readonly search?: string;
+  /** Indexed, non-deleted public candidates only. Validate individual addresses/URLs before rendering. Cannot combine with search. */
+  readonly shared?: 'attachments' | 'links' | 'emails';
+}
 /** A single completed voluntary membership of an ordinary group. Bounds are inclusive. */
 export interface MessagingHistoryPeriod {
   readonly id: string;
@@ -77,6 +81,10 @@ export interface MessagingCapabilities { readonly enabled: boolean; readonly dir
   readonly historyPeriods?: boolean;
   /** The server understands exact group reuse and permits ordinary groups in this scope. */
   readonly reuseMatchingGroup?: boolean;
+  /** A People shortcut can open a current direct chat without duplicating an offscreen thread. */
+  readonly reuseMatchingDirect?: boolean;
+  /** The authorized active timeline supports indexed shared-item filters. */
+  readonly sharedItems?: boolean;
   /** Configuration/capability, not a provider-delivery or current network-health claim. */
   readonly assistant?: boolean; readonly notifications?: boolean; readonly support?: boolean; readonly supportAssistant?: boolean;
   /** Server-derived member restriction, not a client-selected role. Old servers may omit it. */
@@ -110,7 +118,9 @@ export interface MessagingApi {
     people(id: string, options?: MessagingReadOptions): Promise<MessagingPage<MessagingPerson>>;
     create(input: { readonly kind?: 'direct' | 'group'; readonly title?: string; readonly userIds: readonly string[];
       /** Open the oldest active ordinary group with exactly these users and the caller, or create one. The title only applies to a new group. */
-      readonly reuseMatchingGroup?: boolean }, options: MessagingMutationOptions): Promise<ConversationRecord>;
+      readonly reuseMatchingGroup?: boolean;
+      /** Open the most recently active direct with this peer in the current admission, or create one. */
+      readonly reuseMatchingDirect?: boolean }, options: MessagingMutationOptions): Promise<ConversationRecord>;
     rename(id: string, expectedRevision: number, title: string, options: MessagingMutationOptions): Promise<ConversationRecord>;
     archive(id: string, expectedRevision: number, archived: boolean, options: MessagingMutationOptions): Promise<ConversationRecord>;
     addParticipant(id: string, expectedRevision: number, userId: string, options: MessagingMutationOptions): Promise<ConversationRecord>;

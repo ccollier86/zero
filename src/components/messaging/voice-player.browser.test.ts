@@ -63,7 +63,12 @@ browserTest('voice notes load on request, seek, pause, revoke hidden bytes and i
     const play = page.getByRole('button', { name: 'Play voice note', exact: true });
     const slider = page.getByRole('slider', { name: 'Seek voice note' });
     await play.waitFor();
-    expect(await page.locator('[data-slot="button"]').count()).toBe(2);
+    // Zero's tooltip adds its trigger slot to the button itself, without a second focus stop.
+    expect(await page.getByRole('button').count()).toBe(2);
+    expect(await page.locator('button[data-slot="tooltip-trigger"][data-variant][data-size]').count()).toBe(2);
+    await play.hover();
+    await page.getByRole('tooltip', { name: 'Play voice note' }).waitFor();
+    await page.mouse.move(220, 100);
     expect(await page.locator('audio').getAttribute('src')).toBeNull();
     expect(await page.evaluate<number>('details.loads')).toBe(0);
     expect(await page.locator('#root').evaluate(root => root.scrollWidth)).toBe(190);

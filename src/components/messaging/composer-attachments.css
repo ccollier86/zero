@@ -15,7 +15,7 @@
   flex-direction:column;
   width:min(17rem, calc(100vw - 1.5rem));
   padding:var(--zero-theme-menu-row-padding-block, .375rem);
-  border-radius:calc(2.2 * var(--zero-theme-radius-surface, .625rem));
+  border-radius:var(--zero-theme-radius-surface, .625rem);
   background:var(--popover);
   color:var(--popover-foreground);
 }
@@ -39,7 +39,7 @@
   height:auto;
   min-height:max(48px, var(--zero-theme-menu-row-min-height, 0px), var(--zero-theme-hit-target-min, 0px));
   padding:var(--zero-theme-menu-row-padding-block, .375rem) var(--zero-theme-menu-row-padding-inline, .625rem);
-  border-radius:calc(2 * var(--zero-theme-radius-panel, .5rem));
+  border-radius:var(--zero-theme-radius-panel, .5rem);
   font-size:var(--zero-theme-type-section, .9375rem);
   text-align:start;
   white-space:normal;

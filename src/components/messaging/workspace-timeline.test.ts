@@ -35,6 +35,8 @@ test('the hook server-renders deterministic UTC dividers and details before hydr
 
 test('local midnight splits runs, while UTC midnight inside a local day does not', () => {
   const timeline = createWorkspaceTimeline(new Date('2026-12-18T06:00:00Z'), 'en-US', zone);
+  expect(timeline.dayLabel(Date.parse('2026-12-18T04:59:59Z'), true)).toBe('Yesterday');
+  expect(timeline.dayLabel(Date.parse('2026-12-18T05:01:00Z'), true)).toMatch(/^12:01\sAM$/);
   const projected = timeline.project([
     row(1, '2026-12-17T23:59:59Z'), row(2, '2026-12-18T00:00:01Z'),
     row(3, '2026-12-18T04:59:59Z'), row(4, '2026-12-18T05:00:00Z'),

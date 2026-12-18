@@ -2,10 +2,12 @@
 /** Conversation search owns a short-lived projection, independent of the live transcript and read cursor. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DurableMessage, MessageHistoryQuery, MessagingPage } from '../../messaging/contracts';
+import { MessagingLiveError } from '../../messaging/live-error';
 import { ArrowLeft } from '../animate-ui/icons/arrow-left';
 import { ChevronLeft } from '../animate-ui/icons/chevron-left';
 import { ChevronRight } from '../animate-ui/icons/chevron-right';
 import { Button } from '../ui/button';
+import { MessagingTooltip } from './messaging-tooltip';
 import { Input } from '../ui/input';
 import { ScrollArea } from '../ui/scroll-area';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
@@ -141,7 +143,11 @@ function SearchView({ state, controller, onBack }: ViewProps) {
         stop = controller.source.watchMessages(props.state.selectedId!, page => {
           if (abort.signal.aborted) return;
           try { setResponse({ request, result: plan.project(page) }); } catch { fail(); }
-        }, { query: plan.query, signal: abort.signal, onError: fail });
+        }, { query: plan.query, signal: abort.signal, onError: error => {
+          if (abort.signal.aborted) return;
+          if (error instanceof MessagingLiveError && error.retryable) setResponse(undefined);
+          else fail();
+        } });
       }).catch(fail);
     }, request.selected || cursor ? 0 : 220);
     return () => { clearTimeout(timer); abort.abort(); stop?.(); };
@@ -165,13 +171,16 @@ function SearchView({ state, controller, onBack }: ViewProps) {
     else setRequest({ term, cursor: older ? matches.older : matches.newer, selected: detail ? 'nearest' : undefined });
   }
   const inspecting = !!detail || !!request.selected && result === undefined;
+  const backLabel = inspecting ? 'Back to results' : 'Back to conversation settings';
   return <div className="zero-messaging-search">
     <div className="zero-messaging-group-heading">
-      <Button type="button" size={inspecting ? 'sm' : 'icon-sm'} variant="ghost" aria-label={inspecting ? 'Back to results' : 'Back to conversation settings'}
-        onClick={inspecting ? () => setRequest({ term, cursor, restore: anchor?.id }) : onBack}>
-        <ArrowLeft aria-hidden="true" />
-        {inspecting && 'Back to results'}
-      </Button>
+      <MessagingTooltip label={backLabel} disabled={inspecting}>
+        <Button type="button" size={inspecting ? 'sm' : 'icon-sm'} variant="ghost" aria-label={backLabel}
+          onClick={inspecting ? () => setRequest({ term, cursor, restore: anchor?.id }) : onBack}>
+          <ArrowLeft aria-hidden="true" />
+          {inspecting && backLabel}
+        </Button>
+      </MessagingTooltip>
       {!inspecting && <h3>Search messages</h3>}
     </div>
     {!inspecting && <Input autoFocus={!request.restore} aria-label="Search messages" placeholder="Search this conversation…" maxLength={200}

@@ -1,0 +1,126 @@
+/* The conversation popover supplies the collision boundary. Fit two media columns when it allows. */
+.zero-messaging-start:has(.zero-messaging-shared) {
+  width:min(31rem, calc(100vw - 1.5rem));
+  border-radius:var(--zero-theme-radius-surface, .625rem);
+}
+.zero-messaging-shared {
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+  gap:var(--zero-theme-space-2, .5rem);
+  color:var(--popover-foreground);
+  font-size:var(--zero-type-body-size, .875rem);
+}
+.zero-messaging-shared-heading,
+.zero-messaging-shared-sections,
+.zero-messaging-shared-filters,
+.zero-messaging-shared-nav {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:var(--zero-theme-space-1, .25rem);
+}
+.zero-messaging-shared-heading button,
+.zero-messaging-shared [aria-pressed] {
+  border-radius:var(--zero-theme-radius-pill, 999px);
+}
+.zero-messaging-shared-sections {
+  background:var(--muted);
+  padding:var(--zero-theme-space-1, .25rem);
+  border-radius:var(--zero-theme-radius-pill, 999px);
+}
+.zero-messaging-shared [aria-pressed] {
+  flex:1;
+  padding-inline:var(--zero-theme-space-1, .25rem);
+  color:var(--muted-foreground);
+  font-size:var(--zero-type-support-size, .8125rem);
+}
+.zero-messaging-shared [aria-pressed=true] {
+  color:var(--foreground);
+  background:var(--card);
+  box-shadow:var(--shadow-sm);
+  font-weight:var(--zero-theme-weight-semibold, 600);
+}
+.zero-messaging-shared-filters [aria-pressed] { flex:none }
+.zero-messaging-shared-filters [aria-pressed=true] {
+  box-shadow:none;
+  background:var(--primary);
+  color:var(--primary-foreground);
+}
+.zero-messaging-shared p {
+  margin:var(--zero-theme-space-3, .75rem);
+  color:var(--muted-foreground);
+  text-align:center;
+  font-size:var(--zero-type-support-size, .8125rem);
+}
+.zero-messaging-shared-nav { justify-content:space-between }
+.zero-messaging-shared-scroll {
+  min-height:6rem;
+  height:clamp(6rem, var(--radix-popover-content-available-height, 100dvh) - 18rem, min(45dvh, 24rem));
+}
+.zero-messaging-shared-scroll [data-radix-scroll-area-viewport] > div {
+  /* Radix's intrinsic table otherwise measures the unwrapped private filename. */
+  table-layout:fixed;
+  width:100%;
+}
+.zero-messaging-shared-items {
+  list-style:none;
+  margin:0;
+  padding:var(--zero-theme-space-1, .25rem);
+  display:grid;
+  grid-template-columns:minmax(0, 1fr);
+  gap:var(--zero-theme-space-3, .75rem);
+  align-items:start;
+}
+.zero-messaging-shared-items[data-gallery] {
+  grid-template-columns:repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+}
+.zero-messaging-shared-items li { min-width:0 }
+.zero-messaging-shared-items li:has([aria-expanded=true]) { grid-column:1/-1 }
+.zero-messaging-shared-items :is(.zero-messaging-media,.zero-voice) { width:100% }
+.zero-messaging-shared-items .zero-messaging-shared-row {
+  display:grid;
+  grid-template-columns:auto minmax(0, 1fr) auto;
+  align-items:center;
+  gap:var(--zero-theme-space-2, .5rem);
+  width:100%;
+  height:auto;
+  min-height:var(--zero-theme-hit-target-min, 2rem);
+  padding:var(--zero-theme-menu-row-padding-block, .5rem) var(--zero-theme-menu-row-padding-inline, .625rem);
+  border-radius:var(--zero-theme-radius-panel, .5rem);
+  color:var(--popover-foreground);
+  background:var(--muted);
+  text-align:start;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.zero-messaging-shared-row :is(svg,[aria-hidden=true]) {
+  width:1rem;
+  height:1rem;
+  color:var(--muted-foreground);
+}
+.zero-messaging-shared-row b {
+  display:block;
+  font-size:var(--zero-type-support-size, .8125rem);
+  font-weight:var(--zero-theme-weight-medium, 500);
+}
+.zero-messaging-shared-items :is(small,time) {
+  font-size:var(--zero-type-caption-size, .75rem);
+  color:var(--muted-foreground);
+}
+.zero-messaging-shared-items small { display:block; margin:var(--zero-theme-space-1, .25rem) }
+.zero-messaging-shared-row:focus-visible {
+  outline:var(--zero-theme-focus-width, 2px) solid var(--ring);
+  outline-offset:calc(-1 * var(--zero-theme-focus-offset, 2px));
+}
+@media (hover:hover) {
+  .zero-messaging-shared-row:hover b { text-decoration:underline }
+}
+@media (max-width:48rem), (any-pointer:coarse) {
+  .zero-messaging-shared :is(button,.zero-messaging-shared-row) {
+    min-height:max(44px, var(--zero-theme-hit-target-min, 0px));
+    min-width:max(44px, var(--zero-theme-hit-target-min, 0px));
+  }
+  .zero-messaging-shared .zero-messaging-shared-row { min-height:max(44px, var(--zero-theme-hit-target-min, 0px)) }
+  .zero-messaging-shared-sections { gap:0 }
+}

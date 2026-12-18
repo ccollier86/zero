@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: presence-and-alerts
 maturity: supported
-applies_to: ["2.16.0", "2.16.1"]
+applies_to: ["2.16.0", "2.16.1", "2.17.0"]
 ---
 
 # Enable presence, mentions and chat alerts
@@ -36,6 +36,13 @@ steps add no new app components, data tables, polling or package dependencies.
    same-origin media and authenticated Sync routes work. Avoid mixed server
    versions writing to one private store. Rehearse restoring the matching
    backup and application build together before rollout.
+
+In 2.17.0, [upgrade the private indexes](./upgrade.md#zero-2170-chat-inbox)
+through 017. The native inbox and conversation settings share the existing
+conversation mute. With messaging notifications and AppProvider sound
+preferences enabled, both controls follow the same account setting. Verify
+that muted conversations remain available in the inbox and active mentions
+still respect the mute. No extra sound provider or per-chat handler is needed.
 
 ## Mixed client versions
 

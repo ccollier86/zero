@@ -10,6 +10,7 @@ import { Input } from '../ui/input';
 import { ScrollArea } from '../ui/scroll-area';
 import { Popover, PopoverContent, PopoverTrigger } from '../popover';
 import { HistoryAttachment } from './history-attachment';
+import { MessagingTooltip } from './messaging-tooltip';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import type { MessagingWorkspaceState } from './workspace-state';
 import { useChatPopover } from './use-chat-popover';
@@ -36,9 +37,11 @@ export function WorkspaceHistory({ controller, state, onOpenChange }: Props) {
   }, [open, allowed, onOpenChange]);
   if (!allowed) return null;
   return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild><Button type="button" variant="ghost" size="icon-sm" aria-label="Past groups" title="Past groups">
-      <Clock aria-hidden="true" />
-    </Button></PopoverTrigger>
+    <MessagingTooltip label="Past groups" disabled={open}>
+      <PopoverTrigger asChild><Button type="button" variant="ghost" size="icon-sm" aria-label="Past groups">
+        <Clock aria-hidden="true" />
+      </Button></PopoverTrigger>
+    </MessagingTooltip>
     <PopoverContent {...placement} align="end" aria-label="Past groups" className="zero-messaging-history">
       {open && <HistoryView controller={controller} close={() => setOpen(false)} />}
     </PopoverContent>
@@ -87,9 +90,13 @@ function HistoryView({ controller, close }: { controller: MessagingWorkspaceCont
   const back = () => select({ after: selection?.after });
   return <>
     <div className="zero-messaging-history-header">
-      {period && <Button type="button" variant="ghost" size="icon-sm" aria-label="Back to past groups" onClick={back}><ArrowLeft aria-hidden="true" /></Button>}
+      {period && <MessagingTooltip label="Back to past groups">
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Back to past groups" onClick={back}><ArrowLeft aria-hidden="true" /></Button>
+      </MessagingTooltip>}
       <h3>{period?.title || (period ? 'Group conversation' : 'Past groups')}</h3>
-      <Button type="button" variant="ghost" size="icon-sm" aria-label="Close past groups" onClick={close}><X aria-hidden="true" /></Button>
+      <MessagingTooltip label="Close past groups">
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Close past groups" onClick={close}><X aria-hidden="true" /></Button>
+      </MessagingTooltip>
     </div>
     {period ? <>
       <p>Read only · Left {date.format(period.leftAt)}</p>

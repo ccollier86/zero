@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: configurable-messaging
 maturity: experimental
-applies_to: ["2.15.0", "2.15.1", "2.15.2", "2.16.0"]
+applies_to: ["2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.17.0"]
 ---
 
 # Configurable Messaging
@@ -59,6 +59,35 @@ Native `messages.list`/live pages include the current authorized
 snapshots; changing the lower bound or staff/public timeline invalidates the
 workspace's old cached view even if a remove/rejoin was coalesced. This is
 metadata over existing canonical membership, not a new migration or grant.
+
+### Inbox and shared items
+
+In 2.17.0, test the current user's capabilities before issuing new requests.
+Leave optional fields out on older servers.
+
+- With `reuseMatchingDirect === true`, a direct create may include
+  `reuseMatchingDirect: true` and one peer ID. The tracked command checks
+  the active relationship, membership, blocks and contact policy. Either
+  participant order can match. The most recently active eligible unarchived
+  direct wins, with ID as tie-breaker. Existing duplicates stay separate.
+  Omitting the flag keeps the original create behavior. Reuse the same
+  request ID on uncertain outcomes.
+- With `sharedItems === true`, `messages.list` and `watchMessages` accept
+  a `MessageHistoryQuery.shared` value of `attachments`, `links` or `emails`.
+  Query one conversation and one kind at a time. These are indexed candidate
+  messages inside the caller's current visible history. Exclude deleted
+  messages and private notes. The workspace filters file kinds and validates
+  links and email tokens locally. A range can contain no displayable results.
+  Attachment metadata and bytes still require their own authorization.
+  Portal and anonymous clients have no shared-items projection.
+- Messaging live reads use coalesced authorized snapshots from the private
+  realm. Quiet streams send an SSE comment every five seconds when writable.
+  It contains no data and triggers no database read. The normal 20-second
+  renewal keeps the existing authorization cycle. Forward streaming responses
+  without buffering. On a transient failure the browser retries the GET
+  after one second, doubling to a ceiling of 16 seconds. Going online wakes
+  a pending retry. Keep SDK connection diagnostics separate from user-facing
+  notices. A denied stream closes. Writes never replay on reconnect.
 
 ### Private Profile Photos
 
@@ -361,6 +390,15 @@ An app upgrading from 2.14.1 goes through all four steps automatically.
   user intent under current authority. An identical admitted send returns
   the same message. Changing the text or adding a selection to the same
   request ID is a conflict.
+
+**Upgrading from 2.16.x to 2.17.0** advances private realm 15 to 17.
+
+- 016 adds a partial index for eligible direct pairs in the current relationship.
+- 017 adds six sparse indexes on shared attachment, link and email candidates
+  across public and staff sequence orderings. Only conversation-visible,
+  undeleted messages qualify. Allow time and disk space to read retained rows
+  and construct the indexes. Neither migration rewrites messages, merges
+  conversations or changes existing grants, receipts or read state.
 
 #### Rollout for retained chat data
 

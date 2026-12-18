@@ -3,6 +3,7 @@
 import { createPortal } from 'react-dom';
 import { ArrowDown } from '../animate-ui/icons/arrow-down';
 import { Button } from '../ui/button';
+import { MessagingTooltip } from './messaging-tooltip';
 import './workspace-jump.css';
 
 interface WorkspaceJumpProps {
@@ -19,10 +20,12 @@ export function WorkspaceJump({ viewport, count, hasNewer, onJump }: WorkspaceJu
   const arrival = hasNewer ? 'New messages' : count > 0 ? `${count} new message${count === 1 ? '' : 's'}` : '';
   const label = arrival ? `${arrival} · Jump to latest` : 'Jump to latest';
   return createPortal(<div className="zero-workspace-jump" data-arrival={!!arrival || undefined}>
-    <Button type="button" size={arrival ? 'sm' : 'icon'} variant={arrival ? 'default' : 'outline'}
-      aria-label={label} animateIcon={false} onPointerDown={event => event.preventDefault()} onClick={onJump}>
-      <ArrowDown aria-hidden="true" />
-      <span aria-live="polite" aria-atomic="true" hidden={!arrival}>{arrival}</span>
-    </Button>
+    <MessagingTooltip label="Jump to latest">
+      <Button type="button" size={arrival ? 'sm' : 'icon'} variant={arrival ? 'default' : 'outline'}
+        aria-label={label} animateIcon={false} onPointerDown={event => event.preventDefault()} onClick={onJump}>
+        <ArrowDown aria-hidden="true" />
+        <span aria-live="polite" aria-atomic="true" hidden={!arrival}>{arrival}</span>
+      </Button>
+    </MessagingTooltip>
   </div>, frame);
 }

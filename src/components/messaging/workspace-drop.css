@@ -1,0 +1,21 @@
+/* Keep the real drop target stable while the hint is visible. */
+.zero-messaging-workspace .zero-messaging-main { position:relative }
+.zero-messaging-drop {
+  position:absolute;
+  inset:var(--zero-theme-space-3, .75rem);
+  z-index:3;
+  pointer-events:none;
+  display:grid;
+  place-content:center;
+  justify-items:center;
+  text-align:center;
+  gap:var(--zero-theme-space-2, .5rem);
+  padding:var(--zero-theme-space-3, .75rem);
+  color:var(--foreground);
+  background:color-mix(in oklab, var(--background) 94%, transparent);
+  border:var(--zero-theme-focus-width, 2px) dashed var(--ring);
+  border-radius:var(--zero-theme-radius-surface, .625rem);
+  font-size:var(--zero-type-body-size, .875rem);
+}
+.zero-messaging-drop strong { font-weight:var(--zero-theme-weight-semibold, 600) }
+.zero-messaging-drop span { color:var(--muted-foreground); font-size:var(--zero-type-support-size, .8125rem) }

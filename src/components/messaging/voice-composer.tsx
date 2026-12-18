@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Check } from '../animate-ui/icons/check';
 import { Trash } from '../animate-ui/icons/trash';
 import { Button } from '../ui/button';
+import { MessagingTooltip } from './messaging-tooltip';
 import { MessagingComposer, type MessagingComposerProps } from './messaging-composer';
 import { useVoiceRecording, VOICE_MAX_SECONDS } from './use-voice-recording';
 import { VoicePlayer } from './voice-player';
@@ -83,16 +84,22 @@ export function VoiceComposer({ composer, active, maxBytes, stage }: Props) {
         : voice.phase === 'requesting' ? 'Waiting for microphone access…' : 'Finishing recording…'}
     </div>
     <div className="zero-messaging-voice-row">
-      <Button type="button" size="icon" variant="ghost" aria-label="Delete recording" onClick={discard}><Trash aria-hidden="true" /></Button>
+      <MessagingTooltip label="Delete recording">
+        <Button type="button" size="icon" variant="ghost" aria-label="Delete recording" onClick={discard}><Trash aria-hidden="true" /></Button>
+      </MessagingTooltip>
       {draft ? <>
         <VoicePlayer source={draft} name="Voice preview" />
-        <Button type="button" size="icon" aria-label="Attach voice message" onClick={() => { if (stage(draft)) setDraft(null); }}>
-          <Check aria-hidden="true" />
-        </Button>
+        <MessagingTooltip label="Attach voice message">
+          <Button type="button" size="icon" aria-label="Attach voice message" onClick={() => { if (stage(draft)) setDraft(null); }}>
+            <Check aria-hidden="true" />
+          </Button>
+        </MessagingTooltip>
       </> : <>
         <RecordingMeter levels={voice.levels} elapsed={voice.elapsed} />
-        <Button type="button" size="icon" aria-label="Stop recording" className="zero-messaging-stop"
-          disabled={voice.phase !== 'recording'} onClick={voice.stop}><span aria-hidden="true" /></Button>
+        <MessagingTooltip label="Stop recording" disabled={voice.phase !== 'recording'}>
+          <Button type="button" size="icon" aria-label="Stop recording" className="zero-messaging-stop"
+            disabled={voice.phase !== 'recording'} onClick={voice.stop}><span aria-hidden="true" /></Button>
+        </MessagingTooltip>
       </>}
     </div>
   </div>;

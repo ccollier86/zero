@@ -17,7 +17,10 @@ test('history grant metadata admits only a complete positive versioned boundary'
 test('older capability projections remain readable and optional configured integrations are strictly boolean', () => {
   expect(() => assertMessagingCapabilities(legacy)).not.toThrow();
   expect(() => assertMessagingCapabilities({ ...legacy, assistant: true, notifications: false })).not.toThrow();
-  for (const key of ['assistant', 'notifications', 'portal', 'supportInboxes', 'historyPeriods', 'readSharing', 'reuseMatchingGroup']) for (const value of ['true', 1, null, {}]) {
+  expect(() => assertMessagingCapabilities({ ...legacy, directOnly: true, reuseMatchingDirect: true })).not.toThrow();
+  expect(() => assertMessagingCapabilities({ ...legacy, portal: true, support: true, reuseMatchingDirect: true })).toThrow('Invalid messaging response.');
+  expect(() => assertMessagingCapabilities({ ...legacy, portal: true, support: true, sharedItems: true })).toThrow('Invalid messaging response.');
+  for (const key of ['assistant', 'notifications', 'portal', 'supportInboxes', 'historyPeriods', 'readSharing', 'reuseMatchingGroup', 'reuseMatchingDirect', 'sharedItems']) for (const value of ['true', 1, null, {}]) {
     expect(() => assertMessagingCapabilities({ ...legacy, [key]: value })).toThrow('Invalid messaging response.');
   }
 });

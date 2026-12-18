@@ -4,7 +4,7 @@
   flex-direction: column;
   width: min(18rem, calc(100vw - 1.5rem));
   padding: var(--zero-theme-space-1, .25rem);
-  border-radius: calc(2 * var(--zero-theme-radius-panel, .5rem));
+  border-radius: var(--zero-theme-radius-surface, .625rem);
   background: var(--popover);
   color: var(--popover-foreground);
   box-shadow: var(--zero-theme-shadow-floating, var(--shadow-md));

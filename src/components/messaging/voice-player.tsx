@@ -4,6 +4,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, typ
 import { Download } from '../animate-ui/icons/download';
 import { X } from '../animate-ui/icons/x';
 import { Button } from '../ui/button';
+import { MessagingTooltip } from './messaging-tooltip';
 import { BlogMediaContext, useMediaController } from '../blog/blog-media-controller';
 import { AudioPlayerPlayButton, AudioPlayerProgress, AudioPlayerTimeDisplay, AudioPlayerWaveform } from '../blog/blog-media-controls';
 import './voice-player.css';
@@ -197,19 +198,23 @@ export function VoicePlayer({ source, name, onDownload }: VoicePlayerProps) {
   return <BlogMediaContext.Provider value={media}>
     <div className="zero-voice" role="group" aria-label={`Voice note, ${name}`}>
       <audio hidden ref={bind} preload="metadata" />
-      <AudioPlayerPlayButton variant="default" size="icon" animateIcon={false} className="zero-voice-play"
-        aria-label={label} onClick={event => beforePlay.current?.(event)}>
-        {loading ? <X aria-hidden="true" /> : undefined}
-      </AudioPlayerPlayButton>
+      <MessagingTooltip label={label}>
+        <AudioPlayerPlayButton variant="default" size="icon" animateIcon={false} className="zero-voice-play"
+          aria-label={label} onClick={event => beforePlay.current?.(event)}>
+          {loading ? <X aria-hidden="true" /> : undefined}
+        </AudioPlayerPlayButton>
+      </MessagingTooltip>
       <div className="zero-voice-body" dir="ltr" style={{ '--voice-progress': `${fraction * 100}%` } as CSSProperties}>
         <div className="zero-voice-track" aria-hidden="true"><AudioPlayerWaveform interactive={false} /></div>
         <AudioPlayerProgress aria-label="Seek voice note" step="0.1" />
         <span className="zero-voice-time"><span role="status">{hint}</span>{!hint && clock}</span>
       </div>
-      {onDownload && <Button type="button" variant="ghost" size="icon-sm" animateIcon={false}
-        className="zero-voice-download" aria-label="Download voice note" onClick={onDownload}>
-        <Download aria-hidden="true" size={17} />
-      </Button>}
+      {onDownload && <MessagingTooltip label="Download voice note">
+        <Button type="button" variant="ghost" size="icon-sm" animateIcon={false}
+          className="zero-voice-download" aria-label="Download voice note" onClick={onDownload}>
+          <Download aria-hidden="true" size={17} />
+        </Button>
+      </MessagingTooltip>}
     </div>
   </BlogMediaContext.Provider>;
 }

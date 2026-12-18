@@ -1,6 +1,7 @@
 /** One scoped view owner over the existing native messaging facade. No polling database or second authentication client. */
 import type { ConversationRecord, DurableMessage, MessagingMention, MessagingPerson } from '../../messaging/contracts';
-import { MessagingLiveError } from '../../messaging/live-error';
+import { MessagingLiveError, messagingLiveHttpFailure } from '../../messaging/live-error';
+import { WorkspaceInbox } from './workspace-inbox';
 import { MessagingWorkspaceSends } from './workspace-send';
 import { MessagingWorkspaceTranscript } from './workspace-transcript';
 import { MessagingWorkspaceUploads } from './workspace-uploads';
@@ -8,20 +9,63 @@ import { MessagingWorkspaceCommands } from './workspace-command';
 import type { MessagingMutationOptions, MessagingReceipt } from '../../messaging/contracts';
 import { initialMessagingWorkspaceState, messagingErrorStatus, type MessagingWorkspaceState, type MessagingWorkspaceControllerOptions, type WorkspaceSource } from './workspace-state';
 
+/** A transient GET can defer. Keep a concurrent refusal observable even if another read loses the network first. */
+async function refreshRead<T>(read: () => Promise<T>): Promise<T | null> {
+  try { return await read(); }
+  catch (error) {
+    const status = messagingErrorStatus(error);
+    if (status !== undefined ? messagingLiveHttpFailure(status).retryable
+      : error instanceof TypeError || error instanceof DOMException && error.name === 'TimeoutError') return null;
+    throw error;
+  }
+}
+
+/** Bridge brief outages before the first authorized snapshot. Never retry a command or retain a partial grant. */
+async function initialRead<T>(signal: AbortSignal, current: () => boolean, read: () => Promise<T | null>): Promise<T | null> {
+  for (const delay of [0, 500, 1500, 3000]) {
+    if (!current()) break;
+    if (delay) await new Promise<void>(resolve => {
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', done);
+        if (typeof window !== 'undefined') window.removeEventListener('online', done);
+        resolve();
+      };
+      const timer = setTimeout(done, delay);
+      signal.addEventListener('abort', done, { once: true });
+      if (typeof window !== 'undefined') window.addEventListener('online', done, { once: true });
+    });
+    if (!current()) break;
+    const value = await read();
+    if (value !== null) return value;
+  }
+  return null;
+}
+
 export class MessagingWorkspaceController {
   private state = initialMessagingWorkspaceState(); private readonly listeners = new Set<() => void>();
   private readonly abort = new AbortController(); private selectedAbort: AbortController | null = null;
-  private stopList: (() => void) | undefined; private stopHead: (() => void) | undefined; private stopPeople: (() => void) | undefined;
+  private stopHead: (() => void) | undefined; private stopPeople: (() => void) | undefined;
   private peopleGeneration = 0;
   private readonly deniedSelections = new Set<string>();
   private transcript: MessagingWorkspaceTranscript | null = null; private selection = 0; private started = false; private following = true;
-  private listEpoch = 0; private readonly cursors: Array<string | undefined> = [undefined];
+  private readonly inbox: WorkspaceInbox;
   private readonly sends: MessagingWorkspaceSends; private readonly uploads: MessagingWorkspaceUploads;
   private readonly commands: MessagingWorkspaceCommands;
   private reading: Promise<void> | null = null; private readonly readPositions = new Map<string, number>();
   private refreshing: { epoch: number; task: Promise<void>; again: boolean } | null = null;
+  private deferredRefresh: number | null = null;
   private readonly maximum: number;
   constructor(readonly source: WorkspaceSource, readonly userId: string, private readonly options: MessagingWorkspaceControllerOptions = {}) {
+    this.inbox = new WorkspaceInbox(source, this.abort.signal, this.current, value => {
+      const items = value.conversations.filter(row => !this.deniedSelections.has(row.id));
+      const wasVisible = this.state.conversations.some(row => row.id === this.state.selectedId);
+      this.set({ ...value, conversations: items });
+      if (!value.loadingConversations && !value.listError) this.receiveList(items, wasVisible);
+    }, () => {
+      this.denySelection();
+      this.set({ conversations: [], conversationsCursor: null, loadingConversations: false, status: 'error' });
+    });
     this.maximum = options.maxMessages ?? 500;
     if (!Number.isSafeInteger(this.maximum) || this.maximum < 50 || this.maximum > 1000) throw new Error('Messaging maxMessages must be an integer between 50 and 1000.');
     this.uploads = new MessagingWorkspaceUploads(source, this.current, this.abort.signal, () => this.draftChanged());
@@ -38,18 +82,18 @@ export class MessagingWorkspaceController {
   async start(): Promise<void> {
     if (this.started || !this.current()) return; this.started = true;
     try {
-      const capabilities = await this.source.capabilities(); if (!this.current()) return;
+      const capabilities = await initialRead(this.abort.signal, this.current, () => refreshRead(() => this.source.capabilities()));
+      if (!this.current()) return;
+      if (!capabilities) throw new Error('No messaging capabilities');
       if (!capabilities.enabled) { this.set({ status: 'disabled' }); return; }
       this.set({ status: 'ready', capabilities });
-      this.watchList(0);
+      this.latestConversations();
     } catch (error) { if (this.current()) this.set({ status: messagingErrorStatus(error) === 404 ? 'disabled' : 'error', error: 'Messaging could not be loaded. Please retry.' }); }
   }
-  async moreConversations(): Promise<void> {
-    if (!this.current() || !this.state.conversationsCursor || this.state.loadingConversations) return;
-    const page = this.state.conversationPage + 1; this.cursors[page] = this.state.conversationsCursor; this.watchList(page);
-  }
-  previousConversations(): void { if (this.current() && this.state.conversationPage > 0 && !this.state.loadingConversations) this.watchList(this.state.conversationPage - 1); }
-  latestConversations(archived = this.state.showArchived): void { if (this.current()) { this.cursors.splice(1); this.set({ showArchived: archived }); this.watchList(0); } }
+  async moreConversations(): Promise<void> { this.inbox.move('older'); }
+  previousConversations(): void { this.inbox.move('newer'); }
+  scrollConversations(direction: 'newer' | 'older'): void { this.inbox.move(direction, true); }
+  latestConversations(archived = this.state.showArchived): void { if (this.current()) this.inbox.reset(archived); }
   async select(id: string | null): Promise<void> {
     if (!this.current() || id === this.state.selectedId && !this.selectedAbort?.signal.aborted) return;
     const epoch = ++this.selection; ++this.peopleGeneration; this.selectedAbort?.abort(); this.stopHead?.(); this.stopPeople?.(); this.transcript?.close(); this.transcript = null; this.reading = null;
@@ -57,11 +101,24 @@ export class MessagingWorkspaceController {
     const current = () => this.current() && epoch === this.selection && !signal.aborted;
     this.following = true;
     this.set({ selectedId: id, conversation: null, people: {}, messages: [], loading: !!id, loadingOlder: false, hasOlder: false, hasNewer: false,
-      error: null, readError: null, visibility: 'conversation', draft: id ? this.sends.draft(id) : initialEmpty.draft, uploads: id ? this.uploads.snapshot(id) : [], live: 'connecting' });
+      error: null, uploadError: null, readError: null, visibility: 'conversation', draft: id ? this.sends.draft(id) : initialEmpty.draft, uploads: id ? this.uploads.snapshot(id) : [], live: 'connecting' });
     if (!id) return;
     try {
-      const [conversation, people, page] = await Promise.all([this.source.conversations.get(id, { signal }), this.source.conversations.people(id, { signal }), this.source.messages.list(id, { limit: 50 }, { signal })]);
+      const initial = await initialRead(signal, current, async () => {
+        const [conversation, people, page] = await Promise.all([
+          refreshRead(() => this.source.conversations.get(id, { signal })),
+          refreshRead(() => this.source.conversations.people(id, { signal })),
+          refreshRead(() => this.source.messages.list(id, { limit: 50 }, { signal })),
+        ]);
+        return conversation && people && page ? { conversation, people, page } : null;
+      });
       if (!current()) return;
+      if (!initial) {
+        abort.abort();
+        this.set({ loading: false, live: 'unavailable', error: 'Could not open this conversation. Please try again.' });
+        return;
+      }
+      const { conversation, people, page } = initial;
       this.deniedSelections.delete(id);
       this.set({ conversation }); this.receivePeople(people.items);
       const onError = (error: unknown) => { if (!current()) return; if (error instanceof MessagingLiveError && !error.retryable) this.denySelection(); else this.set({ live: 'unavailable' }); };
@@ -78,7 +135,7 @@ export class MessagingWorkspaceController {
       this.stopHead = this.source.watchMessages(id, value => { if (!current()) return;
         this.transcript?.receive(value);
         // A consent or membership change can reach the head before the inbox, including an off-page selection.
-        if (value.history && value.history.revision > (this.state.conversation?.revision ?? 0)) void this.refreshSelected(epoch);
+        if (this.deferredRefresh === epoch || value.history && value.history.revision > (this.state.conversation?.revision ?? 0)) void this.refreshSelected(epoch);
       }, { signal, query: { limit: 50 }, onError, onConnection: live => { if (current()) this.set({ live }); } });
       if (current()) this.set({ loading: false });
     } catch { if (current()) this.denySelection(); }
@@ -106,7 +163,7 @@ export class MessagingWorkspaceController {
   setVisibility(visibility: 'conversation' | 'staff', expectedId = this.state.selectedId): void {
     if (!this.current() || expectedId !== this.state.selectedId || !this.state.conversation || !this.canEdit() || this.state.uploads.length
       || visibility === 'staff' && this.state.conversation.participants.find(row => row.id === this.userId)?.role !== 'staff') return;
-    this.set({ visibility }); this.draftChanged();
+    this.set({ visibility, uploadError: null }); this.draftChanged();
   }
   send(retry = false, visibility: 'conversation' | 'staff' = 'conversation', expectedId = this.state.selectedId): Promise<void> {
     const id = this.state.selectedId, conversation = this.state.conversation;
@@ -116,8 +173,9 @@ export class MessagingWorkspaceController {
   reconcileSend(expectedId = this.state.selectedId): Promise<void> { return this.state.selectedId && expectedId === this.state.selectedId ? this.sends.reconcile(this.state.selectedId, this.state.visibility) : Promise.resolve(); }
   addFiles(files: readonly File[], visibility: 'conversation' | 'staff' = 'conversation', expectedId = this.state.selectedId): void {
     if (!this.canEdit() || !this.state.selectedId || expectedId !== this.state.selectedId || visibility !== this.state.visibility) return;
+    this.set({ uploadError: null });
     try { this.uploads.add(this.state.selectedId, files, this.state.capabilities!.maxUploadBytes, visibility); }
-    catch { this.set({ error: 'Choose up to ten supported files within the upload limit. Retained draft files are also bounded to 256 MiB.' }); }
+    catch { this.set({ uploadError: 'Choose up to ten supported files within the upload limit. Retained draft files are also bounded to 256 MiB.' }); }
   }
   retryFile(id: string): Promise<void> { return this.canEdit() && this.state.uploads.some(row => row.id === id) ? this.uploads.retry(id) : Promise.resolve(); }
   removeFile(id: string): Promise<void> { return this.canEdit() && this.state.uploads.some(row => row.id === id) ? this.uploads.remove(id).catch(() => { this.set({ error: 'The file was removed from this draft; server cleanup is not yet confirmed.' }); }) : Promise.resolve(); }
@@ -152,9 +210,9 @@ export class MessagingWorkspaceController {
   }
   create(input: Parameters<WorkspaceSource['conversations']['create']>[0]): Promise<void> {
     const intent = structuredClone(input);
-    const audience = intent.reuseMatchingGroup ? new Set([this.userId, ...intent.userIds]) : undefined;
+    const audience = intent.reuseMatchingGroup || intent.reuseMatchingDirect ? new Set([this.userId, ...intent.userIds]) : undefined;
     return this.conversationCommand('Start conversation', 'conversation.create',
-      options => this.source.conversations.create(intent, options), undefined, audience);
+      options => this.source.conversations.create(intent, options), undefined, audience, intent.reuseMatchingDirect);
   }
   openAssistant(id: string): Promise<void> { return this.conversationCommand('Open assistant', 'assistant.open', options => this.source.assistants.open(id, {}, options)); }
   openSupport(mode?: 'assistant' | 'human', inboxId?: string): Promise<void> {
@@ -211,7 +269,7 @@ export class MessagingWorkspaceController {
         return detail.resolution;
       }, () => { if (selection === this.selection) void this.refreshSelected(selection); });
   }
-  dispose(): void { this.abort.abort(); this.selectedAbort?.abort(); this.stopList?.(); this.stopHead?.(); this.stopPeople?.(); this.transcript?.close(); this.uploads.clear(); this.sends.clear(); this.commands.clear(); this.listeners.clear(); this.state = initialEmpty; }
+  dispose(): void { this.abort.abort(); this.selectedAbort?.abort(); this.inbox.close(); this.stopHead?.(); this.stopPeople?.(); this.transcript?.close(); this.uploads.clear(); this.sends.clear(); this.commands.clear(); this.listeners.clear(); this.state = initialEmpty; }
   private canEdit(): boolean { return this.current() && !!this.state.conversation && !['sending', 'unknown'].includes(this.state.draft.phase); }
   private receivePeople(rows: readonly MessagingPerson[]): void {
     const people: Record<string, MessagingPerson> = Object.fromEntries(rows.map(row => [row.id, row])), id = this.state.selectedId;
@@ -233,51 +291,57 @@ export class MessagingWorkspaceController {
     if (id) { if (this.deniedSelections.size >= 256) this.deniedSelections.delete(this.deniedSelections.values().next().value!); this.deniedSelections.add(id); }
     this.set({ conversation: null, people: {}, messages: [], conversations: this.state.conversations.filter(row => row.id !== id), loading: false, live: 'unavailable', error: 'This conversation is unavailable. Recheck your access before retrying.', draft: initialEmpty.draft, uploads: [] });
   }
-  private listFailure(error: unknown): void { if (!this.current()) return; if (error instanceof MessagingLiveError && !error.retryable) { this.denySelection(); this.set({ conversations: [], status: 'error' }); } }
-  private watchList(page: number): void {
-    const epoch = ++this.listEpoch; this.stopList?.(); this.set({ loadingConversations: true, conversationPage: page });
-    this.stopList = this.source.watchConversations(value => {
-      if (!this.current() || epoch !== this.listEpoch) return;
-      const items = value.items.filter(row => !this.deniedSelections.has(row.id));
-      this.set({ conversations: items, conversationsCursor: value.nextCursor, loadingConversations: false, listError: null });
-      const selected = items.find(row => row.id === this.state.selectedId); if (selected) {
-        const before = this.state.conversation;
-        if (before && !this.selectedAbort?.signal.aborted && selected.revision >= before.revision) this.set({ conversation: selected });
-        if (before && (before.participants.length !== selected.participants.length || before.participants.some((row, index) => row.id !== selected.participants[index]?.id || row.role !== selected.participants[index]?.role))) void this.refreshSelected(this.selection);
-      }
-      else if (this.state.conversation) void this.refreshSelected(this.selection);
-    }, { signal: this.abort.signal, query: { limit: 25, after: this.cursors[page], archived: this.state.showArchived }, onError: error => {
-      if (epoch === this.listEpoch) { this.set({ loadingConversations: false, listError: 'Conversation updates are unavailable. Reconnecting; the retained page is not a fresh empty result.' }); this.listFailure(error); }
-    } });
+  private receiveList(items: readonly ConversationRecord[], wasVisible: boolean): void {
+    const selected = items.find(row => row.id === this.state.selectedId); if (selected) {
+      const before = this.state.conversation;
+      if (before && !this.selectedAbort?.signal.aborted && selected.revision >= before.revision) this.set({ conversation: selected });
+      if (before && (before.participants.length !== selected.participants.length || before.participants.some((row, index) => row.id !== selected.participants[index]?.id || row.role !== selected.participants[index]?.role))) void this.refreshSelected(this.selection);
+    }
+    else if (wasVisible && this.state.conversation) void this.refreshSelected(this.selection);
   }
   private refreshSelected(epoch: number): Promise<void> {
-    const id = this.state.selectedId; if (!id || !this.current() || epoch !== this.selection) return Promise.resolve();
+    const id = this.state.selectedId, signal = this.selectedAbort?.signal;
+    if (!id || !signal || signal.aborted || !this.current() || epoch !== this.selection) return Promise.resolve();
     if (this.refreshing?.epoch === epoch) { this.refreshing.again = true; return this.refreshing.task; }
+    this.deferredRefresh = null;
     const owner = { epoch, again: false, task: Promise.resolve() };
+    const current = () => this.current() && epoch === this.selection && !signal.aborted;
     owner.task = Promise.resolve().then(async () => {
-      const peopleGeneration = this.peopleGeneration;
-      try { const [conversation, people] = await Promise.all([this.source.conversations.get(id, { signal: this.selectedAbort?.signal }), this.source.conversations.people(id, { signal: this.selectedAbort?.signal })]);
-        if (this.current() && epoch === this.selection && !this.selectedAbort?.signal.aborted) {
-          if (conversation.revision >= (this.state.conversation?.revision ?? 0)) this.set({ conversation });
-          if (peopleGeneration === this.peopleGeneration) this.receivePeople(people.items);
-        }
-      } catch { if (this.current() && epoch === this.selection && !this.selectedAbort?.signal.aborted) this.denySelection(); }
-      finally { if (this.refreshing === owner) this.refreshing = null; if (owner.again && this.current() && epoch === this.selection && !this.selectedAbort?.signal.aborted) void this.refreshSelected(epoch); }
+      try {
+        if (!current()) return;
+        const peopleGeneration = this.peopleGeneration;
+        const [conversation, people] = await Promise.all([
+          refreshRead(() => this.source.conversations.get(id, { signal })),
+          refreshRead(() => this.source.conversations.people(id, { signal })),
+        ]);
+        if (!current()) return;
+        // The next authorized head snapshot (including normal stream renewal) rechecks both reads without a new polling loop.
+        if (conversation === null || people === null) { this.deferredRefresh = epoch; return; }
+        if (conversation.revision >= (this.state.conversation?.revision ?? 0)) this.set({ conversation });
+        if (peopleGeneration === this.peopleGeneration) this.receivePeople(people.items);
+      } catch { if (current()) this.denySelection(); }
+      finally { if (this.refreshing === owner) this.refreshing = null; if (owner.again && current()) void this.refreshSelected(epoch); }
     }); this.refreshing = owner; return owner.task;
   }
-  private conversationCommand(label: string, operation: string, run: (options: MessagingMutationOptions) => Promise<ConversationRecord>, expectedId?: string, audience?: ReadonlySet<string>): Promise<void> {
+  private conversationCommand(label: string, operation: string, run: (options: MessagingMutationOptions) => Promise<ConversationRecord>, expectedId?: string, audience?: ReadonlySet<string>, direct = false): Promise<void> {
     const epoch = this.selection;
     return this.commands.execute(label, run, async (receipt: MessagingReceipt) => {
       if (receipt.operation !== operation || !receipt.resourceId || expectedId && receipt.resourceId !== expectedId) throw new Error();
+      // An accepted receipt alone cannot re-admit a peer after a block or relationship change.
+      if (direct) {
+        const reopened = await run({ requestId: receipt.requestId, signal: this.abort.signal });
+        if (reopened.id !== receipt.resourceId) throw new Error();
+        return reopened;
+      }
       return this.source.conversations.get(receipt.resourceId, { signal: this.abort.signal });
     }, (value: ConversationRecord) => {
       if (!value || expectedId && value.id !== expectedId) throw new Error(); this.latestConversations(expectedId ? this.state.showArchived : false);
       if (epoch !== this.selection) return;
       // A valid receipt can precede a roster change. Never redirect a private draft to a different audience.
-      if (audience && (value.kind !== 'group' || value.archived || value.managedGroupId || value.participants.length !== audience.size
+      if (audience && (value.kind !== (direct ? 'direct' : 'group') || value.archived || value.managedGroupId || value.participants.length !== audience.size
         || value.participants.some(person => person.kind !== 'user' || !audience.has(person.id))
         || new Set(value.participants.map(person => person.id)).size !== audience.size)) {
-        this.set({ error: 'The group changed. Review its current members before opening it from Messages.' });
+        this.set({ error: direct ? 'This conversation is no longer available.' : 'The group changed. Review its current members before opening it from Messages.' });
         return;
       }
       if (this.state.selectedId === value.id) { this.set({ conversation: value }); void this.refreshSelected(epoch); }

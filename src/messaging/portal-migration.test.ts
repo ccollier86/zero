@@ -16,7 +16,7 @@ test('portal indexes, membership history and group lookup preserve published mes
     'd9012328296a7f4799792efe76d87fb4795af186a807e8fdfe048629e1cbbccb',
     'cc4c85546d3a9142f05994472055c6c43a8fb4fd2431ed265a7a6375bf3b09c2',
   ];
-  expect(messagingRealm.version).toBe('15');
+  expect(messagingRealm.version).toBe('17');
   expect(messagingRealm.migrationChecksums.slice(0, 9).map(value => value.checksum)).toEqual(released);
   // Pin both additions from the Zero 2.12.0 main release (9d5cf1c6).
   expect(messagingRealm.migrationChecksums.slice(9, 11)).toEqual([
@@ -28,5 +28,7 @@ test('portal indexes, membership history and group lookup preserve published mes
     { version: '013', checksum: 'b85259ff5b96596b920dd56668c4bffe2e04efe4bc8fd7f382dd53e50ba9455f' },
     { version: '014', checksum: 'b4461a38010761866d3cdb1b41f11e39ec52881b070bbd025baa1f2c23cf02e6' },
   ]);
-  expect(messagingRealm.migrationChecksums.slice(14).map(entry => entry.version)).toEqual(['015']);
+  // Pin the mention column from Zero 2.16.1 (c468128c).
+  expect(messagingRealm.migrationChecksums[14]).toEqual({ version: '015', checksum: 'd9cf22f3f9227907df40dcad828707e2fd074161cdd4e889ec670e6db101cb1e' });
+  expect(messagingRealm.migrationChecksums.slice(15).map(entry => entry.version)).toEqual(['016', '017']);
 });

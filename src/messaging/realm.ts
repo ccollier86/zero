@@ -28,6 +28,7 @@ import { reconcileMessagingGroup } from './group-commands';
 import { MESSAGING_READ_SHARING_TABLES, MESSAGING_READ_SHARING_MIGRATION } from './read-sharing-model';
 import { setMessagingReadSharing, readMessagingReadSharing, readMessagingReadTime } from './read-sharing';
 import { readMatchingGroup } from './matching-group';
+import { readMatchingDirect } from './matching-direct';
 import { readMessagingRoster } from './mention-roster';
 import { listMessagingHistoryMessages, listMessagingHistoryPeriods } from './membership-history';
 import { createMessagingVisitor, guardMessagingVisitorRead, readMessagingVisitor, revokeMessagingVisitor, withMessagingVisitorGuards } from './visitor-session';
@@ -39,7 +40,7 @@ function query(handler: (context: Parameters<DatabaseReadQueryHandler>[0], input
   };
 }
 export const messagingRealm = defineDatabaseRealm({
-  name: 'zero-messaging', version: '15', tables: { ...MESSAGING_TABLES, ...MESSAGING_READ_SHARING_TABLES, ...MESSAGING_ATTACHMENT_TABLES, ...MESSAGING_JOB_TABLES, ...MESSAGING_REVIEW_TABLES, ...MESSAGING_NOTIFICATION_TABLES,
+  name: 'zero-messaging', version: '17', tables: { ...MESSAGING_TABLES, ...MESSAGING_READ_SHARING_TABLES, ...MESSAGING_ATTACHMENT_TABLES, ...MESSAGING_JOB_TABLES, ...MESSAGING_REVIEW_TABLES, ...MESSAGING_NOTIFICATION_TABLES,
     messaging_members: { ...MESSAGING_TABLES.messaging_members!, relationship_epoch: 'TEXT', history_generation: 'INTEGER NOT NULL DEFAULT 0', has_voluntary_history: 'INTEGER NOT NULL DEFAULT 0' },
     messaging_messages: { ...MESSAGING_TABLES.messaging_messages!, edit_conversation_revision: 'INTEGER NOT NULL DEFAULT 0', mentions_json: 'TEXT' },
     messaging_history_periods: { id: 'TEXT PRIMARY KEY', scope_id: 'TEXT NOT NULL', participant_id: 'TEXT NOT NULL', member_id: 'TEXT NOT NULL', conversation_id: 'TEXT NOT NULL',
@@ -155,6 +156,22 @@ export const messagingRealm = defineDatabaseRealm({
   } }, MESSAGING_READ_SHARING_MIGRATION, { version: '015', description: 'Explicit participant mentions on new messages only', safety: 'safe', up(database) {
     // Existing @text is never a selection or permission to deliver a mention.
     database.run('ALTER TABLE messaging_messages ADD COLUMN mentions_json TEXT');
+  } }, { version: '016', description: 'Index current direct conversations by pair, admission and activity', safety: 'safe', up(database) {
+    // Both original participant orders remain valid. No change to history, ownership or receipts.
+    database.run(`CREATE INDEX messaging_direct_pair ON messaging_conversations(scope_id,members_json,relationship_epoch,public_updated_at DESC,id)
+      WHERE kind='direct' AND archived=0 AND managed_group_id IS NULL`);
+  } }, { version: '017', description: 'Index public attachment, link and email candidates in each visible timeline', safety: 'safe', up(database) {
+    // Freeze the predicates in the migration. Staff cursors count notes but the indexes never include them.
+    for (const sequence of ['public_sequence', 'sequence']) {
+      for (const [kind, filter] of Object.entries({
+        attachments: "attachment_ids!='[]'",
+        links: "(instr(lower(text),'http://')>0 OR instr(lower(text),'https://')>0 OR instr(lower(text),'www.')>0)",
+        emails: "instr(text,'@')>0",
+      })) {
+        database.run(`CREATE INDEX messaging_shared_${kind}_${sequence} ON messaging_messages(conversation_id,scope_id,${sequence})
+          WHERE visibility='conversation' AND deleted=0 AND ${filter}`);
+      }
+    }
   } }],
   commands: withMessagingCommitHints(withMessagingVisitorGuards({
     'messaging.visitor.create': createMessagingVisitor, 'messaging.visitor.revoke': revokeMessagingVisitor,
@@ -182,6 +199,7 @@ export const messagingRealm = defineDatabaseRealm({
   // Session resolution is a closed server transport query, never general Sync.
   queries: { 'messaging.visitor.session': query(readMessagingVisitor), 'messaging.assistant.route': query(readMessagingAssistantRoute),
     'messaging.group.match': query(readMatchingGroup),
+    'messaging.direct.match': query(readMatchingDirect),
     'messaging.history.periods': query(listMessagingHistoryPeriods), 'messaging.history.messages': query(listMessagingHistoryMessages),
     'messaging.conversation.read-sharing': query(readMessagingReadSharing),
     'messaging.conversation.read-time': query(readMessagingReadTime),

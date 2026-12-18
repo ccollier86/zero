@@ -26,6 +26,7 @@ import { selectMessagingConversationAssistant, type MessagingAssistantRoute } fr
 import { cloneDatabaseSerializableValue } from '../databases/database-operations';
 import type { MessagingRelationshipNotice, MessagingRelationshipReader } from './relationship-policy';
 import { captureGroupReuse, groupRoster } from './matching-group';
+import { captureDirectReuse } from './matching-direct';
 import { captureMessagingMentions } from './message-mentions';
 import { mentionLabel } from './mention-boundaries';
 import type { MessagingRoster } from './mention-roster';
@@ -140,7 +141,8 @@ export class MessagingService {
     const people = (ids: readonly string[]) => (this.deps.directory.resolve?.(scope, ids) ?? []).map(row => ({ ...row,
       ...(this.deps.privateAvatar ? { privateAvatar: privateAvatar(row.id) ?? null } : {}) }));
     const roster = (id: string, signal?: AbortSignal) => read<MessagingRoster>('messaging.conversation.roster', { id: messagingId(id) }, signal);
-    const mentionScope = !!this.deps.directory.resolve && (identity.sessionKind !== 'native' || identity.scope?.includes('messaging:write'));
+    const writeScope = identity.sessionKind !== 'native' || identity.scope?.includes('messaging:write');
+    const mentionScope = !!this.deps.directory.resolve && writeScope;
     /** Use current named eligibility, never a fallback label, stale client list or an account outside this chat. */
     const mentionTargets = (record: MessagingRoster, displays: readonly MessagingDirectoryEntry[]) => {
       const labels = new Map<string, string>();
@@ -163,8 +165,10 @@ export class MessagingService {
       const inbox = row.inboxId ? this.deps.config.supportInboxes?.[row.inboxId] : undefined;
       return { ...row, ...(assistant ? { assistantName: assistant.name } : {}), ...(inbox ? { inboxTitle: inbox.title } : {}) };
     });
-    const conversation = async (id: string, signal?: AbortSignal) => {
-      const captured = actor(), check = final(captured), row = await read<ConversationRecord>('messaging.conversation', { id: messagingId(id) }, signal);
+    const conversation = async (id: string, signal?: AbortSignal, directPeer?: string) => {
+      const captured = actor(), check = final(captured, !!directPeer, directPeer ? [directPeer] : []);
+      const row = await read<ConversationRecord>('messaging.conversation', { id: messagingId(id),
+        ...(directPeer ? { directPeer, contactsOnly: this.deps.config.directory === 'contacts' } : {}) }, signal);
       check(); const result = decorate([row])[0]!; check(); return result;
     };
     const message = (conversationId: string, id: string, signal?: AbortSignal) => read<DurableMessage>('messaging.message', { conversationId: messagingId(conversationId), id: messagingId(id) }, signal);
@@ -235,8 +239,9 @@ export class MessagingService {
       capabilities: async () => {
         const captured = actor();
         return { enabled: true, directory: this.deps.config.directory, canSupport: captured.staff, maxMessageLength: this.deps.config.maxMessageLength, maxParticipants: this.deps.config.maxParticipants, maxUploadBytes: this.deps.config.maxUploadBytes,
-          ...(!captured.portal && captured.kind === 'user' ? { readSharing: true } : {}),
+          ...(!captured.portal && captured.kind === 'user' ? { readSharing: true, sharedItems: true } : {}),
           ...(!captured.portal && captured.kind === 'user' && mentionScope ? { mentions: true } : {}),
+          ...(!captured.portal && captured.kind === 'user' && writeScope ? { reuseMatchingDirect: true } : {}),
           ...(!captured.portal && captured.directEpochs === undefined ? { historyPeriods: true } : {}),
           ...(!captured.portal && captured.kind === 'user' && captured.directEpochs === undefined
             && this.deps.config.maxParticipants >= 3 ? { reuseMatchingGroup: true } : {}),
@@ -277,18 +282,18 @@ export class MessagingService {
           check(); return { items, hasMore: false, nextCursor: null };
         }),
         create: (input, options) => {
-          const r = messagingRecord(input, ['kind', 'title', 'userIds', 'reuseMatchingGroup']), opts = mutation(options), users = [...new Set(messagingArray(r.userIds, this.deps.config.maxParticipants - 1).map(messagingId))];
+          const r = messagingRecord(input, ['kind', 'title', 'userIds', 'reuseMatchingGroup', 'reuseMatchingDirect']), opts = mutation(options), users = [...new Set(messagingArray(r.userIds, this.deps.config.maxParticipants - 1).map(messagingId))];
           const kind = messagingChoice(r.kind ?? (users.length === 1 ? 'direct' : 'group'), ['direct', 'group']);
-          const reuse = captureGroupReuse(kind, r.reuseMatchingGroup);
+          const reuse = captureGroupReuse(kind, r.reuseMatchingGroup), reuseDirect = captureDirectReuse(kind, r.reuseMatchingDirect);
           if (this.deps.relationships && kind !== 'direct') messagingFail('MESSAGING_FORBIDDEN', 403);
           peer(users);
           const id = 'conversation_' + messagingHash([scopeId, identity.userId, opts.requestId]).slice(0, 40);
           return afterCommit(write<{ id: string }>('messaging.conversation.create', { id, kind, title: messagingText(r.title ?? '', 200, true),
-            ...(reuse ? { reuseMatchingGroup: true } : {}), userIds: reuse ? users.sort() : users,
+            ...(reuse ? { reuseMatchingGroup: true } : {}), ...(reuseDirect ? { reuseMatchingDirect: true } : {}), userIds: reuse ? users.sort() : users,
             contactsOnly: this.deps.config.directory === 'contacts', maxParticipants: this.deps.config.maxParticipants }, opts, users, () => peer(users)), async accepted => {
-            const record = await conversation(accepted.id, opts.signal);
+            const record = await conversation(accepted.id, opts.signal, reuseDirect ? users[0] : undefined);
             // A concurrent membership change or replay cannot redirect a shortcut to a different audience.
-            if (reuse && (record.kind !== 'group' || record.archived || record.managedGroupId != null
+            if ((reuse || reuseDirect) && (record.kind !== kind || record.archived || record.managedGroupId != null
               || record.participants.some(member => member.kind !== 'user')
               || groupRoster(record.participants.map(member => member.id)) !== groupRoster([identity.userId, ...users]))) messagingFail('MESSAGING_REVISION_CONFLICT');
             return record;

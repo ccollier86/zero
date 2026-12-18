@@ -13,6 +13,7 @@ import {
   VideoPlayerPlayButton, VideoPlayerTimeDisplay, VideoPlayerTimeRange,
 } from '../blog/blog-media-controls';
 import { Button } from '../ui/button';
+import { MessagingTooltip } from './messaging-tooltip';
 import { Card, CardMedia } from '../ui/card';
 import './workspace-media.css';
 
@@ -38,6 +39,9 @@ export function workspaceMediaKind(file: NativeMessagingAttachmentDisplay): Kind
 function PrivateVideo({ url, name, onError }: { url: string; name: string; onError: () => void }) {
   const media = useMediaController('video', {});
   const video = useRef<HTMLVideoElement>(null), attach = media.attach;
+  // A fullscreen player covers document-level portals, including native tooltips.
+  const container = media.fullscreen && document.fullscreenElement instanceof HTMLElement ? document.fullscreenElement : null;
+  const playLabel = media.playing ? 'Pause video' : 'Play video';
   useLayoutEffect(() => {
     const node = video.current!;
     attach(node);
@@ -52,10 +56,16 @@ function PrivateVideo({ url, name, onError }: { url: string; name: string; onErr
     <VideoPlayerContent className="zero-messaging-video" ref={media.attachFrame}>
       <video ref={video} aria-label={name} playsInline preload="metadata" onError={onError} />
       <VideoPlayerControlBar>
-        <VideoPlayerPlayButton animateIcon={false} aria-label={media.playing ? 'Pause video' : 'Play video'} />
+        <MessagingTooltip label={playLabel} container={container}>
+          <VideoPlayerPlayButton animateIcon={false} aria-label={playLabel} />
+        </MessagingTooltip>
         <VideoPlayerTimeDisplay aria-live="off" format={media.duration ? 'both' : 'elapsed'} />
-        <VideoPlayerMuteButton animateIcon={false} />
-        {document.fullscreenEnabled && <VideoPlayerFullscreenButton animateIcon={false} />}
+        <MessagingTooltip label={media.muted || media.volume === 0 ? 'Unmute video' : 'Mute video'} container={container}>
+          <VideoPlayerMuteButton animateIcon={false} />
+        </MessagingTooltip>
+        {document.fullscreenEnabled && <MessagingTooltip label={media.fullscreen ? 'Exit fullscreen' : 'Fullscreen video'} container={container}>
+          <VideoPlayerFullscreenButton animateIcon={false} />
+        </MessagingTooltip>}
         <VideoPlayerTimeRange aria-label="Seek video" />
       </VideoPlayerControlBar>
       {media.failed && <span role="status">Playback unavailable. Try downloading the video.</span>}
@@ -126,9 +136,11 @@ export function WorkspaceMedia({ file, kind, source, onDownload }: WorkspaceMedi
         <Icon aria-hidden="true" />
         <span><b>{file.name}</b><small>{action}</small></span>
       </Button>
-      <Button type="button" variant="ghost" size="icon" animateIcon={false} aria-label={`Download, ${file.name}`} onClick={onDownload}>
-        <Download aria-hidden="true" />
-      </Button>
+      <MessagingTooltip label="Download attachment">
+        <Button type="button" variant="ghost" size="icon" animateIcon={false} aria-label={`Download, ${file.name}`} onClick={onDownload}>
+          <Download aria-hidden="true" />
+        </Button>
+      </MessagingTooltip>
     </div>
     {view === 'failed' && <span role="status">Preview unavailable. Try again or download the file.</span>}
     {open && !open.url && <span role="status">Loading preview…</span>}

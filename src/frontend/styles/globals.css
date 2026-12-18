@@ -7,6 +7,10 @@
 @import "../../components/messaging/voice-player.css";
 @import "../../components/messaging/workspace-calls.css";
 @import "../../components/messaging/workspace-history.css";
+@import "../../components/messaging/workspace-inbox.css";
+@import "../../components/messaging/workspace-inbox-tools.css";
+@import "../../components/messaging/workspace-drop.css";
+@import "../../components/messaging/workspace-shared.css";
 @import "../../components/messaging/workspace-jump.css";
 @import "../../components/messaging/workspace-media.css";
 @import "../../components/messaging/workspace-search.css";

@@ -82,9 +82,11 @@ export function createWorkspaceTimeline(now?: Date, locale?: string, timeZone?: 
   const format = now && Number.isFinite(now.getTime()) ? localTimestamp(now, locale, timeZone) : utcTimestamp;
   const cache = new WeakMap<DurableMessage, Timestamp>();
   /** Use the same civil day for inbox summaries and open conversations. */
-  function dayLabel(timestamp: number): string {
+  function dayLabel(timestamp: number, compact = false): string {
     const date = new Date(timestamp);
-    return Number.isFinite(date.getTime()) ? format(date).day : '';
+    if (!Number.isFinite(date.getTime())) return '';
+    const stamp = format(date);
+    return compact && stamp.day === 'Today' ? stamp.time : stamp.day;
   }
   /** Project the bounded window without folding a message into its neighbour's identity. */
   function project(messages: readonly DurableMessage[]): WorkspaceTimelineEntry[] {
@@ -144,6 +146,6 @@ export function useWorkspaceTimeline(messages: readonly DurableMessage[], conver
   }, []);
   const timeline = useMemo(() => createWorkspaceTimeline(now), [now]);
   const entries = useMemo(() => timeline.project(messages), [timeline, messages]);
-  const updated = useMemo(() => conversations.map(row => timeline.dayLabel(row.updatedAt)), [timeline, conversations]);
+  const updated = useMemo(() => conversations.map(row => timeline.dayLabel(row.updatedAt, true)), [timeline, conversations]);
   return { entries, updated };
 }

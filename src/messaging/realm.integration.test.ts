@@ -15,14 +15,20 @@ import { Database } from 'bun:sqlite';
 import { resolveDatabaseFile } from '../databases/database-file';
 import { legacyMessagingRealm } from './test-support/legacy-realm';
 import { prePortalMessagingRealm } from './test-support/pre-portal-realm';
+import { preInboxMessagingRealm } from './test-support/pre-inbox-realm';
 import { ACTIVE_GROUP_MEMBERS_SQL, MATCHING_GROUP_SQL } from './matching-group';
+import { MATCHING_DIRECT_SQL } from './matching-direct';
+import { SHARED_MESSAGE_FILTERS } from './realm-queries';
 
-async function fixture(legacy: boolean | '9' = false) {
+async function fixture(legacy: boolean | '9' | '15' = false) {
   const root = await mkdtemp(join(tmpdir(), 'zero-messaging-realm-'));
   let owner!: DatabaseCoordinator, lease!: Awaited<ReturnType<DatabaseCoordinator['acquire']>>;
   const open = async () => {
-    owner = new DatabaseCoordinator({ rootDirectory: root, realm: legacy === '9' ? prePortalMessagingRealm : legacy ? legacyMessagingRealm : messagingRealm, sqlite: { synchronous: 'FULL' }, maxDatabases: 1, readers: true, sweepIntervalMs: false,
-      createExecutor: createSubprocessDatabaseExecutorFactory({ launch: { kind: 'source', entrypoint: new URL(legacy === '9' ? './test-support/pre-portal-actor-entry.ts' : legacy ? './test-support/legacy-actor-entry.ts' : './actor-entry.ts', import.meta.url) }, actorFlag: MESSAGING_ACTOR_FLAG, env: {} }) });
+    const [realm, entry] = legacy === '15' ? [preInboxMessagingRealm, './test-support/pre-inbox-actor-entry.ts'] as const
+      : legacy === '9' ? [prePortalMessagingRealm, './test-support/pre-portal-actor-entry.ts'] as const
+      : legacy ? [legacyMessagingRealm, './test-support/legacy-actor-entry.ts'] as const : [messagingRealm, './actor-entry.ts'] as const;
+    owner = new DatabaseCoordinator({ rootDirectory: root, realm, sqlite: { synchronous: 'FULL' }, maxDatabases: 1, readers: true, sweepIntervalMs: false,
+      createExecutor: createSubprocessDatabaseExecutorFactory({ launch: { kind: 'source', entrypoint: new URL(entry, import.meta.url) }, actorFlag: MESSAGING_ACTOR_FLAG, env: {} }) });
     owner.start(); lease = await owner.acquire('messaging:content'); return createAsyncDatabaseClient({ executor: lease as AsyncDatabaseOperationExecutor });
   };
   let data = await open();
@@ -43,6 +49,65 @@ const bob = { ...alice, id: 'user-bob' }, carol = { ...alice, id: 'user-carol' }
 const staff = { ...alice, id: 'staff-one', staff: true }, customer = { ...alice, id: 'external-one', kind: 'external' };
 const create = (actor = alice, contactsOnly = false) => ({ actor, id: 'conversation-one', requestId: 'create-one', kind: 'group', title: 'Synthetic discussion', userIds: [bob.id], contactsOnly, maxParticipants: 100 });
 const send = (n: number, actor = alice) => ({ actor, conversationId: 'conversation-one', id: 'message-' + n, requestId: 'send-' + n, text: 'Synthetic message ' + n, maxMessageLength: 20000 });
+
+test('populated v15 preserves ordinary direct receipts, indexes both creation orders and finds retained shared messages', async () => {
+  const f = await fixture('15'), command = 'messaging.conversation.create';
+  const original = { ...create(), kind: 'direct' };
+  const identity = [alice.scopeId, alice.kind, alice.id, original.requestId, command, original];
+  const oldKey = 'messaging:' + messagingHash([preInboxMessagingRealm.fingerprint, ...identity]);
+  const shortcut = { ...original, id: 'new-direct', requestId: 'open-direct', reuseMatchingDirect: true };
+  try {
+    expect((await f.command(command, original, oldKey)).value.id).toBe(original.id);
+    const receipt = (await f.query('messaging.receipt', { actor: alice, requestId: original.requestId })).value;
+    for (const id of ['earlier', 'alternate']) {
+      expect((await f.command(command, { ...original, actor: bob, userIds: [alice.id], id, requestId: id })).value.id).toBe(id);
+    }
+    const message = { ...send(1), text: 'See HTTPS://example.test or contact team@example.test' };
+    expect((await f.command('messaging.message.send', message)).ok).toBe(true);
+    await f.fault(db => {
+      expect(db.query("SELECT name FROM sqlite_schema WHERE name='messaging_direct_pair'").get()).toBeNull();
+      db.run("UPDATE messaging_conversations SET public_updated_at=CASE id WHEN 'earlier' THEN 1 ELSE 2 END");
+    });
+    await f.restart();
+    expect((await f.command(command, original, messagingIntentTransportKey('messaging', identity))).value.id).toBe(original.id);
+    expect((await f.query('messaging.receipt', { actor: alice, requestId: original.requestId })).value).toEqual(receipt);
+    expect((await f.command(command, { ...original, reuseMatchingDirect: true })).code).toBe('MESSAGING_INTENT_CONFLICT');
+    expect((await f.command(command, shortcut)).value.id).toBe('alternate');
+    await f.fault(db => {
+      expect(db.query('SELECT count(*) AS n FROM messaging_conversations').get()).toEqual({ n: 3 });
+      expect(db.query('SELECT members_json FROM messaging_conversations WHERE id=?').get('alternate'))
+        .toEqual({ members_json: JSON.stringify([bob.id, alice.id]) });
+      const plan = db.query<{ detail: string }, [string, string, null]>('EXPLAIN QUERY PLAN ' + MATCHING_DIRECT_SQL)
+        .all(alice.scopeId, JSON.stringify([alice.id, bob.id]), null).map(row => row.detail).join(' ');
+      expect(plan).toContain('INDEX messaging_direct_pair');
+      expect(plan).toContain('relationship_epoch=?');
+      expect(plan).not.toMatch(/SCAN|TEMP B-TREE/);
+      for (const [kind, filter] of Object.entries(SHARED_MESSAGE_FILTERS)) for (const sequence of ['public_sequence', 'sequence']) {
+        const index = `messaging_shared_${kind}_${sequence}`;
+        const query = `SELECT m.* FROM messaging_messages m INDEXED BY ${index}
+          WHERE m.conversation_id=? AND m.scope_id=? AND m.${sequence}>=? AND m.${sequence}<?
+          AND m.visibility='conversation' AND m.deleted=0 AND ${filter} ORDER BY m.${sequence} DESC LIMIT 26`;
+        const pagePlan = db.query<{ detail: string }, [string, string, number, number]>('EXPLAIN QUERY PLAN ' + query)
+          .all(original.id, alice.scopeId, 1, 51).map(row => row.detail).join(' ');
+        expect(pagePlan).toContain('INDEX ' + index);
+        expect(pagePlan).toContain(sequence + '>?');
+        expect(pagePlan).not.toMatch(/SCAN|TEMP B-TREE/);
+      }
+      db.run("UPDATE messaging_conversations SET public_updated_at=3 WHERE id='conversation-one'");
+    });
+    // New requests follow current activity. A retry remains bound to the original thread.
+    expect((await f.command(command, { ...shortcut, requestId: 'latest' })).value.id).toBe(original.id);
+    expect((await f.command(command, shortcut)).value.id).toBe('alternate');
+    for (const shared of ['emails', 'links', 'attachments']) {
+      const page = await f.query('messaging.messages', { actor: bob, conversationId: original.id, query: { shared } });
+      expect(page.value.items.map((row: any) => row.id)).toEqual(shared === 'attachments' ? [] : [message.id]);
+    }
+    expect((await f.command(command, { ...shortcut, actor: { ...alice, scopeId: 'tenant:other' } })).value.id).toBe(shortcut.id);
+    expect((await f.command(command, { ...shortcut, contactsOnly: true })).code).toBe('MESSAGING_CONTACT_REQUIRED');
+    await f.fault(db => db.query('UPDATE messaging_members SET active=0 WHERE conversation_id=? AND participant_id=?').run(original.id, bob.id));
+    expect((await f.command(command, { ...shortcut, requestId: 'no-active-peer' })).code).toBe('MESSAGING_FORBIDDEN');
+  } finally { await f.close(); }
+}, 30000);
 
 test('retained unordered ordinary groups become indexed by exact scope and roster without rewriting receipts or member grants', async () => {
   const f = await fixture('9');
@@ -513,12 +578,17 @@ test('support claims fence ownership and private notes never alter customer hist
     const winner = competing[0].ok ? staff : { ...staff, id: 'staff-two' };
     await f.command('messaging.message.send', { ...send(1, winner), text: 'A public response', expectedOwnerEpoch: 2 });
     const before = (await f.query('messaging.conversation', { actor: customer, id: 'conversation-one' })).value;
-    await f.command('messaging.message.send', { ...send(2, winner), visibility: 'staff', text: 'Synthetic private note orchid' });
+    await f.command('messaging.message.send', { ...send(2, winner), visibility: 'staff', text: 'Synthetic private note orchid https://private.example.test agent@example.test' });
     const after = (await f.query('messaging.conversation', { actor: customer, id: 'conversation-one' })).value;
     expect(after).toEqual(before);
     expect((await f.query('messaging.messages', { actor: customer, conversationId: 'conversation-one', query: { search: 'orchid' } })).value.items).toEqual([]);
     expect((await f.query('messaging.messages', { actor: winner, conversationId: 'conversation-one', query: { search: 'orchid' } })).value.items).toHaveLength(1);
-    await f.command('messaging.message.send', { ...send(3, winner), expectedOwnerEpoch: 2 });
+    await f.command('messaging.message.send', { ...send(3, winner), text: 'Public https://public.example.test', expectedOwnerEpoch: 2 });
+    const shared = (await f.query('messaging.messages', { actor: winner, conversationId: 'conversation-one', query: { shared: 'links', after: 2 } })).value;
+    expect(shared.history.visibility).toBe('staff');
+    expect(shared.items.map((row: any) => [row.visibility, row.sequence])).toEqual([['conversation', 3]]);
+    expect((await f.query('messaging.messages', { actor: winner, conversationId: 'conversation-one', query: { shared: 'emails' } })).value.items).toEqual([]);
+    expect((await f.query('messaging.messages', { actor: customer, conversationId: 'conversation-one', query: { shared: 'links' } })).code).toBe('MESSAGING_FORBIDDEN');
     expect((await f.query('messaging.messages', { actor: customer, conversationId: 'conversation-one' })).value.items.map((row: any) => row.sequence)).toEqual([2, 1]);
     expect((await f.command('messaging.message.send', { ...send(4, customer), visibility: 'staff' })).code).toBe('MESSAGING_INPUT_INVALID');
     expect((await f.query('messaging.messages', { actor: { ...winner, staff: false }, conversationId: 'conversation-one' })).code).toBe('MESSAGING_NOT_FOUND');

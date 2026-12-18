@@ -112,7 +112,7 @@ browserTest('a scoped chat theme updates the phone composer, timeline and open a
     })).toEqual(['20px', '32px', true]);
     expect((await add.boundingBox())!.width).toBeGreaterThanOrEqual(50);
     expect(await page.locator('.zero-messaging-message-foot').last().evaluate(el => getComputedStyle(el).fontSize)).toBe('15px');
-    expect(await bubble.evaluate(el => getComputedStyle(el).borderTopRightRadius)).toBe('13.3px');
+    expect(await bubble.evaluate(el => getComputedStyle(el).borderRadius)).toBe('7px');
     await add.tap();
     const menu = page.getByRole('dialog', { name: 'Attachments', exact: true });
     await menu.waitFor();
@@ -121,6 +121,72 @@ browserTest('a scoped chat theme updates the phone composer, timeline and open a
     await root.evaluate(el => (el as HTMLElement).style.setProperty('--zero-theme-raised', '#e6fffa'));
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.zero-messaging-attachments')!).backgroundColor === 'rgb(230, 255, 250)');
   } finally { await page.close(); await f.close(); }
+}, 90000);
+
+browserTest('large theme corners stay symmetric on grouped bubbles and focus follows the whole composer on desktop and phone', async () => {
+  const f = await fixture();
+  try {
+    for (const text of ['Hello everyone', 'A second message', 'One more']) {
+      await f.call('POST', `/api/messaging/conversations/${f.conversation.id}/messages`, { text }, f.admin.accessToken, crypto.randomUUID());
+    }
+    for (const phone of [false, true]) {
+      const page = await lease!.browser.newPage({ isMobile: phone, hasTouch: phone, reducedMotion: 'reduce',
+        viewport: phone ? { width: 390, height: 844 } : { width: 1360, height: 860 } });
+      page.setDefaultTimeout(12000);
+      try {
+        await page.goto(f.base + '/workspace?manual&quiet');
+        await page.locator('#root').evaluate(el => {
+          el.setAttribute('data-zero-theme', 'next');
+          el.setAttribute('data-zero-mode', 'light');
+          (el as HTMLElement).style.cssText += '; --zero-theme-radius-surface:22px; --zero-theme-ring:#344be8; --zero-theme-focus-width:3px';
+        });
+        const conversation = page.getByRole('button', { name: /workspace-peer/ });
+        if (phone) await conversation.tap(); else await conversation.click();
+        const transcript = page.locator('.zero-messaging-transcript');
+        await transcript.getByText('One more', { exact: true }).waitFor();
+        for (const direction of ['[data-own]', ':not([data-own])']) {
+          for (const grouping of ['[data-continuation]', ':not([data-continuation])']) {
+            const bubble = transcript.locator(`:scope > div${grouping} article${direction} .zero-messaging-message-text`).last();
+            expect(await bubble.evaluate(el => getComputedStyle(el).borderRadius)).toBe('22px');
+          }
+        }
+        const composer = page.locator('[data-slot=messaging-composer]');
+        const field = composer.getByRole('textbox', { name: 'Message', exact: true });
+        if (phone) await field.tap(); else await field.click();
+        expect(await field.evaluate(el => {
+          const style = getComputedStyle(el);
+          return [document.activeElement === el, style.resize, style.boxShadow, style.outlineStyle];
+        })).toEqual([true, 'none', 'none', 'none']);
+        const focus = await composer.evaluate(el => {
+          const style = getComputedStyle(el);
+          return { border: style.borderColor, radius: style.borderRadius, shadow: style.boxShadow };
+        });
+        expect(focus.border).toBe('rgb(52, 75, 232)');
+        expect(focus.radius).toBe(phone ? '25px' : '22px');
+        expect(focus.shadow).toContain('3px');
+        expect(focus.shadow).not.toContain('inset');
+        await page.screenshot({ path: join(evidence, phone ? 'composer-focus-phone.png' : 'composer-focus-desktop.png') });
+        if (phone) {
+          await page.evaluate(() => {
+            document.documentElement.classList.add('dark');
+            document.querySelector('#root')!.setAttribute('data-zero-mode', 'dark');
+          });
+          await transcript.getByRole('button', { name: 'Message options', exact: true }).last().tap();
+          const menu = page.getByRole('dialog', { name: 'Message actions' });
+          await menu.and(page.locator('[data-zero-anchored-ready]')).waitFor();
+          expect(await menu.getByRole('button', { name: 'Edit message' }).isVisible()).toBe(true);
+          expect(await menu.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+          await page.screenshot({ path: join(evidence, 'reactions-dark.png'), animations: 'disabled' });
+          await page.keyboard.press('Escape');
+          await menu.waitFor({ state: 'hidden' });
+        }
+        await field.fill('A line of text\n'.repeat(24));
+        expect(await field.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true);
+        await page.emulateMedia({ forcedColors: 'active' });
+        expect(await composer.evaluate(el => getComputedStyle(el).outlineStyle)).toBe('solid');
+      } finally { await page.close(); }
+    }
+  } finally { await f.close(); }
 }, 90000);
 
 browserTest('chat popovers fit the active pane and attachment choices dispatch persistent native pickers', async () => {
@@ -158,6 +224,15 @@ browserTest('chat popovers fit the active pane and attachment choices dispatch p
       expect(box.x + box.width, label).toBeLessThanOrEqual(main.x + main.width);
       expect(box.y + box.height, label).toBeLessThanOrEqual(main.y + main.height);
       expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth), label).toBe(0);
+      if (label === 'Message actions' && page.viewportSize()!.height === 568) {
+        const targets = panel.getByRole('group', { name: 'Choose reaction' }).getByRole('button');
+        expect(await targets.count()).toBe(8);
+        const target = (await targets.first().boundingBox())!;
+        expect(target.width).toBeGreaterThanOrEqual(44);
+        expect(target.height).toBeGreaterThanOrEqual(44);
+        expect(await targets.first().locator('span').evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(24);
+        await page.screenshot({ path: join(evidence, 'reactions-phone.png'), animations: 'disabled' });
+      }
       if (label === 'Attachments') {
         await menu.getByRole('button', { name: 'Record voice message' }).scrollIntoViewIfNeeded();
         await page.screenshot({ path: join(evidence, 'attachments-' + page.viewportSize()!.height + '.png') });
@@ -672,6 +747,17 @@ browserTest('default AppProvider workspace loads real identities, retains rows o
     const sent = messages.items.find((row: any) => row.text === 'Browser-authored native message');
     const ownMessage = page.locator(`[data-message-id="${sent.id}"]`);
     await ownMessage.getByRole('button', { name: 'Message options', exact: true }).click();
+    const palette = page.getByRole('group', { name: 'Choose reaction' });
+    await palette.waitFor();
+    const reactionSize = await palette.evaluate(el => {
+      const buttons = [...el.querySelectorAll('button')];
+      return { count: buttons.length, rows: new Set(buttons.map(b => b.offsetTop)).size,
+        size: parseFloat(getComputedStyle(buttons[0]!.querySelector('span')!).fontSize) };
+    });
+    expect(reactionSize.count).toBe(8);
+    expect(reactionSize.rows).toBe(1);
+    expect(reactionSize.size).toBeGreaterThanOrEqual(20);
+    await page.screenshot({ path: join(evidence, 'reactions.png'), animations: 'disabled' });
     await page.getByRole('button', { name: 'React 👍', exact: true }).click();
     await ownMessage.getByRole('button', { name: '👍, 1 reaction', exact: true }).waitFor();
     await ownMessage.getByRole('button', { name: 'Message options', exact: true }).click();
@@ -1619,4 +1705,362 @@ browserTest('silencing Busy follows live Guardian status and keeps the toast and
     await page.waitForFunction(() => (window as unknown as { __played: string[] }).__played.length === 1);
     expect((await played())[0]).toMatch(/\/chat-message-[a-z0-9]+\.mp3$/);
   } finally { await context.close(); await f.close(); }
+}, 90000);
+
+browserTest('conversation list scrolls through 55 chats in both directions and retains drafts and mobile position', async () => {
+  const f = await fixture();
+  const page = await lease!.browser.newPage({ viewport: { width: 1240, height: 800 }, hasTouch: true, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(12000);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    const api = '/api/messaging/conversations', token = f.admin.accessToken;
+    const direct = await f.call('GET', api + '/' + f.conversation.id, undefined, token);
+    await f.call('POST', api + '/' + direct.id + '/archive', { expectedRevision: direct.revision, archived: true }, token, 'archive-direct');
+    const maya = await f.call('POST', '/auth/register', { username: 'Maya', email: 'maya@example.test', password: 'Synthetic-workspace-password-123' });
+    const groups = [
+      ['Book club', 'Should we meet at the garden café on Saturday?'],
+      ['Weekend hikes', 'The lakeside trail is open again.'],
+      ['Dinner plans', 'I’ll bring the salad!'],
+      ['Neighborhood garden', 'The first sunflowers are blooming.'],
+      ['Studio team', 'The prints are ready for pickup.'],
+      ['Movie night', 'See you at seven.'],
+      ['Summer trip', 'Train tickets are booked.'],
+    ] as const;
+    // Ordinary creation with distinct request IDs intentionally leaves exact-roster reuse off.
+    for (let i = 54; i >= 0; i--) {
+      const [title, text] = groups[i] ?? ['Reading circle ' + i];
+      const group = await f.call('POST', api, { kind: 'group', title, userIds: [maya.user.userId, f.other.user.userId] }, token, 'group-' + i);
+      const messages = api + '/' + group.id + '/messages';
+      if (text) await f.call('POST', messages, { text }, maya.accessToken, 'invitation-' + i);
+      if (i === 0) await f.call('POST', messages, { text: 'Yes! I can be there at ten.' }, token, 'reply');
+    }
+    // Use the native ordering even when two writes have the same timestamp.
+    const ordered: string[] = [];
+    let after = '';
+    for (let i = 0; i < 3; i++) {
+      const batch = await f.call('GET', api + '?limit=25' + after, undefined, token);
+      ordered.push(...batch.items.map((row: { id: string }) => row.id));
+      after = batch.nextCursor ? '&after=' + encodeURIComponent(batch.nextCursor) : '';
+    }
+    expect(new Set(ordered).size).toBe(55);
+    await page.goto(f.base + '/workspace?manual&quiet');
+    await page.locator('#root').evaluate(el => {
+      el.setAttribute('data-zero-theme', 'next');
+      el.setAttribute('data-zero-mode', 'light');
+      (el as HTMLElement).style.setProperty('--zero-theme-radius-surface', '22px');
+    });
+    const sidebar = page.getByRole('complementary', { name: 'Conversations' });
+    const viewport = sidebar.locator('[data-radix-scroll-area-viewport]');
+    const row = (i: number) => sidebar.locator('[data-conversation-id="' + ordered[i] + '"]');
+    const ids = () => sidebar.locator('[data-conversation-id]').evaluateAll(nodes => nodes.map(el => el.getAttribute('data-conversation-id')));
+    const field = page.getByRole('textbox', { name: 'Message', exact: true });
+    const draft = 'I’ll save us a table.';
+    await row(0).click();
+    await field.fill(draft);
+    expect(await sidebar.getByText(/^(Previous|Next|Page \d+)$/).count()).toBe(0);
+    expect(await ids()).toEqual(ordered.slice(0, 25));
+    if (process.env.MESSAGING_SCREENSHOTS) await page.screenshot({ path: join(evidence, 'conversation-scroll.png') });
+
+    // Measure the overlapping row in the same frame as the scroll, before the next live batch arrives.
+    const scroll = async (edge: 'top' | 'bottom', anchor: number, reveal: number) => {
+      const before = await viewport.evaluate((el, { edge, id }) => {
+        el.scrollTop = edge === 'top' ? 0 : el.scrollHeight;
+        return el.querySelector('[data-conversation-id="' + id + '"]')!.getBoundingClientRect().top;
+      }, { edge, id: ordered[anchor]! });
+      await row(reveal).waitFor();
+      const position = await row(anchor).evaluate(el => el.getBoundingClientRect().top);
+      expect(Math.abs(position - before)).toBeLessThan(3);
+    };
+    await scroll('bottom', 24, 25);
+    expect(await ids()).toEqual(ordered.slice(0, 50));
+    await scroll('bottom', 49, 50);
+    expect(await ids()).toEqual(ordered.slice(25));
+    await scroll('top', 25, 0);
+    expect(await ids()).toEqual(ordered.slice(0, 50));
+    await viewport.evaluate(el => { el.scrollTop = 0; });
+    const search = sidebar.getByRole('textbox', { name: 'Search conversations' });
+    const hikes = await sidebar.locator('[data-conversation-id]').filter({ hasText: 'Weekend hikes' }).getAttribute('data-conversation-id');
+    await search.fill('weekend hikes');
+    await row(24).waitFor({ state: 'detached' });
+    expect(await ids()).toEqual([hikes]);
+    await search.clear();
+    await row(0).waitFor();
+    await sidebar.getByRole('button', { name: 'Archived conversations' }).click();
+    await sidebar.locator('[data-conversation-id="' + direct.id + '"]').waitFor();
+    expect(await ids()).toEqual([direct.id]);
+    await sidebar.getByRole('button', { name: 'Active conversations' }).click();
+    await row(0).waitFor();
+    expect(await ids()).toEqual(ordered.slice(0, 25));
+    expect(await field.inputValue()).toBe(draft);
+
+    await page.setViewportSize({ width: 390, height: 760 });
+    const back = page.getByRole('button', { name: 'Back to conversations' });
+    await back.tap();
+    await scroll('bottom', 24, 25);
+    await row(25).scrollIntoViewIfNeeded();
+    const offset = await viewport.evaluate(el => el.scrollTop);
+    expect(offset).toBeGreaterThan(0);
+    await row(25).tap();
+    await field.waitFor();
+    expect(await field.inputValue()).toBe('');
+    await back.tap();
+    await row(25).waitFor();
+    expect(await row(25).getAttribute('aria-pressed')).toBe('true');
+    expect(await viewport.evaluate(el => el.scrollTop)).toBe(offset);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); await f.close(); }
+}, 90000);
+
+browserTest('desktop file drops stage a private attachment only in the original writable draft', async () => {
+  const f = await fixture(true);
+  const page = await lease!.browser.newPage({ viewport: { width: 1140, height: 780 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(12000);
+  const allocations: string[] = [], sends: string[] = [], errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', request => {
+    if (request.method() !== 'POST') return;
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith('/attachments')) allocations.push(request.postDataJSON().visibility);
+    if (path.endsWith('/messages')) sends.push(path);
+  });
+  try {
+    // Chromium reads actual synthetic files from this suite's disposable directory.
+    const cdp = await page.context().newCDPSession(page);
+    const file = join(scratch, 'agenda.txt'), unsupported = join(scratch, 'unsupported.svg');
+    await Bun.write(file, 'Reading list and meeting times');
+    await Bun.write(unsupported, '<svg/>');
+    const panel = page.locator('.zero-messaging-main');
+    const field = panel.getByRole('textbox', { name: 'Message', exact: true });
+    const ready = panel.getByText('Ready', { exact: true });
+    const enter = async (files: string[], label: string) => {
+      const box = (await panel.boundingBox())!;
+      const drag = { x: box.x + box.width / 2, y: box.y + box.height / 2, data: { items: [], files, dragOperationsMask: 1 } };
+      await cdp.send('Input.dispatchDragEvent', { type: 'dragEnter', ...drag });
+      await cdp.send('Input.dispatchDragEvent', { type: 'dragOver', ...drag });
+      const hint = panel.getByText(label, { exact: true });
+      await hint.waitFor();
+      return async () => {
+        await cdp.send('Input.dispatchDragEvent', { type: 'drop', ...drag });
+        await hint.waitFor({ state: 'hidden' });
+      };
+    };
+    await page.goto(f.base + '/workspace?manual&quiet');
+    await page.locator('[data-conversation-id="' + f.conversation.id + '"]').click();
+    const draft = 'Here is the agenda for Saturday.', label = 'Drop files into this conversation';
+    await field.fill(draft);
+    const reject = await enter([file, unsupported], label);
+    await reject();
+    await panel.getByRole('alert').filter({ hasText: 'Choose up to ten supported files' }).waitFor();
+    expect(await panel.getByRole('list', { name: 'Attachments' }).count()).toBe(0);
+    expect(allocations).toEqual([]);
+    const attach = await enter([file], label);
+    if (process.env.MESSAGING_SCREENSHOTS) await page.screenshot({ path: join(evidence, 'conversation-drop.png') });
+    await attach();
+    await ready.waitFor();
+    expect(await field.inputValue()).toBe(draft);
+    expect(allocations).toEqual(['conversation']);
+    await panel.getByRole('button', { name: 'Remove agenda.txt' }).click();
+    await ready.waitFor({ state: 'hidden' });
+
+    await f.call('POST', '/api/messaging/support', { mode: 'human' }, f.peer.accessToken, 'file-drop-support');
+    await page.getByRole('button', { name: 'Open support queue', exact: true }).click();
+    await page.getByRole('button', { name: /^Claim support request / }).click();
+    const note = panel.getByRole('checkbox', { name: 'Private team note' });
+    await note.check();
+    const privateLabel = 'Drop files into this private team note';
+    const interrupted = await enter([file], privateLabel);
+    // Simulate the active destination changing before the file is released.
+    await note.evaluate(el => (el as HTMLElement).click());
+    await panel.getByText(privateLabel, { exact: true }).waitFor({ state: 'hidden' });
+    await interrupted();
+    expect(await note.isChecked()).toBe(false);
+    expect(await panel.getByRole('list', { name: 'Attachments' }).count()).toBe(0);
+    await note.check();
+    const privateDrop = await enter([file], privateLabel);
+    await privateDrop();
+    await ready.waitFor();
+    expect(allocations).toEqual(['conversation', 'staff']);
+    expect(await note.isDisabled()).toBe(true);
+    expect(sends).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); await f.close(); }
+}, 90000);
+
+browserTest('inbox previews stay unread, mute follows the chat, and People opens one native direct', async () => {
+  const f = await fixture('notices');
+  const page = await lease!.browser.newPage({ viewport: { width: 1240, height: 760 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(12000);
+  try {
+    await f.send('Meet you at the gallery this evening?');
+    const api = '/api/messaging/conversations';
+    const current = () => f.call('GET', api + '/' + f.conversation.id, undefined, f.admin.accessToken);
+    const chats = async () => (await f.call('GET', api, undefined, f.admin.accessToken)).items;
+    let readOrOpened = 0;
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.startsWith(api + '/' + f.conversation.id + '/')) readOrOpened++;
+    });
+    await page.goto(f.base + '/workspace?sounds');
+    const sidebar = page.getByRole('complementary', { name: 'Conversations' });
+    const person = sidebar.getByRole('button', { name: 'Message workspace-other', exact: true });
+    const preview = sidebar.getByRole('button', { name: 'Preview and options' });
+    await person.waitFor();
+    expect(await sidebar.locator('[data-inbox-person]').count()).toBe(1);
+    expect(await chats()).toHaveLength(1);
+    for (const name of ['New conversation', 'Past groups', 'Archived conversations', 'Preview and options']) {
+      const action = sidebar.getByRole('button', { name, exact: true });
+      expect(await action.getAttribute('title')).toBeNull();
+      await action.hover();
+      await page.getByRole('tooltip', { name }).waitFor();
+      await page.mouse.move(2, 2);
+    }
+    await preview.focus();
+    await page.keyboard.press('Enter');
+    const panel = page.getByRole('dialog', { name: 'Conversation preview' });
+    await panel.getByText('Meet you at the gallery this evening?').waitFor();
+    const mute = panel.getByRole('switch', { name: 'Mute conversation' });
+    await mute.click();
+    await panel.locator('[role=switch][aria-checked=true]').waitFor();
+    await f.send('I’ll bring the tickets.');
+    await panel.getByText('I’ll bring the tickets.').waitFor();
+    expect(await mute.evaluate(el => {
+      const track = el.getBoundingClientRect(), thumb = el.querySelector('[data-slot=switch-thumb]')!.getBoundingClientRect();
+      return thumb.top >= track.top && thumb.bottom <= track.bottom && thumb.left >= track.left && thumb.right <= track.right;
+    })).toBe(true);
+    await sidebar.screenshot({ path: join(evidence, 'inbox-preview.png'), animations: 'disabled' });
+    expect(readOrOpened).toBe(0);
+    expect((await current()).unreadCount).toBe(2);
+    await panel.getByRole('button', { name: 'Open conversation' }).click();
+    await page.getByRole('button', { name: 'Conversation options', exact: true }).click();
+    const options = page.getByRole('dialog', { name: 'Conversation settings' });
+    const setting = options.getByRole('switch', { name: 'Mute conversation' });
+    await setting.waitFor();
+    expect(await setting.getAttribute('aria-checked')).toBe('true');
+    await setting.click();
+    await page.keyboard.press('Escape');
+    const search = sidebar.getByRole('textbox', { name: 'Search conversations' });
+    await search.fill('other');
+    await person.click();
+    await page.locator('.zero-messaging-header').getByText('workspace-other', { exact: true }).waitFor();
+    expect(await chats()).toHaveLength(2);
+    await sidebar.locator('[data-conversation-id]').filter({ hasText: 'workspace-other' }).waitFor();
+    expect(await person.count()).toBe(0);
+    expect(await search.inputValue()).toBe('');
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.getByRole('button', { name: 'Back to conversations' }).click();
+    await sidebar.locator('[data-conversation-id]').last().waitFor();
+    expect(await sidebar.evaluate(el => el.scrollWidth <= el.clientWidth && [...el.querySelectorAll('button')].every(button =>
+      button.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1))).toBe(true);
+    await sidebar.screenshot({ path: join(evidence, 'inbox-phone.png') });
+  } finally { await page.close(); await f.close(); }
+}, 90000);
+
+browserTest('shared items filter private files and text references outside the current transcript on a phone', async () => {
+  const f = await fixture();
+  const page = await lease!.browser.newPage({ isMobile: true, hasTouch: true, viewport: { width: 360, height: 700 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(12000);
+  let external = 0;
+  page.on('request', req => { if (req.url().startsWith('https://example.test')) external++; });
+  try {
+    await f.send('Try https://example.test/gallery or mail art@example.test. Ignore @workspace-peer');
+    await page.goto(f.base + '/workspace?manual');
+    await page.locator('[data-conversation-id]').tap();
+    const input = page.locator('input[type=file]:not([accept])');
+    const bytes = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 240; canvas.height = 120;
+      const paint = canvas.getContext('2d')!;
+      paint.fillStyle = '#55678e'; paint.fillRect(0, 0, 240, 120);
+      paint.fillStyle = '#ffdb8d'; paint.beginPath(); paint.arc(152, 54, 27, 0, 2 * Math.PI); paint.fill();
+      return canvas.toDataURL().split(',')[1]!;
+    });
+    await input.setInputFiles([
+      { name: 'sun.png', mimeType: 'image/png', buffer: Buffer.from(bytes, 'base64') },
+      { name: 'gallery.txt', mimeType: 'text/plain', buffer: Buffer.from('The gallery is open.') },
+    ]);
+    await page.getByText('Ready', { exact: true }).nth(1).waitFor();
+    await page.getByRole('button', { name: 'Send message' }).tap();
+    await page.locator('.zero-messaging-transcript').getByRole('button', { name: /View image, sun/ }).waitFor();
+    for (let i = 0; i < 52; i++) await f.send('A later note ' + i);
+    await page.reload();
+    await page.locator('[data-conversation-id]').tap();
+    await page.locator('.zero-messaging-transcript').getByText('A later note 51', { exact: true }).waitFor();
+    expect(await page.locator('.zero-messaging-transcript').getByText(/gallery/).count()).toBe(0);
+    await page.getByRole('button', { name: 'Conversation options', exact: true }).tap();
+    await page.getByRole('button', { name: 'Shared items' }).tap();
+    const shared = page.getByRole('dialog', { name: 'Shared items' });
+    const tab = (name: string) => shared.getByRole('button', { name, exact: true });
+    await tab('View image, sun.png').waitFor();
+    await tab('Videos').tap();
+    expect(await tab('View image, sun.png').count()).toBe(0);
+    await tab('Images').tap();
+    await tab('View image, sun.png').tap();
+    await shared.getByRole('img', { name: 'sun.png' }).waitFor();
+    await page.screenshot({ path: join(evidence, 'shared-media.png') });
+    expect(await shared.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+    await tab('Files').tap();
+    await tab('Download, gallery.txt').waitFor();
+    await tab('Links').tap();
+    await shared.locator('a[href="https://example.test/gallery"]').waitFor();
+    await tab('Emails').tap();
+    await shared.locator('a[href="mailto:art@example.test"]').waitFor();
+    expect(await shared.getByRole('link').count()).toBe(1);
+    expect(external).toBe(0);
+    await tab('Back to conversation settings').tap();
+    await page.getByRole('button', { name: 'Search messages' }).waitFor();
+  } finally { await page.close(); await f.close(); }
+}, 120000);
+
+browserTest('quiet streams renew and recover missed commits silently without resending a draft', async () => {
+  const f = await fixture('notices');
+  const page = await lease!.browser.newPage({ viewport: { width: 1180, height: 780 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(10000);
+  const thread = '/api/messaging/conversations/' + f.conversation.id + '/messages';
+  const list = '/api/messaging/conversations/live';
+  const live = thread + '/live';
+  let interruptions = 0, writes = 0;
+  const starts = new Map<string, number>();
+  const opened = new Map<string, number>(), durations: number[] = [];
+  try {
+    await f.send('First private message');
+    await page.route('**/api/messaging/**', async route => {
+      const request = route.request(), path = new URL(request.url()).pathname;
+      if (path === thread && request.method() === 'POST') writes++;
+      if ([list, live].includes(path)) {
+        const count = (starts.get(path) ?? 0) + 1;
+        starts.set(path, count);
+        if (count === 1) opened.set(path, Date.now());
+        if (count === 2) {
+          durations.push(Date.now() - opened.get(path)!);
+          interruptions++;
+          await route.fulfill({ status: 503, body: '' });
+          return;
+        }
+      }
+      await route.continue();
+    });
+    await page.goto(f.base + '/workspace?manual&quiet');
+    const sidebar = page.locator('.zero-messaging-sidebar');
+    await sidebar.locator('[data-conversation-id]').click();
+    const transcript = page.locator('.zero-messaging-transcript');
+    await transcript.getByText('First private message', { exact: true }).waitFor();
+    const field = page.getByRole('textbox', { name: 'Message', exact: true });
+    await field.fill('Keep my local draft');
+    const first = Date.now();
+    while (interruptions < 2 && Date.now() - first < 28000) await Bun.sleep(80);
+    expect(interruptions).toBe(2);
+    // Chromium can report ERR_ABORTED on a routed 200 SSE response at normal
+    // expiry. Check each actual renewal against the 20s server lease instead.
+    expect(Math.min(...durations)).toBeGreaterThanOrEqual(19500);
+    expect(Math.max(...durations)).toBeLessThan(28000);
+    expect(await page.getByText(/unavailable|reconnecting|retry conversation list/i).count()).toBe(0);
+    await f.send('Arrived during recovery');
+    await sidebar.getByText('Arrived during recovery', { exact: true }).waitFor();
+    await transcript.getByText('Arrived during recovery', { exact: true }).waitFor();
+    expect(await transcript.getByText('First private message', { exact: true }).count()).toBe(1);
+    expect(await field.inputValue()).toBe('Keep my local draft');
+    expect(writes).toBe(0);
+    expect(starts.get(list)).toBe(3);
+    expect(starts.get(live)).toBe(3);
+  } finally { await page.close(); await f.close(); }
 }, 90000);

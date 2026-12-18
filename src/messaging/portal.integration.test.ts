@@ -15,6 +15,8 @@ test('portal members cannot discover/add peers and reach the owner through their
     expect(await owner.messaging.capabilities()).toMatchObject({ portal: false, canSupport: true, support: true });
     expect(await member.messaging.capabilities()).toMatchObject({ portal: true, canSupport: false, support: true });
     expect((await member.messaging.capabilities()).reuseMatchingGroup).toBeUndefined();
+    expect((await member.messaging.capabilities()).reuseMatchingDirect).toBeUndefined();
+    expect((await member.messaging.capabilities()).sharedItems).toBeUndefined();
     await expect(member.messaging.directory()).rejects.toMatchObject({ status: 403 });
     await expect(member.messaging.contacts.list()).rejects.toMatchObject({ status: 403 });
     await expect(member.messaging.contacts.request(owner.id, { requestId: 'portal-contact' })).rejects.toMatchObject({ status: 403 });
@@ -25,6 +27,7 @@ test('portal members cannot discover/add peers and reach the owner through their
     expect((await member.request('/api/messaging/contacts/live')).status).toBe(403);
     await expect(member.messaging.support.queue()).rejects.toMatchObject({ status: 403 });
     const opened = await member.messaging.support.open({ mode: 'human' }, { requestId: 'portal-open' });
+    await expect(member.messaging.messages.list(opened.id, { shared: 'links' })).rejects.toMatchObject({ status: 403 });
     await expect(other.messaging.conversations.get(opened.id)).rejects.toMatchObject({ status: 404 });
     await expect(owner.messaging.messages.list(opened.id)).rejects.toMatchObject({ status: 404 });
     const queue = await owner.messaging.support.queue(); expect(queue.items.map(item => item.id)).toEqual([opened.id]);

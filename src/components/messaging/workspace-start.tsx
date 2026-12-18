@@ -12,6 +12,7 @@ import type { MessagingAssistant, MessagingContact, MessagingDirectoryEntry } fr
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import type { MessagingWorkspaceState } from './workspace-state';
 import { MessagingAvatar } from './messaging-avatar';
+import { MessagingTooltip } from './messaging-tooltip';
 import { MessagingPrivateAvatar } from './messaging-private-avatar';
 import type { AvatarGroupShape } from '../avatar-group/avatar-group-types';
 import { useChatPopover } from './use-chat-popover';
@@ -25,12 +26,21 @@ interface StartProps {
 }
 
 /** Keep portal support separate from the user directory. */
-export function WorkspaceStart(props: StartProps) {
+export function WorkspaceStart(props: StartProps & { onOpenChange?: (open: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const placement = useChatPopover();
+  useEffect(() => {
+    if (!open) return;
+    props.onOpenChange?.(true);
+    return () => props.onOpenChange?.(false);
+  }, [open, props.onOpenChange]);
   if (props.state.capabilities?.portal) return <WorkspacePortalStart controller={props.controller} state={props.state} />;
   return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild><Button size="icon-sm" variant="outline" aria-label="New conversation"><Plus /></Button></PopoverTrigger>
+    <MessagingTooltip label="New conversation" disabled={open}>
+      <PopoverTrigger asChild><Button type="button" size="icon-sm" variant="outline" aria-label="New conversation">
+        <Plus aria-hidden="true" />
+      </Button></PopoverTrigger>
+    </MessagingTooltip>
     <PopoverContent {...placement} align="end" className="zero-messaging-start" aria-label="Start a conversation">
       <h3>New conversation</h3>
       <PopoverViewport className="zero-messaging-start-body" style={{ maxHeight: 'min(36rem, calc(var(--radix-popover-content-available-height, 100dvh) - 4rem))' }}>
@@ -96,7 +106,8 @@ export function WorkspacePeerStart({ controller, state, shape, direct, onStarted
         || selected.length + 2 > capabilities.maxParticipants || !conversation.participants.some(row => row.id === direct.peerId)) return;
       await controller.create({ kind: 'group', title, userIds: [direct.peerId, ...selected], reuseMatchingGroup: true });
     } else {
-      await controller.create({ kind: selected.length > 1 ? 'group' : 'direct', title, userIds: [...selected] });
+      await controller.create({ kind: selected.length > 1 ? 'group' : 'direct', title, userIds: [...selected],
+        ...(selected.length === 1 && state.capabilities?.reuseMatchingDirect ? { reuseMatchingDirect: true } : {}) });
     }
     if (controller.current() && controller.getSnapshot().command === null) onStarted();
   }

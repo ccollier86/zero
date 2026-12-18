@@ -12,7 +12,7 @@ export interface MessagingWorkspaceState {
   readonly selectedId: string | null; readonly conversation: ConversationRecord | null; readonly people: Readonly<Record<string, MessagingPerson>>;
   readonly messages: readonly DurableMessage[]; readonly loading: boolean; readonly loadingOlder: boolean; readonly hasOlder: boolean;
   readonly hasNewer: boolean; readonly live: MessagingConnectionState; readonly error: string | null; readonly draft: MessagingWorkspaceDraft;
-  readonly readError: string | null;
+  readonly uploadError?: string | null; readonly readError: string | null;
   readonly uploads: readonly MessagingWorkspaceUpload[];
   readonly command: MessagingWorkspaceCommand | null;
   readonly visibility: 'conversation' | 'staff';

@@ -5,6 +5,7 @@ import type { Row } from '../sync/types';
 import { assertMessagingMember, canReviewMessagingConversation, captureMessagingActor, memberKey, projectMessage, staffTimeline, type ConversationRow, type MemberRow, type MessageRow, type MessagingActor } from './realm-model';
 import { messagingReviewAudience } from './review-model';
 import { messagingSupportStaffFilter } from './support-admission';
+import { assertDirectShortcut } from './matching-direct';
 import { messagingChoice, messagingFail, messagingHash, messagingId, messagingInteger, messagingRecord, messagingText } from './validation';
 
 export function readMessagingMembership(database: DatabaseReadQueryConnection, actor: MessagingActor, id: string) {
@@ -38,7 +39,8 @@ export function projectMessagingConversation(database: DatabaseReadQueryConnecti
     participants: participants.map(row => ({ id: row.participant_id, kind: row.kind, role: row.role, joinedAt: row.joined_at })), lastMessage: summary, unreadCount: unread };
 }
 export function readMessagingConversation({ database }: DatabaseReadQueryContext, input: unknown): unknown {
-  const r = messagingRecord(input, ['actor', 'id']), actor = captureMessagingActor(r.actor), { conversation, member } = readMessagingMembership(database, actor, messagingId(r.id));
+  const r = messagingRecord(input, ['actor', 'id', 'directPeer', 'contactsOnly']), actor = captureMessagingActor(r.actor), { conversation, member } = readMessagingMembership(database, actor, messagingId(r.id));
+  if (r.directPeer !== undefined) assertDirectShortcut(database, actor, messagingId(r.directPeer), r.contactsOnly);
   return projectMessagingConversation(database, actor, conversation, member);
 }
 /** Server-only handoff/review metadata after normal canonical membership admission. No transcript, cookie or credential is exposed. */
@@ -110,16 +112,31 @@ export function listMessagingConversations({ database }: DatabaseReadQueryContex
 export function messagingSearch(value: unknown): string {
   return [...messagingText(value, 200, true).matchAll(/[\p{L}\p{N}_]+/gu)].slice(0, 16).map(match => '"' + match[0] + '"*').join(' AND ');
 }
+// Exact partial-index predicates from 017. A candidate may still need URL or address validation in the view.
+export const SHARED_MESSAGE_FILTERS = {
+  attachments: "attachment_ids!='[]'",
+  links: "(instr(lower(text),'http://')>0 OR instr(lower(text),'https://')>0 OR instr(lower(text),'www.')>0)",
+  emails: "instr(text,'@')>0",
+} as const;
+
+/** Apply membership, cursor and content filters in SQLite before projecting the bounded visible page. */
 export function listMessagingMessages({ database }: DatabaseReadQueryContext, input: unknown): unknown {
   const r = messagingRecord(input, ['actor', 'conversationId', 'query']), actor = captureMessagingActor(r.actor), { conversation, member } = readMessagingMembership(database, actor, messagingId(r.conversationId));
-  const q = messagingRecord(r.query ?? {}, ['before', 'after', 'limit', 'search']), limit = messagingInteger(q.limit ?? 25, 1, 50), staff = staffTimeline(conversation, member), sequence = staff ? 'sequence' : 'public_sequence';
+  const q = messagingRecord(r.query ?? {}, ['before', 'after', 'limit', 'search', 'shared']), limit = messagingInteger(q.limit ?? 25, 1, 50), staff = staffTimeline(conversation, member), sequence = staff ? 'sequence' : 'public_sequence';
   const history = { from: member.history_from, revision: conversation.revision, visibility: staff ? 'staff' : 'conversation' };
   if (q.before !== undefined && q.after !== undefined) messagingFail('MESSAGING_INPUT_INVALID', 422);
-  const where = ['m.conversation_id=?', 'm.scope_id=?', `m.${sequence}>=?`], values: (string | number)[] = [conversation.id, actor.scopeId, member.history_from];
-  if (!staff) where.push("m.visibility='conversation'");
+  const from = q.after === undefined ? member.history_from : Math.max(member.history_from, messagingInteger(q.after, 0) + 1);
+  const where = ['m.conversation_id=?', 'm.scope_id=?', `m.${sequence}>=?`], values: (string | number)[] = [conversation.id, actor.scopeId, from];
+  if (!staff || q.shared !== undefined) where.push("m.visibility='conversation'");
   if (q.before !== undefined) { where.push(`m.${sequence}<?`); values.push(messagingInteger(q.before)); }
-  if (q.after !== undefined) { where.push(`m.${sequence}>?`); values.push(messagingInteger(q.after, 0)); }
   let join = '';
+  if (q.shared !== undefined) {
+    if (actor.kind !== 'user' || actor.portal || actor.visitor) messagingFail('MESSAGING_FORBIDDEN', 403);
+    if (q.search !== undefined) messagingFail('MESSAGING_INPUT_INVALID', 422);
+    const kind = messagingChoice(q.shared, ['attachments', 'links', 'emails']);
+    join = ` INDEXED BY messaging_shared_${kind}_${sequence}`;
+    where.push('m.deleted=0', SHARED_MESSAGE_FILTERS[kind]);
+  }
   if (q.search !== undefined) {
     const expression = messagingSearch(q.search);
     if (!expression) return { items: [], hasMore: false, nextCursor: null, history };

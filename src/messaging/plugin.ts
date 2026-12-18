@@ -119,9 +119,9 @@ export function createMessagingPlugin(config: MessagingPluginConfig) {
       if (action === 'transfer') return api.transferOwnership(params.conversationId, revision, messagingId(r.userId), options);
       return action === 'add' ? api.addParticipant(params.conversationId, revision, messagingId(r.userId), options) : api.removeParticipant(params.conversationId, revision, messagingId(r.userId), options);
     }, { parse: 'none' })
-    .get('/conversations/:conversationId/messages', ({ access, params, request }) => read(access.requireUser(), request).messages.list(params.conversationId, readMessagingQuery(request, ['before', 'after', 'limit', 'search']) as MessageHistoryQuery, { signal: request.signal }))
+    .get('/conversations/:conversationId/messages', ({ access, params, request }) => read(access.requireUser(), request).messages.list(params.conversationId, readMessagingQuery(request, ['before', 'after', 'limit', 'search', 'shared']) as MessageHistoryQuery, { signal: request.signal }))
     .get('/conversations/:conversationId/messages/live', async ({ access, params, request }) => {
-      const captured = context(access.requireUser(), request), query = readMessagingQuery(request, ['before', 'after', 'limit', 'search']) as MessageHistoryQuery, id = messagingId(params.conversationId);
+      const captured = context(access.requireUser(), request), query = readMessagingQuery(request, ['before', 'after', 'limit', 'search', 'shared']) as MessageHistoryQuery, id = messagingId(params.conversationId);
       await captured.facade.messages.list(id, { ...query, limit: 1 }, { signal: request.signal });
       const projection = captured.service.projectionForAuthority(captured.authority);
       return new Response(messagingProjectionStream(captured.service.runtime, captured.authority.scope, () => projection.messages.list(id, query, { signal: request.signal }), request.signal, { actorId: captured.authority.access.requireUser().userId, conversationId: id }), { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' } });

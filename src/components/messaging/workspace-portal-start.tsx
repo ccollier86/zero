@@ -7,11 +7,17 @@ import { Popover, PopoverContent, PopoverTrigger, PopoverViewport } from '../pop
 import { MenuActiveHighlight } from '../overlays/menu-active-highlight';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import type { MessagingWorkspaceState } from './workspace-state';
+import { MessagingTooltip } from './messaging-tooltip';
 import { WorkspaceSupportStart } from './workspace-support-start';
 
 export function WorkspacePortalStart({ controller, state }: { controller: MessagingWorkspaceController; state: MessagingWorkspaceState }) {
   const [open, setOpen] = useState(false), [container, setContainer] = useState<HTMLDivElement | null>(null);
-  return <Popover open={open} onOpenChange={setOpen}><PopoverTrigger asChild><Button size="sm" variant="outline"><Plus />New message</Button></PopoverTrigger>
+  return <Popover open={open} onOpenChange={setOpen}>
+    <MessagingTooltip label="New message" disabled={open}>
+      <PopoverTrigger asChild><Button type="button" size="icon-sm" variant="outline" aria-label="New message">
+        <Plus aria-hidden="true" />
+      </Button></PopoverTrigger>
+    </MessagingTooltip>
     <PopoverContent align="end" className="zero-messaging-start" aria-label="Start a message"><h3>New message</h3>
       <PopoverViewport className="zero-messaging-start-body" style={{ maxHeight: 'min(30rem, calc(var(--radix-popover-content-available-height, 100dvh) - 4rem))' }}>
         <div ref={setContainer}><MenuActiveHighlight container={container} activeSelector="[aria-pressed=true]" hoverSelector="button:not(:disabled)" preserveSelectionFill={false} />

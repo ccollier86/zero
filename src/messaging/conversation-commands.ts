@@ -6,13 +6,14 @@ import { messagingArray, messagingChoice, messagingFail, messagingId, messagingI
 import { queueMessagingAssistant } from './message-commands';
 import type { JobConversation } from './job-model';
 import { captureGroupReuse, groupRoster, matchingGroup } from './matching-group';
+import { captureDirectReuse, matchingDirect } from './matching-direct';
 import { endGroupMembership } from './membership-history';
 import { recordMessagingRead } from './read-sharing';
 
-/** Check current admission before resolving either an existing receipt or an exact group match. */
+/** Check current admission before resolving an existing receipt or an exact conversation match. */
 export function createMessagingConversation(context: DatabaseWriteCommandContext, input: unknown): unknown {
   return messagingCommand(context, () => {
-    const r = messagingRecord(input, ['actor', 'id', 'requestId', 'kind', 'title', 'userIds', 'contactsOnly', 'maxParticipants', 'reuseMatchingGroup']);
+    const r = messagingRecord(input, ['actor', 'id', 'requestId', 'kind', 'title', 'userIds', 'contactsOnly', 'maxParticipants', 'reuseMatchingGroup', 'reuseMatchingDirect']);
     const actor = captureMessagingActor(r.actor), kind = messagingChoice(r.kind, ['direct', 'group']), id = messagingId(r.id), title = messagingText(r.title, 200, true);
     if (actor.portal) messagingFail('MESSAGING_FORBIDDEN', 403);
     const maximum = messagingInteger(r.maxParticipants, 2, 100), users = [...new Set(messagingArray(r.userIds, maximum - 1).map(messagingId))];
@@ -20,12 +21,12 @@ export function createMessagingConversation(context: DatabaseWriteCommandContext
     const relationshipEpoch = actor.directEpochs?.[users[0]!];
     if (actor.directEpochs !== undefined && (kind !== 'direct' || !relationshipEpoch)) messagingFail('MESSAGING_FORBIDDEN', 403);
     for (const other of users) assertMessagingContact(context, actor, other, r.contactsOnly);
-    const reuse = captureGroupReuse(kind, r.reuseMatchingGroup);
+    const reuse = captureGroupReuse(kind, r.reuseMatchingGroup), reuseDirect = captureDirectReuse(kind, r.reuseMatchingDirect);
     // Preserve the published receipt digest for ordinary creation, including its original user order.
-    const intent = ['conversation.create', kind, title, reuse ? users.sort() : users, ...(relationshipEpoch ? [relationshipEpoch] : []), ...(reuse ? [true] : [])];
+    const intent = ['conversation.create', kind, title, reuse ? users.sort() : users, ...(relationshipEpoch ? [relationshipEpoch] : []), ...(reuse || reuseDirect ? [true] : [])];
     return messagingIntent(context, actor, r.requestId, intent, () => {
       const now = Date.now(), members = [actor.id, ...users];
-      const existing = reuse && matchingGroup(context, actor, members);
+      const existing = reuseDirect ? matchingDirect(context, actor, users[0]!) : reuse && matchingGroup(context, actor, members);
       if (existing) return existing;
       const row: ConversationRow = { id, scope_id: actor.scopeId, kind, title, revision: 1, created_at: now, updated_at: now, public_updated_at: now, archived: 0,
         created_by: actor.id, owner: 'human', owner_id: null, owner_epoch: 1, internal_sequence: 0, public_sequence: 0, channel_id: null,

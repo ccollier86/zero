@@ -1,0 +1,27 @@
+/* Keep the title and the full set of actions on one row when space permits.
+   A larger type scale or app action may wrap without shrinking touch targets. */
+.zero-messaging-list-heading:has(.zero-messaging-inbox-tools) > div {
+  flex-wrap:wrap;
+  gap:var(--zero-theme-space-1, .25rem);
+}
+.zero-messaging-list-action:has(.zero-messaging-inbox-tools) { max-width:100% }
+.zero-messaging-inbox-tools {
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:flex-end;
+  align-items:center;
+  gap:var(--zero-theme-space-1, .25rem);
+}
+.zero-messaging-inbox-tools > button[data-size=icon-sm] {
+  border-radius:var(--zero-theme-radius-pill, 999px);
+  touch-action:manipulation;
+  -webkit-touch-callout:none;
+}
+@media (max-width:48rem), (any-pointer:coarse) {
+  .zero-messaging-list-heading:has(.zero-messaging-inbox-tools) { padding-inline:var(--zero-theme-space-2, .5rem) }
+  .zero-messaging-inbox-tools { gap:0 }
+  .zero-messaging-inbox-tools > button[data-size=icon-sm] {
+    min-width:max(44px, var(--zero-theme-hit-target-min, 0px));
+    min-height:max(44px, var(--zero-theme-hit-target-min, 0px));
+  }
+}

@@ -8,7 +8,7 @@ visibility: internal
 system: messaging
 feature: native-messaging
 maturity: experimental
-applies_to: ["2.15.0", "2.15.1", "2.15.2"]
+applies_to: ["2.15.0", "2.15.1", "2.15.2", "2.17.0"]
 ---
 
 # Messaging
@@ -31,7 +31,7 @@ Email-to-conversation bridging is not a messaging requirement or release gate.
 
 ## Start Here
 
-**Already deploying chat?** Start with the [2.15 server rollout](./configuration.md#messaging-realm-upgrade-after-2141)
+**Already deploying chat?** Start with the [server rollout through 2.17.0](./configuration.md#messaging-realm-upgrade-after-2141)
 and [workspace checks](../../frontend/messaging/workspace.md#upgrading-an-existing-chat-app).
 
 1. Read [configuration and facade](./configuration.md), choose `everyone` or
@@ -394,8 +394,9 @@ is deliberate; updating the package alone does not enable messaging. The payment
 SMTP/IMAP and email-inbox features retain their own opt-in configuration and
 release/installation contracts.
 
-The managed conversation search filters the current list page, not every
-transcript. Group assistants, attachment-reading/RAG, general AI tools and
+The [inbox](../../frontend/messaging/workspace.md#browse-the-inbox) filters loaded
+chat summaries and offers scoped people lookup. Open a conversation for
+message search or [shared items](./configuration.md#inbox-and-shared-items). Group assistants, attachment-reading/RAG, general AI tools and
 token-by-token output are outside this baseline. The only optional built-in
 assistant tool is the bounded support human-handoff request. Presence/typing and
 the visible-end read policy are not legal evidence of human comprehension.

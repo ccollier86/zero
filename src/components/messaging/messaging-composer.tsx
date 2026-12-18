@@ -5,6 +5,7 @@ import * as React from 'react';
 // No microphone glyph is available in the Zero catalog.
 import { Mic } from 'lucide-react';
 import { ComposerAttachments } from './composer-attachments';
+import { MessagingTooltip } from './messaging-tooltip';
 import { useComposerMentions } from './composer-mentions';
 import type { MessagingMention } from '../../messaging/contracts';
 import type { MessagingParticipant } from '../../messaging/presentation';
@@ -59,15 +60,24 @@ export function MessagingComposer(props: MessagingComposerProps) {
         if (picker.keyDown(event)) return;
         if (event.key === 'Enter') { event.preventDefault(); submit(); }
       }} />)}
-    {!!files.length && <ul className="zero-messaging-composer-files" aria-label="Attachments">{files.map(file => <li key={file.id}><span>{file.name}</span><small>{file.state === 'ready' ? 'Ready' : file.state === 'failed' ? 'Upload failed' : file.progress !== undefined && Number.isFinite(file.progress) ? `${Math.round(Math.min(100, Math.max(0, file.progress)))}%` : 'Uploading…'}</small>{onRemoveFile && <Button type="button" size="icon-xs" variant="ghost" disabled={disabled || sending} aria-label={`Remove ${file.name}`} onClick={() => onRemoveFile(file.id)}><X className="size-3" /></Button>}</li>)}</ul>}
+    {!!files.length && <ul className="zero-messaging-composer-files" aria-label="Attachments">{files.map(file => <li key={file.id}>
+      <span>{file.name}</span><small>{file.state === 'ready' ? 'Ready' : file.state === 'failed' ? 'Upload failed' : file.progress !== undefined && Number.isFinite(file.progress) ? `${Math.round(Math.min(100, Math.max(0, file.progress)))}%` : 'Uploading…'}</small>
+      {onRemoveFile && <MessagingTooltip label="Remove attachment" disabled={disabled || sending}>
+        <Button type="button" size="icon-xs" variant="ghost" disabled={disabled || sending} aria-label={`Remove ${file.name}`} onClick={() => onRemoveFile(file.id)}><X className="size-3" /></Button>
+      </MessagingTooltip>}
+    </li>)}</ul>}
     <div className="zero-messaging-composer-controls">
       {onAttach && <ComposerAttachments onAttach={onAttach} disabled={!!disabled || !!sending} onRecord={onRecord} />}
       <span className="zero-messaging-composer-hint">Shift + Enter for a new line</span>
       {onRecord && !disabled && !sending && !value && !files.length
-        ? <Button type="button" variant="ghost" className="zero-messaging-mic" aria-label="Record voice message" onClick={onRecord}><Mic aria-hidden="true" /></Button>
-        : <Button type="submit" size="sm" variant="ghost" disabled={!!blocked} onMouseDown={preserveCaret} aria-label={sending ? 'Sending message' : 'Send message'} aria-busy={sending || undefined}>
-          {sending ? <Clock className="size-3.5" /> : <Send className="size-3.5" />}{sending ? 'Sending…' : 'Send'}
-        </Button>}
+        ? <MessagingTooltip label="Record voice message">
+          <Button type="button" variant="ghost" className="zero-messaging-mic" aria-label="Record voice message" onClick={onRecord}><Mic aria-hidden="true" /></Button>
+        </MessagingTooltip>
+        : <MessagingTooltip label="Send message" disabled={!!blocked}>
+          <Button type="submit" size="sm" variant="ghost" disabled={!!blocked} onMouseDown={preserveCaret} aria-label={sending ? 'Sending message' : 'Send message'} aria-busy={sending || undefined}>
+            {sending ? <Clock className="size-3.5" /> : <Send className="size-3.5" />}{sending ? 'Sending…' : 'Send'}
+          </Button>
+        </MessagingTooltip>}
     </div>
   </form>;
 }

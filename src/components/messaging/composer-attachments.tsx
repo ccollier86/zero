@@ -10,6 +10,7 @@ import { Plus } from '../animate-ui/icons/plus';
 import { Popover, PopoverContent, PopoverTrigger, PopoverViewport } from '../popover';
 import { Button } from '../ui/button';
 import { useChatPopover } from './use-chat-popover';
+import { MessagingTooltip } from './messaging-tooltip';
 import './composer-attachments.css';
 
 const photos = MESSAGING_ATTACHMENT_MIMES.filter(type => type.startsWith('image/'));
@@ -73,12 +74,14 @@ export function ComposerAttachments({ onAttach, disabled, onRecord }: ComposerAt
       <input ref={video} type="file" hidden capture="environment" accept="video/*" disabled={disabled} onChange={event => picked(event, videos)} />
     </>}
     <Popover open={open && !disabled} onOpenChange={next => { setError(''); setOpen(next && !disabled); }}>
-      <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" animateIcon={false}
-          disabled={disabled} className="zero-messaging-add" aria-label="Attach files">
-          <Plus aria-hidden="true" className="size-5" />
-        </Button>
-      </PopoverTrigger>
+      <MessagingTooltip label="Attach files" disabled={open || disabled}>
+        <PopoverTrigger asChild>
+          <Button type="button" variant="ghost" size="icon" animateIcon={false}
+            disabled={disabled} className="zero-messaging-add" aria-label="Attach files">
+            <Plus aria-hidden="true" className="size-5" />
+          </Button>
+        </PopoverTrigger>
+      </MessagingTooltip>
       <PopoverContent {...contentProps} side="top" align="start"
         className="zero-messaging-attachments" aria-label="Attachments">
         <PopoverViewport className="zero-messaging-attachment-list">

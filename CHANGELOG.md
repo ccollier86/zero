@@ -2,6 +2,18 @@
 
 All notable Zero Platform changes are tracked here.
 
+## 2.17.0 - 2026-12-18
+
+- Scroll through [recent chats and People](docs-next/frontend/messaging/workspace.md#browse-the-inbox).
+  Preview the latest message without marking it read, mute from either menu
+  and reopen an existing direct chat with an eligible person.
+- Browse private media, files, links and email addresses in conversation
+  settings. Drop files into a draft. Improve reactions, tooltips, bubble
+  corners, panel borders and composer focus across themes.
+- Keep idle messaging streams alive and recover temporary read interruptions
+  silently. No automatic resend. Follow the [server-first upgrade](docs-next/guides/upgrade.md#zero-2170-chat-inbox)
+  for private messaging indexes 016 and 017.
+
 ## 2.16.1 - 2026-12-18
 
 - Keep active-chat alerts quiet in older browser tabs during a [mixed

@@ -90,7 +90,7 @@
   .zero-messaging-video .zero-blog-player-controls > button {
     min-height:max(44px, var(--zero-theme-hit-target-min, 0px));
     min-width:max(44px, var(--zero-theme-hit-target-min, 0px));
-    border-radius:calc(2.2 * var(--zero-theme-radius-surface, .625rem));
+    border-radius:var(--zero-theme-radius-surface, .625rem);
   }
   .zero-messaging-video .zero-blog-player-controls { gap:.125rem; padding:var(--zero-theme-space-1, .25rem) }
   .zero-messaging-video .zero-blog-player-progress { margin:0; height:32px; touch-action:pan-y }

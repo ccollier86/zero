@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 // Zero's icon catalog does not yet include phone and video camera glyphs.
 import { Phone, Video } from 'lucide-react';
 import { Button } from '../ui/button';
+import { MessagingTooltip } from './messaging-tooltip';
 import { formatMediaTime } from '../blog/blog-media-controller';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import './workspace-calls.css';
@@ -95,9 +96,13 @@ export function WorkspaceCalls(props: Props) {
   if (!visible) return null;
   return <>
     {label && <span className="zero-messaging-call-status" role="status" data-call-status={status}>{label}</span>}
-    {audio && <Button type="button" className="zero-messaging-call-button" size="icon-sm" variant="ghost" animateIcon={false} aria-label="Start audio call"
-      disabled={disabled} onClick={() => { void start('audio'); }}><Phone aria-hidden="true" /></Button>}
-    {video && <Button type="button" className="zero-messaging-call-button" size="icon-sm" variant="ghost" animateIcon={false} aria-label="Start video call"
-      disabled={disabled} onClick={() => { void start('video'); }}><Video aria-hidden="true" /></Button>}
+    {audio && <MessagingTooltip label="Start audio call" disabled={disabled}>
+      <Button type="button" className="zero-messaging-call-button" size="icon-sm" variant="ghost" animateIcon={false} aria-label="Start audio call"
+        disabled={disabled} onClick={() => { void start('audio'); }}><Phone aria-hidden="true" /></Button>
+    </MessagingTooltip>}
+    {video && <MessagingTooltip label="Start video call" disabled={disabled}>
+      <Button type="button" className="zero-messaging-call-button" size="icon-sm" variant="ghost" animateIcon={false} aria-label="Start video call"
+        disabled={disabled} onClick={() => { void start('video'); }}><Video aria-hidden="true" /></Button>
+    </MessagingTooltip>}
   </>;
 }

@@ -17,6 +17,7 @@ export interface MessagingConversationSummary {
   id: string;
   participant: MessagingParticipant;
   preview: string;
+  authorLabel?: string;
   unreadCount?: number;
   updatedAtLabel?: string;
   channelLabel?: string;

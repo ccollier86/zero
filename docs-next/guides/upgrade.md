@@ -8,7 +8,7 @@ visibility: internal
 system: cross-system
 feature: upgrade
 maturity: supported
-applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1"]
+applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1", "2.17.0"]
 modes: [single, multi, simple-RBAC, advanced-RBAC, single-topology, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -26,6 +26,22 @@ reviewed_against:
 An installed package update and an application migration are different
 operations. The normal updater does not rewrite app source, move data, change
 secrets or migrate tenants.
+
+## Zero 2.17.0 chat inbox
+
+Use the [retained data rollout](../backend/messaging/configuration.md#rollout-for-retained-chat-data)
+for apps using messaging. Private migrations 016 and 017 build indexes on
+retained conversations and messages. Rehearse on a populated copy and allow
+space for index construction. Stop old writers, back up the matching stores,
+start the new server and actors with managed migrations, and verify each
+scope before serving new client assets. Restore the matching backup and
+build together if needed. No manual SQL or new app dependencies are required.
+
+The [workspace](../frontend/messaging/workspace.md#browse-the-inbox) enables
+scrolling and background recovery automatically. Keep streaming enabled
+through proxies. Check one quiet renewal and one interrupted read. Confirm
+an existing direct chat reopens and previews preserve unread counts. Keep
+[alert preferences](./chat-alerts.md) enabled to expose personal mutes.
 
 ## Zero 2.16.1 mixed browser versions
 

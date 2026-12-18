@@ -1,0 +1,125 @@
+/* The row and its optional overflow button are separate targets over one menu highlight. */
+.zero-messaging-list-heading {
+  padding:var(--zero-theme-space-3,.75rem) var(--zero-theme-space-3,.75rem) var(--zero-theme-space-2,.5rem);
+  flex:none;
+}
+.zero-messaging-list-heading > div { display:flex; align-items:center; gap:var(--zero-theme-space-2,.5rem) }
+.zero-messaging-list-heading h2 {
+  font-size:var(--zero-type-section-size,1rem);
+  font-weight:var(--zero-theme-weight-semibold,600);
+  margin:0;
+}
+.zero-messaging-counter, .zero-messaging-unread {
+  flex:none;
+  min-width:1.25rem;
+  padding-inline:var(--zero-theme-space-1,.25rem);
+  border-radius:var(--zero-theme-radius-pill,999px);
+  text-align:center;
+  font-size:var(--zero-type-caption-size,.6875rem);
+  line-height:1.25rem;
+  font-weight:var(--zero-theme-weight-semibold,600);
+  font-variant-numeric:tabular-nums;
+  background:var(--primary);
+  color:var(--primary-foreground);
+}
+.zero-messaging-list-action { margin-inline-start:auto }
+.zero-messaging-list-heading .zero-inbox-search {
+  position:relative;
+  margin-block-start:var(--zero-theme-space-2,.5rem);
+  color:var(--muted-foreground);
+}
+.zero-inbox-search > svg { position:absolute; z-index:1; width:1rem; inset-inline-start:.875rem; pointer-events:none }
+.zero-inbox-search > button { position:absolute; inset-inline-end:.25rem }
+.zero-inbox-search :is([data-slot=input-wrapper], [data-slot=input], button) { border-radius:var(--zero-theme-radius-pill,999px) }
+.zero-inbox-search [data-slot=input] { padding-inline:2.25rem; color:var(--foreground); background:var(--muted) }
+.zero-inbox-label, .zero-inbox-hint {
+  margin:0;
+  padding:var(--zero-theme-space-2,.5rem) var(--zero-theme-space-4,1rem) var(--zero-theme-space-1,.25rem);
+  color:var(--muted-foreground);
+  font-size:var(--zero-type-support-size,.8125rem);
+}
+.zero-inbox-label { font-weight:var(--zero-theme-weight-semibold,600) }
+.zero-inbox-hint { display:flex; flex-wrap:wrap; align-items:center; gap:var(--zero-theme-space-1,.25rem) }
+.zero-messaging-conversations, .zero-inbox-directory {
+  position:relative; list-style:none; margin:0; padding:0 var(--zero-theme-space-2,.5rem); isolation:isolate;
+}
+.zero-messaging-conversations > li { position:relative; margin:0; padding:0 }
+.zero-messaging-conversation {
+  position:relative; display:flex; align-items:center;
+  gap:var(--zero-theme-space-3,.75rem);
+  width:100%; min-width:0; min-height:max(44px,var(--zero-theme-hit-target-min,0px));
+  padding:var(--zero-theme-space-2,.5rem);
+  text-align:start; background:transparent; color:var(--foreground); border:0;
+  border-radius:var(--zero-theme-radius-surface,var(--radius-lg,10px)); cursor:pointer;
+}
+.zero-messaging-conversation:focus-visible {
+  outline:var(--zero-theme-focus-width,2px) solid var(--ring);
+  outline-offset:calc(-1 * var(--zero-theme-focus-offset,2px));
+}
+.zero-inbox-avatar { position:relative; flex:none; display:flex; --zero-messaging-avatar-size:2.375rem }
+.zero-inbox-group {
+  position:absolute; display:grid; place-items:center; inset-inline-end:-.2rem; inset-block-end:-.1rem;
+  width:1.125rem; height:1.125rem; border-radius:50%; color:var(--primary-foreground); background:var(--primary);
+  box-shadow:0 0 0 2px var(--background);
+}
+.zero-inbox-group > svg { width:.75rem; height:.75rem }
+.zero-messaging-conversation-detail { display:flex; flex:1; min-width:0; flex-direction:column; gap:.125rem }
+.zero-messaging-conversation-title, .zero-inbox-line, .zero-messaging-conversation-bottom {
+  display:flex; align-items:center; justify-content:space-between; gap:var(--zero-theme-space-2,.5rem);
+}
+.zero-messaging-conversation-title b, .zero-inbox-person-name {
+  min-width:0; font-size:var(--zero-type-body-size,.875rem); line-height:var(--zero-type-body-leading,1.4);
+  font-weight:var(--zero-theme-weight-semibold,600);
+}
+.zero-messaging-conversation-title b, .zero-inbox-person-name, .zero-inbox-channel,
+.zero-inbox-line .zero-messaging-conversation-preview { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.zero-messaging-conversation small {
+  flex:none; font-size:var(--zero-type-caption-size,.6875rem);
+  color:var(--muted-foreground); font-variant-numeric:tabular-nums;
+}
+.zero-messaging-conversation small.zero-inbox-channel { max-width:34%; margin-inline-end:auto }
+.zero-messaging-conversation-preview {
+  min-width:0; font-size:var(--zero-type-support-size,.8125rem); line-height:var(--zero-type-support-leading,1.4);
+  color:var(--muted-foreground);
+}
+.zero-messaging-conversation-preview.is-active, [data-unread] .zero-messaging-conversation-preview {
+  color:var(--foreground); font-weight:var(--zero-theme-weight-medium,500);
+}
+.zero-inbox-person-name { margin-inline-end:auto }
+.zero-inbox-directory .zero-messaging-avatar { --zero-messaging-avatar-size:2rem }
+.zero-inbox-directory button > svg { color:var(--muted-foreground); width:1rem; height:1rem; flex:none }
+.zero-messaging-list-empty { display:grid; place-items:center; gap:.625rem; padding:2rem 1rem; color:var(--muted-foreground); font-size:var(--zero-type-support-size,.8125rem) }
+.zero-messaging-conversations li:has(.zero-inbox-options) .zero-inbox-line { padding-inline-end:1.75rem }
+.zero-messaging-conversations .zero-inbox-options {
+  position:absolute; z-index:1; inset-block-end:.25rem; inset-inline-end:.375rem;
+  color:var(--muted-foreground); border-radius:var(--zero-theme-radius-pill,999px);
+}
+.zero-inbox-preview {
+  display:grid; gap:var(--zero-theme-space-2,.5rem); width:min(17rem,100vw - 2rem); overflow-wrap:anywhere;
+  font-size:var(--zero-type-body-size,.875rem); border-radius:var(--zero-theme-radius-surface,.625rem);
+}
+.zero-inbox-preview h3 { font-weight:var(--zero-theme-weight-semibold,600); margin:0 }
+.zero-inbox-preview p { white-space:pre-wrap; margin:0; color:var(--muted-foreground) }
+.zero-inbox-mute {
+  display:flex; align-items:center; gap:var(--zero-theme-space-2,.5rem);
+  font-size:var(--zero-type-body-size,.875rem); padding-block:var(--zero-theme-space-1,.25rem);
+  min-height:max(2.25rem,var(--zero-theme-hit-target-min,0px));
+}
+.zero-inbox-mute svg { width:1rem; height:1rem; flex:none }
+.zero-inbox-mute [role=switch] { overflow:clip }
+@media(prefers-reduced-motion:reduce) {
+  .zero-inbox-mute [data-slot=switch-thumb] { transform:none !important }
+}
+.zero-inbox-mute > span { margin-inline-end:auto }
+.zero-inbox-mute small { display:block }
+@media(max-width:48rem), (any-pointer:coarse) {
+  .zero-messaging-conversations .zero-inbox-options {
+    inset-block:0; margin-block:auto; inset-inline-end:0;
+    min-width:max(44px,var(--zero-theme-hit-target-min,0px)); min-height:max(44px,var(--zero-theme-hit-target-min,0px));
+  }
+  .zero-messaging-conversations li:has(.zero-inbox-options) .zero-messaging-conversation { padding-inline-end:max(44px,var(--zero-theme-hit-target-min,0px)) }
+  .zero-messaging-conversations li:has(.zero-inbox-options) .zero-inbox-line { padding-inline-end:0 }
+}
+/* Keep long names and previews inside the actual Radix viewport. Row anchoring is owned by the inbox. */
+.zero-messaging-sidebar > [data-slot=scroll-area] > [data-radix-scroll-area-viewport] { overflow-anchor:none }
+.zero-messaging-sidebar > [data-slot=scroll-area] > [data-radix-scroll-area-viewport] > div { width:100%; table-layout:fixed }

@@ -136,6 +136,68 @@ test('people snapshots replace and withdraw private photos without a conversatio
   expect(stopped).toContain('two');
 });
 
+test.each([
+  new FetchError('Busy', 503, {}),
+  new FetchError('Throttled', 429, {}),
+  new TypeError('Network interrupted'),
+  new DOMException('Deadline', 'TimeoutError'),
+])('a transient background read waits for the next authorized head and rechecks the pair without writes (%p)', async failure => {
+  const f = workspaceFixture(1), owner = new MessagingWorkspaceController(f.source, 'me');
+  try {
+    await owner.start(); await owner.select('one'); await flush(); owner.edit('Keep this draft');
+    const people = f.source.conversations.people;
+    let attempts = 0, rosterReads = 0;
+    f.source.conversations.get = async id => {
+      if (++attempts === 1) throw failure;
+      return { ...workspaceConversation(id), revision: 2 };
+    };
+    f.source.conversations.people = async (...args) => { rosterReads++; return people(...args); };
+    [...f.listWatchers][0]!.listener({ items: [], hasMore: false, nextCursor: null }); await flush();
+    expect(attempts).toBe(1);
+    expect(owner.getSnapshot()).toMatchObject({ error: null, conversation: { id: 'one', revision: 1 }, draft: { text: 'Keep this draft' } });
+    expect(owner.getSnapshot().messages).toHaveLength(1);
+    f.emit(); await flush(); f.emit(); await flush();
+    expect(owner.getSnapshot()).toMatchObject({ error: null, conversation: { id: 'one', revision: 2 }, draft: { text: 'Keep this draft' } });
+    expect(attempts).toBe(2); expect(rosterReads).toBe(2);
+    expect(f.reads).toEqual([]); expect(f.sends).toEqual([]);
+  } finally { owner.dispose(); }
+});
+
+test('an early network failure cannot mask a later access refusal in the same refresh', async () => {
+  const f = workspaceFixture(1), owner = new MessagingWorkspaceController(f.source, 'me');
+  const refusal = Promise.withResolvers<never>();
+  try {
+    await owner.start(); await owner.select('one'); await flush();
+    const head = [...f.watchers][0]!;
+    f.source.conversations.people = async () => { throw new FetchError('Busy', 503, {}); };
+    f.source.conversations.get = () => refusal.promise;
+    [...f.listWatchers][0]!.listener({ items: [], hasMore: false, nextCursor: null }); await flush();
+    expect(owner.getSnapshot().conversation?.id).toBe('one');
+    refusal.reject(new FetchError('Denied', 403, {})); await flush();
+    head.listener(f.page('one')); await flush();
+    expect(f.watchers.size).toBe(0);
+    expect(owner.getSnapshot()).toMatchObject({ conversation: null, messages: [], people: {} });
+  } finally { owner.dispose(); }
+});
+
+test('a deferred background retry belongs only to the original selection', async () => {
+  const f = workspaceFixture(1), owner = new MessagingWorkspaceController(f.source, 'me');
+  try {
+    await owner.start(); await owner.select('one'); await flush();
+    const head = [...f.watchers][0]!, calls: string[] = [];
+    f.source.conversations.get = async id => {
+      calls.push(id);
+      if (id === 'one') throw new FetchError('Timeout', 408, {});
+      return workspaceConversation(id);
+    };
+    [...f.listWatchers][0]!.listener({ items: [], hasMore: false, nextCursor: null }); await flush();
+    await owner.select('two'); await flush();
+    head.listener(f.page('one')); f.emit(); await flush();
+    expect(owner.getSnapshot().conversation?.id).toBe('two');
+    expect(calls).toEqual(['one', 'two']);
+  } finally { owner.dispose(); }
+});
+
 test('an older in-flight selected refresh cannot overwrite a newer authoritative people snapshot', async () => {
   const f = workspaceFixture(1), pending = Promise.withResolvers<MessagingPage<MessagingPerson>>();
   let listener: ((page: MessagingPage<MessagingPerson>) => void) | undefined;
@@ -196,5 +258,49 @@ test.each([true, false])('a changed audience cannot redirect a group shortcut on
     expect(owner.getSnapshot().selectedId).toBe('one');
     expect(owner.getSnapshot().draft.text).toBe('Direct draft');
     expect(owner.getSnapshot().error).toContain('group changed');
+  } finally { owner.dispose(); }
+});
+
+test('a temporary initial read rechecks the complete selection without hiding the inbox or resending', async () => {
+  const f = workspaceFixture(1), owner = new MessagingWorkspaceController(f.source, 'me');
+  let reads = 0, lookups = 0;
+  f.mutable.conversations.get = async id => { lookups++; return workspaceConversation(id); };
+  f.mutable.messages.list = async (id, query) => {
+    if (++reads === 1) throw { status: 503 };
+    return f.page(id, query);
+  };
+  try {
+    await owner.start();
+    const pending = owner.select('one');
+    await flush();
+    expect(owner.getSnapshot()).toMatchObject({ error: null, loading: true, conversation: null, messages: [] });
+    await pending;
+    expect(lookups).toBe(2);
+    expect(owner.getSnapshot()).toMatchObject({ loading: false, conversation: { id: 'one' }, error: null });
+    expect(owner.getSnapshot().conversations).toHaveLength(1);
+    expect(f.sends).toHaveLength(0);
+  } finally { owner.dispose(); }
+});
+
+test('switching chats cancels a waiting first read and a concurrent denial still wins', async () => {
+  const f = workspaceFixture(1), owner = new MessagingWorkspaceController(f.source, 'me');
+  let first = 0;
+  f.mutable.conversations.get = async id => {
+    if (id === 'one') { first++; throw { status: 429 }; }
+    return workspaceConversation(id);
+  };
+  try {
+    await owner.start();
+    const pending = owner.select('one');
+    await flush();
+    await owner.select('two');
+    await pending;
+    expect(first).toBe(1);
+    expect(owner.getSnapshot().conversation?.id).toBe('two');
+    f.mutable.conversations.people = async () => { throw { status: 403 }; };
+    await owner.select('one');
+    expect(first).toBe(2);
+    expect(owner.getSnapshot()).toMatchObject({ conversation: null, messages: [], conversations: [] });
+    expect(owner.getSnapshot().error).toContain('access');
   } finally { owner.dispose(); }
 });
