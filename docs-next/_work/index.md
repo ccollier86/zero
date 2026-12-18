@@ -17,6 +17,9 @@ publication, search, and production agent bundles.
 
 ## Available Material
 
+- [Floating chat and conversation settings](./floating-chat.md) covers
+  the launcher, minimized chats, optional Messages page, shared settings
+  layout and acceptance checks proposed after Zero 2.17.0.
 - [Built-in backup service follow-on](./built-in-backup-service-plan.md): native,
   configurable backups with destination adapters; recorded for later design,
   not part of the current worker/scheduler implementation or an available API.
