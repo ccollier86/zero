@@ -1,8 +1,7 @@
 'use client';
 /** Present membership controls and open a separate group from a private conversation. */
 import { useEffect, useId, useState } from 'react';
-// Match the inbox fallback while Zero's icon catalog lacks Archive.
-import { Archive } from 'lucide-react';
+import { Archive } from '../animate-ui/icons/archive';
 import { WorkspaceReadSharing } from './workspace-read-times';
 import { WorkspaceSearch } from './workspace-search';
 import { Search } from '../animate-ui/icons/search';

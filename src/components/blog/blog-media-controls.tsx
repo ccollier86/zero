@@ -1,7 +1,10 @@
 'use client';
 
 import * as React from 'react';
-import { VolumeX, Repeat, SkipBack, SkipForward } from 'lucide-react';
+import { VolumeX } from '../animate-ui/icons/volume-x';
+import { Repeat } from '../animate-ui/icons/repeat';
+import { SkipBack } from '../animate-ui/icons/skip-back';
+import { SkipForward } from '../animate-ui/icons/skip-forward';
 import { Play } from '../animate-ui/icons/play';
 import { Pause } from '../animate-ui/icons/pause';
 import { Volume2 } from '../animate-ui/icons/volume-2';
@@ -14,7 +17,7 @@ type MediaButtonProps = ButtonProps & { seconds?: number };
 function ControlButton({ action, seconds = 10, onClick, children, disabled, ...props }: MediaButtonProps & { action: 'play' | 'mute' | 'loop' | 'back' | 'forward' | 'fullscreen' }) {
   const media = useBlogMedia(), muted = media.muted || media.volume === 0;
   const label = action === 'play' ? media.playing ? 'Pause' : 'Play' : action === 'mute' ? muted ? 'Unmute' : 'Mute' : action === 'loop' ? 'Loop playback' : action === 'fullscreen' ? media.fullscreen ? 'Exit fullscreen' : 'Fullscreen video' : action === 'back' ? `Back ${seconds} seconds` : `Forward ${seconds} seconds`;
-  const icons = { play: media.playing ? <Pause /> : <Play />, mute: muted ? <VolumeX /> : <Volume2 />, loop: <Repeat />, back: <SkipBack />, forward: <SkipForward />, fullscreen: media.fullscreen ? <Minimize /> : <Maximize /> };
+  const icons = { play: media.playing ? <Pause /> : <Play />, mute: muted ? <VolumeX aria-hidden="true" /> : <Volume2 />, loop: <Repeat aria-hidden="true" />, back: <SkipBack aria-hidden="true" />, forward: <SkipForward aria-hidden="true" />, fullscreen: media.fullscreen ? <Minimize /> : <Maximize /> };
   return <Button type="button" variant="ghost" size="icon-sm" aria-label={label} aria-pressed={action === 'loop' ? media.loop : undefined} aria-busy={action === 'play' && media.pending || undefined}
     {...props} disabled={disabled || action === 'play' && media.pending || (action === 'back' || action === 'forward') && !media.duration}
     onClick={event => { onClick?.(event); if (event.defaultPrevented) return;

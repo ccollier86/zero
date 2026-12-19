@@ -7,33 +7,21 @@ const COMPONENTS = new URL('../../', import.meta.url);
 // These exact semantic glyphs are missing from Zero's catalog. New exceptions
 // need explicit review; adding a native glyph makes its old fallback fail here.
 const FALLBACKS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  'messaging/composer-attachments.tsx': { Camera: 'camera', Images: 'images', Mic: 'mic', Video: 'video' },
-  'messaging/conversation-activity.tsx': { Bot: 'bot', Mic: 'mic' },
-  'messaging/message-bubble.tsx': { CheckCheck: 'check-check', CircleAlert: 'circle-alert', File: 'file' },
-  'messaging/messaging-composer.tsx': { Mic: 'mic' },
-  'messaging/workspace-calls.tsx': { Phone: 'phone', Video: 'video' },
-  'messaging/workspace-inbox-tools.tsx': { Archive: 'archive' },
-  'messaging/workspace-manage.tsx': { Archive: 'archive' },
-  'messaging/workspace-message-actions.tsx': { Ellipsis: 'ellipsis', Pencil: 'pencil' },
-  'messaging/workspace-conversation-menu.tsx': { Ellipsis: 'ellipsis' },
-  'blog/blog-search.tsx': { FileText: 'file-text', Tag: 'tag', Folder: 'folder' },
-  'blog/blog-post-editor.tsx': { History: 'history', Save: 'save' },
-  'blog/blog-search-results.tsx': { FileText: 'file-text', ArrowUpRight: 'arrow-up-right' },
+  'messaging/composer-attachments.tsx': { Images: 'images', Video: 'video' },
+  'messaging/workspace-calls.tsx': { Video: 'video' },
+  'blog/blog-post-editor.tsx': { History: 'history' },
+  'blog/blog-search-results.tsx': { ArrowUpRight: 'arrow-up-right' },
   'blog/blog-inline-input.tsx': { Bold: 'bold', Italic: 'italic', Underline: 'underline', Strikethrough: 'strikethrough', Code: 'code' },
-  'blog/blog-lightbox.tsx': { Minus: 'minus', ScanSearch: 'scan-search' },
+  'blog/blog-lightbox.tsx': { ScanSearch: 'scan-search' },
   'blog/blog-media-picker.tsx': { FileImage: 'file-image', FileAudio: 'file-audio', FileVideo: 'file-video' },
   'blog/blog-primitives.tsx': { ArrowUpRight: 'arrow-up-right' },
   'blog/blog-cards.tsx': { ArrowUpRight: 'arrow-up-right' },
-  'blog/blog-media-controls.tsx': { VolumeX: 'volume-x', Repeat: 'repeat', SkipBack: 'skip-back', SkipForward: 'skip-forward' },
-  'logging/logging-columns.tsx': { ArrowUpRight: 'arrow-up-right', Bot: 'bot', FileText: 'file-text' },
-  // Same missing non-human identity glyph already reviewed for the activity cell.
-  'logging/logging-event-detail.tsx': { Bot: 'bot', FileText: 'file-text', Fingerprint: 'fingerprint', Info: 'info', ShieldCheck: 'shield-check' },
-  'logging/logging-workspace.tsx': { Activity: 'activity', CircleHelp: 'circle-help', SearchX: 'search-x', ShieldCheck: 'shield-check' },
-  'logging/logging-filters.tsx': { SlidersHorizontal: 'sliders-horizontal' },
+  'logging/logging-columns.tsx': { ArrowUpRight: 'arrow-up-right' },
+  'logging/logging-workspace.tsx': { SearchX: 'search-x' },
   'command-palette/command-palette.tsx': { ArrowUpRight: 'arrow-up-right' },
-  'ui/pagination.tsx': { MoreHorizontal: 'more-horizontal' },
 };
 const EQUIVALENTS: Readonly<Record<string, string>> = {
+  CircleHelp: 'circle-question-mark', MoreHorizontal: 'ellipsis',
   RefreshCw: 'rotate-cw', Clock3: 'clock', LoaderCircle: 'loader', Loader2: 'loader',
   Settings2: 'settings', Trash2: 'trash', UserRound: 'user', UsersRound: 'users',
 };

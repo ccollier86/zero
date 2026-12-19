@@ -1,7 +1,10 @@
 'use client';
 /** Self-wired, scope-masked investigation organism composed from Zero DataTable, Select, ScrollArea and managed dialogs. */
 import * as React from 'react';
-import { Activity, CircleHelp, SearchX, ShieldCheck } from 'lucide-react';
+import { SearchX } from 'lucide-react';
+import { Activity } from '../animate-ui/icons/activity';
+import { CircleQuestionMark } from '../animate-ui/icons/circle-question-mark';
+import { ShieldCheck } from '../animate-ui/icons/shield-check';
 import { Download } from '../animate-ui/icons/download';
 import { RotateCw as RefreshCw } from '../animate-ui/icons/rotate-cw';
 import { DataTable } from '../data-table';
@@ -108,7 +111,7 @@ function Workspace({ className, defaultStream = 'audit', initialQuery = {}, allo
   };
   const rowTrigger = React.useRef<Element | null>(null);
   const inspect = React.useCallback((row: LoggingTableRow, trigger: Element | null) => {
-    modals.show({ title: row.stored.activity ? 'Activity details' : 'Event evidence', description: 'Retained activity · current authorized scope', icon: <Activity className="size-4" />, size: 'lg', trigger,
+    modals.show({ title: row.stored.activity ? 'Activity details' : 'Event evidence', description: 'Retained activity · current authorized scope', icon: <Activity aria-hidden="true" className="size-4" />, size: 'lg', trigger,
       body: <LoggingEventDetail stored={row.stored} scopeKey={boundary.key} person={row.person} initiator={row.initiator} tables={tables} presentation={presentation} platform={scope === 'platform'} resolveRecordLink={resolveRecordLink} /> });
   }, [boundary.key, tables, presentation, scope, resolveRecordLink]);
   const filterUser = React.useCallback((id: string, resolved: LoggingPerson | null) => {
@@ -121,12 +124,12 @@ function Workspace({ className, defaultStream = 'audit', initialQuery = {}, allo
   if (!client || !source || !boundary.ready || !boundary.stable) return <section role="status" className="p-4 text-sm text-muted-foreground">Logging requires a ready authenticated AppProvider.</section>;
   const status = connection?.key === key ? connection.status : 'connecting';
   return <section data-slot="logging-workspace" className={cn('min-w-0 space-y-4', className)} aria-label="Logging investigation">
-    <header className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-start gap-3"><div className="rounded-xl border border-primary/15 bg-primary/5 p-2 text-primary"><Activity className="size-5" /></div><div><h2 className="text-lg font-semibold tracking-tight">Activity</h2><p className="mt-0.5 text-sm text-muted-foreground">See who did what, when, and what happened.</p></div></div><div className="flex flex-wrap items-center gap-2">
+    <header className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-start gap-3"><div className="rounded-xl border border-primary/15 bg-primary/5 p-2 text-primary"><Activity aria-hidden="true" className="size-5" /></div><div><h2 className="text-lg font-semibold tracking-tight">Activity</h2><p className="mt-0.5 text-sm text-muted-foreground">See who did what, when, and what happened.</p></div></div><div className="flex flex-wrap items-center gap-2">
       <Button variant="outline" size="sm" onClick={() => { refresh(); setDirectoryRevision(n => n + 1); }}><RefreshCw className="size-3.5" />Refresh</Button>
       {allowExport && scope !== 'platform' && <Button variant="outline" size="sm" disabled={busy} onClick={() => { void exportEvents(); }}><Download className="size-3.5" />{busy ? 'Exporting…' : pendingExport?.key === key ? 'Check export' : 'Export'}</Button>}
     </div></header>
     <Tabs value={stream} onValueChange={value => { setStream(value as LoggingStream); refresh(); }}>
-    <div className="flex flex-wrap items-center justify-between gap-2"><TabsList aria-label="Log stream"><TabsTrigger value="audit"><ShieldCheck className="size-3.5" />Audit activity</TabsTrigger><TabsTrigger value="operational"><Activity className="size-3.5" />Diagnostics</TabsTrigger></TabsList>
+    <div className="flex flex-wrap items-center justify-between gap-2"><TabsList aria-label="Log stream"><TabsTrigger value="audit"><ShieldCheck aria-hidden="true" className="size-3.5" />Audit activity</TabsTrigger><TabsTrigger value="operational"><Activity aria-hidden="true" className="size-3.5" />Diagnostics</TabsTrigger></TabsList>
       <span role="status" aria-label="Activity connection" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><span aria-hidden="true" className={cn('size-1.5 rounded-full', source.live && status === 'live' ? 'bg-success' : 'bg-muted-foreground')} />{!source.live ? 'Snapshot only' : status === 'live' ? 'Live updates connected' : status === 'connecting' ? 'Connecting to live updates…' : 'Revalidating access…'}</span></div>
     <TabsContent value={stream} className="mt-2 space-y-3">
     <div className="rounded-xl border border-border bg-card p-3"><LoggingFilters value={query} tables={tables} presentation={presentation} selectedPerson={selectedPerson}
@@ -145,7 +148,7 @@ function Workspace({ className, defaultStream = 'audit', initialQuery = {}, allo
       emptyState={<div className="grid justify-items-center gap-2 py-12 text-center"><SearchX className="mb-1 size-6 text-muted-foreground" /><p className="text-sm font-medium">No retained events match these filters.</p><p className="max-w-sm text-xs leading-relaxed text-muted-foreground">Try a wider time range or fewer criteria. Only evidence you are authorized to access is shown.</p></div>}
       errorState={(_error, retry) => <div role="alert" className="grid justify-items-center gap-3 py-10 text-center"><p className="text-sm">Events could not be loaded under the current access.</p><Button variant="outline" size="sm" onClick={retry}>Retry loading events</Button></div>} />
     </div>}
-    <div className="flex items-start gap-2 text-[11px] leading-relaxed text-muted-foreground"><CircleHelp className="mt-0.5 size-3.5 shrink-0" /><p>Newest activity first · supporting stages update their existing row. Browser signals are observations, not proof of attention, clipboard contents or physical printing. Connection status is not an integrity or compliance verdict.</p></div>
+    <div className="flex items-start gap-2 text-[11px] leading-relaxed text-muted-foreground"><CircleQuestionMark aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /><p>Newest activity first · supporting stages update their existing row. Browser signals are observations, not proof of attention, clipboard contents or physical printing. Connection status is not an integrity or compliance verdict.</p></div>
     </TabsContent></Tabs>
   </section>;
 }

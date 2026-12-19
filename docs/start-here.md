@@ -1069,7 +1069,7 @@ components and tokenized inputs before creating custom form controls.
 
 ## Default Icons
 
-Zero's default platform icon pack is the Animate UI animated Lucide set. Import
+Zero's default platform icon pack includes Animate UI’s Lucide and Hugeicons families. Import
 icons from `@zero/framework/icons` instead of reaching into internal
 component folders:
 

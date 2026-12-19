@@ -1,8 +1,8 @@
 'use client';
 /** Present app-authorized calling controls and reported outcomes in the current conversation header. */
 import { useLayoutEffect, useRef, useState } from 'react';
-// Zero's icon catalog does not yet include phone and video camera glyphs.
-import { Phone, Video } from 'lucide-react';
+import { Video } from 'lucide-react';
+import { Phone } from '../animate-ui/icons/phone';
 import { Button } from '../ui/button';
 import { MessagingTooltip } from './messaging-tooltip';
 import { formatMediaTime } from '../blog/blog-media-controller';

@@ -1,10 +1,8 @@
 'use client';
 
 import * as React from 'react';
-// Zero's current catalog has no robot or microphone glyph. Only those two
-// semantic gaps use Lucide; the catalog guard requires removing this fallback
-// when the corresponding native icons become available.
-import { Bot, Mic } from 'lucide-react';
+import { Bot } from '../animate-ui/icons/bot';
+import { Mic } from '../animate-ui/icons/mic';
 import { Upload } from '../animate-ui/icons/upload';
 import { MessagingAvatar } from './messaging-avatar';
 import { cn } from '../../lib/utils';
@@ -31,7 +29,7 @@ export function ConversationTypingIndicator({ participants, participantFor, vari
       return <MessagingAvatar key={member.userId} participant={participant ?? { id: member.userId, label: name, kind: 'user' }} />;
     })}</span>}
     <span className="zero-messaging-typing-body">
-      <span aria-hidden="true" className="zero-messaging-typing-visual">{kind === 'recording' ? <Mic className="size-3.5" /> : kind === 'uploading' ? <Upload className="size-3.5" /> : <span className="zero-messaging-typing-dots"><i /><i /><i /></span>}</span>
+      <span aria-hidden="true" className="zero-messaging-typing-visual">{kind === 'recording' ? <Mic aria-hidden="true" className="size-3.5" /> : kind === 'uploading' ? <Upload className="size-3.5" /> : <span className="zero-messaging-typing-dots"><i /><i /><i /></span>}</span>
       <span>{label}</span>
     </span>
   </div>;

@@ -1,6 +1,6 @@
 # Frontend Icons
 
-Zero's default icon pack is the Animate UI animated Lucide set. Use these icons
+Zero's default icon pack includes Animate UI’s Lucide and Hugeicons families. Use these icons
 for platform UI and app UI by default. Use `lucide-react` directly only when
 Zero does not ship an animated icon for the shape you need.
 
@@ -67,20 +67,6 @@ filenames, for example `arrow-right`, `circle-check`, `log-in`, and `trash`.
 
 ## Available Icons
 
-`AlarmClock`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `ArrowUp`, `Bell`,
-`ChartBar`, `ChartLine`, `Check`, `ChevronDown`, `ChevronLeft`,
-`ChevronRight`, `ChevronUp`, `CircleCheck`, `CircleX`, `Clipboard`, `Clock`,
-`Compass`, `Copy`, `Download`, `ExternalLink`, `Eye`, `EyeOff`, `Heart`,
-`Key`, `Layers`, `Lightbulb`, `Link`, `Link2`, `List`, `Loader`, `Lock`,
-`LogIn`, `LogOut`, `MapPin`, `Maximize`, `Menu`, `MessageCircle`,
-`MessageSquare`, `Minimize`, `Moon`, `Paperclip`, `Pause`, `Pin`, `Play`,
-`Plus`, `Radio`, `RotateCw`, `Scissors`, `Search`, `Send`, `Settings`,
-`Signal`, `Star`, `Sun`, `Terminal`, `ThumbsUp`, `Timer`, `Trash`, `Upload`,
-`User`, `Users`, `Volume2`, `Wifi`, and `X`.
-
-## Adding More Icons
-
-Animate UI icons are generated from Lucide names. Add the icon wrapper and icon
-files with the upstream Animate UI/shadcn command, then export the new icon from
-`src/components/animate-ui/icons/index.ts` and add it to
-`src/components/animate-ui/icons/registry.ts`.
+See the [complete icon list and refresh instructions](../../docs-next/frontend/design-system/icons.md).
+For example, import `BellRing` or `HugeBellRing` and use `bell-ring` or
+`hugeicons-bell-ring` with `ZeroIcon`. The two families share the same triggers.

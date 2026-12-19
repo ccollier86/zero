@@ -1,7 +1,7 @@
 'use client';
 /** Closed-AND investigation controls composed from the native morphing controls. */
 import * as React from 'react';
-import { SlidersHorizontal } from 'lucide-react';
+import { SlidersHorizontal } from '../animate-ui/icons/sliders-horizontal';
 import { X } from '../animate-ui/icons/x';
 import type { LoggingQuery } from '../../logging/logging-contracts';
 import { LOGGING_FAMILIES, LOGGING_LEVELS, LOGGING_OUTCOMES } from '../../logging/logging-contracts';
@@ -46,7 +46,7 @@ export function LoggingFilters({ value, onApply, tables = [], presentation, sele
         {draft.targetType && !tables.some(table => table.type === draft.targetType) && <SelectItem value={draft.targetType}>{loggingResourceLabel({ target: { type: draft.targetType, id: '' } }, [], presentation)}</SelectItem>}
       </SelectContent></Select>
       <Choice label="Outcome" value={draft.outcome} options={LOGGING_OUTCOMES} onChange={value => set('outcome', value)} />
-      <Popover><PopoverTrigger asChild><Button variant="outline" size="sm" type="button"><SlidersHorizontal className="size-3.5" />More filters</Button></PopoverTrigger>
+      <Popover><PopoverTrigger asChild><Button variant="outline" size="sm" type="button"><SlidersHorizontal aria-hidden="true" className="size-3.5" />More filters</Button></PopoverTrigger>
         <PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)] p-4">
           <h3 className="text-sm font-semibold">Narrow the investigation</h3><p className="mb-4 mt-1 text-xs text-muted-foreground">Exact matches · all criteria must match</p>
           <PopoverViewport className="grid max-h-[50vh] gap-3 pr-1">

@@ -1,6 +1,8 @@
 'use client';
 /** Native DataTable cells; the retained row identity and live-update engine stay unchanged. */
-import { ArrowUpRight, Bot, FileText } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
+import { Bot } from '../animate-ui/icons/bot';
+import { FileText } from '../animate-ui/icons/file-text';
 import type { DataTableColumnOverrides } from '../data-table/use-data-table';
 import type { LoggingTableRow } from './logging-table-source';
 import { Badge } from '../ui/badge';

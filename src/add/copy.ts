@@ -47,6 +47,13 @@ interface PlannedFile {
 }
 
 const DEFAULT_SOURCE_ROOT = resolve(fileURLToPath(new URL('../', import.meta.url)));
+// Keep dynamic icon lookup and AnimateIcon on the same installed context.
+// The app still owns explicitly used glyphs, without copying the full catalog.
+const ICON_BRIDGES = new Set([
+  'components/animate-ui/icons/index.ts',
+  'components/animate-ui/icons/registry.ts',
+  'components/animate-ui/icons/icon.tsx',
+]);
 const APP_OWNED_ROOTS = ['components', 'hooks', 'lib', 'modals', 'design-system'];
 const IMPORT_SPECIFIER_PATTERN = /\b(?:import|export)\s+(?:type\s+)?(?:[^'"]*?\s+from\s*)?['"]([^'"]+)['"]/g;
 const DYNAMIC_IMPORT_PATTERN = /\bimport\(\s*['"]([^'"]+)['"]\s*\)/g;
@@ -130,7 +137,9 @@ export async function addZeroSource(options: AddZeroSourceOptions): Promise<AddZ
 
     const sourceRel = toSourceRel(normalizedSource, sourceRoot);
     const targetRel = sourceRel;
-    const original = await readFile(normalizedSource, 'utf8');
+    const original = ICON_BRIDGES.has(sourceRel)
+      ? "'use client';\nexport * from '@zero/framework/icons';\n"
+      : await readFile(normalizedSource, 'utf8');
     const content = await rewriteImports(original, normalizedSource, sourceRel, sourceRoot, enqueueFile, rewrites);
 
     planned.set(targetRel, {

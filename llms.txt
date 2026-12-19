@@ -2709,7 +2709,7 @@ forking a new manager.
 
 ## Icons
 
-Zero's default icon pack is the Animate UI animated Lucide set.
+Zero's default icon pack includes Animate UI’s Lucide and Hugeicons families.
 
 Use:
 

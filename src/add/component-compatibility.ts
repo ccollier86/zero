@@ -6,6 +6,10 @@
 
 const EDGES: Readonly<Record<string, readonly string[]>> = Object.freeze(Object.fromEntries(
   Object.entries({
+    'components/animate-ui/icons/icon.tsx': [
+      'components/animate-ui/icons/animation-loop.ts', 'components/animate-ui/primitives/animate/slot.tsx',
+      'hooks/use-is-in-view.tsx', 'lib/utils.ts',
+    ],
     'components/popover/index.ts': ['components/animate-ui/components/radix/popover.tsx'],
     'components/ui/card.tsx': ['components/ui/card-status.tsx', 'components/ui/card-presentation.ts'],
     'components/ui/card-status.tsx': ['components/ui/card-presentation.ts'],

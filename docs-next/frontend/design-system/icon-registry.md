@@ -8,14 +8,14 @@ visibility: internal
 system: design-system
 feature: icon-registry
 maturity: supported
-applies_to: ["2.1.1 source; publication qualification pending"]
+applies_to: ["Animated icon refresh on 2.20.0 source, pending release"]
 modes: ["React browser UI", "SSR markup", "managed frontend styling"]
 reviewed_against:
   package: "@zero/framework"
-  version: "2.1.1"
-  commit: "a3a5f726768dac890f241a3899c0a1acb66265d9"
-  snapshot: clean
-  date: "2026-10-05"
+  version: "2.20.0"
+  commit: "407dabea3882ff708435ddc763957945f97a19a2"
+  snapshot: dirty
+  date: "2026-12-19"
   evidence_level: source-observed
 ---
 
@@ -23,7 +23,10 @@ reviewed_against:
 
 [Design-system index](./index.md) · [Documentation index](../../index.md)
 
-The public registry is available from root/react and /icons:
+Import registry helpers from `@zero/framework/icons`, `@zero/framework/react`
+or the package root. Use `bell-ring` for Lucide and `hugeicons-bell-ring` for
+Hugeicons. The families have independent catalogs. Check a name before using it,
+especially when configuration is shared across applications on different releases.
 
 | API | Result / input admission |
 | --- | --- |

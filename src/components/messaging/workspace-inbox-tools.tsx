@@ -2,8 +2,7 @@
 
 /** The inbox and the support queue share the heading, with only the current view's actions. */
 import { useState, type ReactNode } from 'react';
-// Zero's icon catalog does not yet include an archive box.
-import { Archive } from 'lucide-react';
+import { Archive } from '../animate-ui/icons/archive';
 import { ArrowLeft } from '../animate-ui/icons/arrow-left';
 import { MessageCircle } from '../animate-ui/icons/message-circle';
 import { MessageSquare } from '../animate-ui/icons/message-square';

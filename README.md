@@ -7,6 +7,10 @@ notifications, AI, vector
 storage, browser-grade PDF rendering, migrations, observability, and app-ready
 hooks so new apps do not start by rebuilding the same foundation.
 
+Zero's [animated icon catalog](./docs-next/frontend/design-system/icons.md)
+includes Lucide and Hugeicons. Import named icons from `@zero/framework/icons`
+or use `ZeroIcon` for names stored in configuration.
+
 Zero's opt-in managed-drive control plane is **Storage Studio**. It extends the
 existing Storage engine with Guardian-scoped application, organization, and
 personal drive ownership; stable keys; lifecycle and quotas; durable jobs;

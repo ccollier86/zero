@@ -27,6 +27,26 @@ An installed package update and an application migration are different
 operations. The normal updater does not rewrite app source, move data, change
 secrets or migrate tenants.
 
+## Animated icon refresh in development
+
+Existing icon imports, registry keys and Paperclip's `default-loop` still work.
+No schema or configuration change is needed. After installing a build with the
+[new icon catalog](../frontend/design-system/icons.md), rebuild browser assets.
+For older app-owned copies, [review the shared icon files together](../cli/tooling/add.md#animated-icon-dependencies).
+
+Some icons now use updated default motion. To keep the previous effect, pass
+the variant explicitly, for example `<Copy animation="merge" animateOnHover />`.
+
+| Icon | Previous motion |
+| --- | --- |
+| Copy | `merge` or `merge-loop` |
+| Link | `join` or `join-loop` |
+| Moon | `spin` |
+| Paperclip, Signal | `draw` |
+| Pin | `bounce` |
+| RotateCw | `tilt` |
+| Volume2, Wifi | `blink` |
+
 ## Zero 2.20.0 provider sign-in
 
 1. Back up SYSTEM. Verify `zero-release --status`, preview `zero-update . --dry-run`

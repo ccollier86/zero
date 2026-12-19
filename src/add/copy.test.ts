@@ -7,13 +7,14 @@
 
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { describe, expect, test } from 'bun:test';
 
 import { addZeroSource } from './copy';
 import { buildSourceCopyBrowserFixture } from './test-support/build-source-copy-fixture';
 
 async function createTempApp(): Promise<string> {
-  const baseDir = '/Volumes/code-bank/tmp/scratch/zero-platform';
+  const baseDir = process.env.PROJECT_SCRATCH_DIR ?? tmpdir();
   await mkdir(baseDir, { recursive: true });
   const targetDir = await mkdtemp(join(baseDir, 'test-zero-add-'));
   await writeTestTsConfig(targetDir);
@@ -307,6 +308,11 @@ describe('addZeroSource', () => {
       expect(result.filesWritten).toContain('components/text-effects/text-generate-effect.tsx');
       expect(result.filesWritten).toContain('components/animate-ui/icons/zero-icon.tsx');
       expect(result.filesWritten).toContain('hooks/use-click-away.ts');
+      const iconFiles = result.filesWritten.filter(file => file.startsWith('components/animate-ui/icons/'));
+      expect(iconFiles.length).toBeLessThan(20);
+      expect(await readFile(join(targetDir, 'components/animate-ui/icons/registry.ts'), 'utf8'))
+        .toContain("export * from '@zero/framework/icons'");
+      expect(iconFiles).not.toContain('components/animate-ui/icons/hugeicons-bell-ring.tsx');
       expect(result.filesWritten).toContain('lib/utils.ts');
     } finally {
       await rm(targetDir, { recursive: true, force: true });

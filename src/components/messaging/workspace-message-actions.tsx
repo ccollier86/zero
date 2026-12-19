@@ -1,8 +1,8 @@
 'use client';
 import { useState } from 'react';
-// The ellipsis and pencil glyphs are not in Zero's current icon catalog.
 import { Trash } from '../animate-ui/icons/trash';
-import { Ellipsis, Pencil } from 'lucide-react';
+import { Ellipsis } from '../animate-ui/icons/ellipsis';
+import { Pencil } from '../animate-ui/icons/pencil';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
 import { Popover, PopoverContent, PopoverTrigger } from '../popover';
@@ -32,7 +32,7 @@ export function WorkspaceMessageActions({ message, controller }: { message: Dura
   };
   return <Popover open={open} onOpenChange={value => { setOpen(value); if (!value) setEdit(null); }}>
     <MessagingTooltip label="Message options" disabled={open || busy}>
-      <PopoverTrigger asChild><Button variant="ghost" size="icon-xs" aria-label="Message options" disabled={busy}><Ellipsis /></Button></PopoverTrigger>
+      <PopoverTrigger asChild><Button variant="ghost" size="icon-xs" aria-label="Message options" disabled={busy}><Ellipsis aria-hidden="true" /></Button></PopoverTrigger>
     </MessagingTooltip>
     <PopoverContent {...contentProps} align={own ? 'end' : 'start'} className="zero-messaging-message-actions" aria-label="Message actions">
       {edit ? <><Textarea aria-label="Edit message" value={edit.text} maxLength={state.capabilities?.maxMessageLength ?? 20000} disabled={busy}

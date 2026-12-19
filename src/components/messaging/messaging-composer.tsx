@@ -2,8 +2,7 @@
 /** Compose text and attachments while preserving the host's send and typing policies. */
 
 import * as React from 'react';
-// No microphone glyph is available in the Zero catalog.
-import { Mic } from 'lucide-react';
+import { Mic } from '../animate-ui/icons/mic';
 import { ComposerAttachments } from './composer-attachments';
 import { MessagingTooltip } from './messaging-tooltip';
 import { useComposerMentions } from './composer-mentions';

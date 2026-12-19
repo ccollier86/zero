@@ -2,6 +2,13 @@
 
 All notable Zero Platform changes are tracked here.
 
+## Unreleased
+
+- Expand [Zero's animated icons](docs-next/frontend/design-system/icons.md)
+  from 65 to 773 with 327 more Lucide icons and 381 Hugeicons. Keep prior names,
+  aliases and Paperclip's `default-loop` animation. Use the expanded pack for
+  matching platform controls. Share the installed registry in `zero add`.
+
 ## 2.20.0 - 2026-12-18
 
 - Enable [Google or GitHub sign-in](docs-next/backend/guardian/social-login.md)

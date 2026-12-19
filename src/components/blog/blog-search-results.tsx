@@ -1,7 +1,8 @@
 'use client';
 
 import * as React from 'react';
-import { FileText, ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
+import { FileText } from '../animate-ui/icons/file-text';
 import { Command, CommandInput, CommandList, CommandItem } from '../ui/command';
 import { Popover, PopoverAnchor, PopoverContent, PopoverViewport } from '../surfaces/popover';
 import { cn } from '../../lib/utils';

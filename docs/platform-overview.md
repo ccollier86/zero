@@ -1270,7 +1270,7 @@ const { users } = await client.listAuthAdminUsers();
 | Styling | Tailwind CSS |
 | UI primitives | Radix UI |
 | Animation | Framer Motion |
-| Icons | Animate UI animated Lucide icons via `@zero/framework/icons`; raw `lucide-react` only for missing shapes |
+| Icons | Animate UI Lucide and Hugeicons via `@zero/framework/icons`; raw `lucide-react` only for missing shapes |
 
 Within one runtime, Zero's services communicate in-process with no component
 network hop. Local commits enter the owning plane's ordered dispatcher

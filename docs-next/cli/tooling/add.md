@@ -42,6 +42,19 @@ In Zero 2.20.0, `zero add components/auth` uses browser helpers from
 credentials only on the server through [Guardian](../../backend/guardian/social-login.md).
 Use [zero plugins](./dispatch.md#bundled-providers) for provider setup.
 
+## Animated icon dependencies
+
+In the icon refresh, copied controls use the installed `@zero/framework/icons`
+for shared animation state, named exports and dynamic lookup. Directly referenced
+glyph modules can still be copied locally. A control using `ZeroIcon` no longer
+copies hundreds of unrelated glyph files.
+
+When upgrading older source copies, compare `components/animate-ui/icons/icon.tsx`,
+`index.ts` and `registry.ts` together with a fresh copy in a separate target.
+Merge customizations deliberately. Mixing an old local animation provider with
+installed icons can break inherited hover and tap. A retained local registry
+can also omit newer names. The default copy skips existing files.
+
 ## Copying Behavior
 
 The copy engine gathers supported source and reachable app-owned dependencies,

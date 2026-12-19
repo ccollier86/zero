@@ -2,9 +2,9 @@
 /** Message content, optional timeline details, attachments and delivery evidence. */
 
 import * as React from 'react';
-// Double-check delivery, indeterminate warning and generic file glyphs are not
-// present in Zero's current catalog. Do not add covered icons to this fallback.
-import { CheckCheck, CircleAlert, File } from 'lucide-react';
+import { CheckCheck } from '../animate-ui/icons/check-check';
+import { CircleAlert } from '../animate-ui/icons/circle-alert';
+import { File } from '../animate-ui/icons/file';
 import { Check } from '../animate-ui/icons/check';
 import { Clock } from '../animate-ui/icons/clock';
 import { Loader } from '../animate-ui/icons/loader';

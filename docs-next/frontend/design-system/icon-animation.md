@@ -8,14 +8,14 @@ visibility: internal
 system: design-system
 feature: icon-animation
 maturity: supported
-applies_to: ["2.1.1 source; publication qualification pending"]
+applies_to: ["Animated icon refresh on 2.20.0 source, pending release"]
 modes: ["React browser UI", "SSR markup", "managed frontend styling"]
 reviewed_against:
   package: "@zero/framework"
-  version: "2.1.1"
-  commit: "a3a5f726768dac890f241a3899c0a1acb66265d9"
+  version: "2.20.0"
+  commit: "407dabea3882ff708435ddc763957945f97a19a2"
   snapshot: dirty
-  date: "2026-10-05"
+  date: "2026-12-19"
   evidence_level: source-observed
 ---
 
@@ -60,6 +60,13 @@ providers, explicit child false overrides parent true, and direct wrapped icons
 forward reset/retention settings. Those omitted fields were defects in the
 original baseline; default flags remain false.
 
+## Drawing strokes
+
+Both families support `path` and `path-loop`. These variants animate geometry
+inside groups even when the default motion rotates the entire icon.
+`Paperclip` also supports `draw` and `draw-loop`. Its previous `default-loop`
+name remains an alias for `draw-loop`.
+
 ## Helpers For Custom Icons
 
 IconProps combines animation controls, SVG Motion props and optional size.
@@ -77,8 +84,10 @@ motion; verify the custom component deliberately.
 
 ## Verification And Related Guides
 
-Focused context/loop/registry checks passed7tests/14assertions on dirty working
-source using SSR probes/timers, not a production browser animation audit.
+The catalog tests cover every named import, alias and server-rendered SVG.
+Chromium tests exercise hover, tap, theme inheritance and stroke animation
+on representative icons from both families.
+
 [Defaults](./configuration.md#animated-icons),
 [names](./icons.md), [registry admission](./icon-registry.md) and
 [component conventions](./component-conventions.md) complete the contract.

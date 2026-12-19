@@ -2,8 +2,9 @@
 /** Choose a source in the popover and leave upload admission to the composer owner. */
 
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
-// Zero's icon catalog has no camera, image library, microphone or video camera glyphs.
-import { Camera, Images, Mic, Video } from 'lucide-react';
+import { Images, Video } from 'lucide-react';
+import { Camera } from '../animate-ui/icons/camera';
+import { Mic } from '../animate-ui/icons/mic';
 import { MESSAGING_ATTACHMENT_MIMES } from '../../messaging/attachment-contracts';
 import { Paperclip } from '../animate-ui/icons/paperclip';
 import { Plus } from '../animate-ui/icons/plus';
@@ -88,11 +89,11 @@ export function ComposerAttachments({ onAttach, disabled, onRecord }: ComposerAt
           {error && <p role="alert">{error}</p>}
           <Choice source="library" icon={<Images />} onClick={() => choose(media.current)}>Photos and videos</Choice>
           {capture && <>
-            <Choice source="photo" icon={<Camera />} onClick={() => choose(photo.current)}>Take photo</Choice>
+            <Choice source="photo" icon={<Camera aria-hidden="true" />} onClick={() => choose(photo.current)}>Take photo</Choice>
             <Choice source="video" icon={<Video />} onClick={() => choose(video.current)}>Record video</Choice>
           </>}
           <Choice source="files" icon={<Paperclip />} onClick={() => choose(files.current)}>Choose files</Choice>
-          {onRecord && <Choice source="voice" icon={<Mic />} onClick={() => {
+          {onRecord && <Choice source="voice" icon={<Mic aria-hidden="true" />} onClick={() => {
             if (!files.current || files.current.disabled) return;
             setOpen(false);
             onRecord();

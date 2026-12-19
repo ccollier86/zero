@@ -2,7 +2,7 @@
  * registry.test.ts
  *
  * Verifies Zero's animated icon registry contracts. This file owns icon lookup
- * tests only; it does not render icon SVG output.
+ * tests only. Catalog rendering and public aliases are checked separately.
  */
 
 import { describe, expect, it } from 'bun:test';
@@ -26,11 +26,16 @@ describe('zero animated icon registry', () => {
   it('resolves typed and untyped icon names', () => {
     expect(getZeroAnimatedIcon('arrow-right')).toBe(ArrowRight);
     expect(resolveZeroAnimatedIcon('trash')).toBe(Trash);
-    expect(resolveZeroAnimatedIcon('folder')).toBeNull();
+    expect(resolveZeroAnimatedIcon('folder')).toBe(zeroAnimatedIcons.folder);
+    expect(resolveZeroAnimatedIcon('unknown-icon')).toBeNull();
   });
 
   it('narrows arbitrary strings with hasZeroAnimatedIcon', () => {
     expect(hasZeroAnimatedIcon('arrow-right')).toBe(true);
-    expect(hasZeroAnimatedIcon('folder-open')).toBe(false);
+    expect(hasZeroAnimatedIcon('folder-open')).toBe(true);
+    for (const missing of ['missing-icon', '', 'constructor', '__proto__', 'toString']) {
+      expect(hasZeroAnimatedIcon(missing)).toBe(false);
+      expect(resolveZeroAnimatedIcon(missing)).toBeNull();
+    }
   });
 });

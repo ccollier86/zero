@@ -3715,7 +3715,7 @@ import { Magnetic } from '@/components/animate-ui/primitives/effects/magnetic';
 
 ## Animated Icons
 
-64 animated Lucide icons. This is Zero's default platform icon pack. Use it for
+Zero's animated icon pack includes Lucide and Hugeicons. Use it for
 app and platform UI by default, and use `lucide-react` directly only when Zero
 does not ship the icon shape yet.
 
@@ -3743,73 +3743,9 @@ helpers only so icon names like `Link` do not collide with router components.
 
 ### Complete Icon List
 
-| Icon | Import Path |
-|------|-------------|
-| AlarmClock | `icons/alarm-clock` |
-| ArrowDown | `icons/arrow-down` |
-| ArrowLeft | `icons/arrow-left` |
-| ArrowRight | `icons/arrow-right` |
-| ArrowUp | `icons/arrow-up` |
-| Bell | `icons/bell` |
-| ChartBar | `icons/chart-bar` |
-| ChartLine | `icons/chart-line` |
-| Check | `icons/check` |
-| ChevronDown | `icons/chevron-down` |
-| ChevronLeft | `icons/chevron-left` |
-| ChevronRight | `icons/chevron-right` |
-| ChevronUp | `icons/chevron-up` |
-| CircleCheck | `icons/circle-check` |
-| CircleX | `icons/circle-x` |
-| Clipboard | `icons/clipboard` |
-| Clock | `icons/clock` |
-| Compass | `icons/compass` |
-| Copy | `icons/copy` |
-| Download | `icons/download` |
-| ExternalLink | `icons/external-link` |
-| Heart | `icons/heart` |
-| Key | `icons/key` |
-| Layers | `icons/layers` |
-| Lightbulb | `icons/lightbulb` |
-| Link | `icons/link` |
-| Link2 | `icons/link-2` |
-| List | `icons/list` |
-| Loader | `icons/loader` |
-| Lock | `icons/lock` |
-| LogIn | `icons/log-in` |
-| LogOut | `icons/log-out` |
-| MapPin | `icons/map-pin` |
-| Maximize | `icons/maximize` |
-| Menu | `icons/menu` |
-| MessageCircle | `icons/message-circle` |
-| MessageSquare | `icons/message-square` |
-| Minimize | `icons/minimize` |
-| Moon | `icons/moon` |
-| Paperclip | `icons/paperclip` |
-| Pause | `icons/pause` |
-| Pin | `icons/pin` |
-| Play | `icons/play` |
-| Plus | `icons/plus` |
-| Radio | `icons/radio` |
-| RotateCw | `icons/rotate-cw` |
-| Scissors | `icons/scissors` |
-| Search | `icons/search` |
-| Send | `icons/send` |
-| Settings | `icons/settings` |
-| Signal | `icons/signal` |
-| Star | `icons/star` |
-| Sun | `icons/sun` |
-| Terminal | `icons/terminal` |
-| ThumbsUp | `icons/thumbs-up` |
-| Timer | `icons/timer` |
-| Trash | `icons/trash` |
-| Upload | `icons/upload` |
-| User | `icons/user` |
-| Users | `icons/users` |
-| Volume2 | `icons/volume-2` |
-| Wifi | `icons/wifi` |
-| X | `icons/x` |
-
-All icons can be imported by name from `@zero/framework/icons`.
+See the [canonical icon table](../docs-next/frontend/design-system/icons.md)
+for each registry key, named import and alias. Import both `BellRing` and
+`HugeBellRing` from `@zero/framework/icons`.
 
 For config-driven UI, use the registry helpers:
 

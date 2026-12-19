@@ -1,8 +1,7 @@
 'use client';
 /** The inbox preview only reads the admitted summary. Never select the chat or advance its read cursor. */
 import { useState } from 'react';
-// Zero has no ellipsis glyph. Use the same fallback as the individual message menu.
-import { Ellipsis } from 'lucide-react';
+import { Ellipsis } from '../animate-ui/icons/ellipsis';
 import { Bell } from '../animate-ui/icons/bell';
 import { MessageCircle } from '../animate-ui/icons/message-circle';
 import { Button } from '../ui/button';

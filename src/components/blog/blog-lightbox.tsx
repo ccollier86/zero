@@ -1,7 +1,8 @@
 'use client';
 
 import * as React from 'react';
-import { Minus, ScanSearch } from 'lucide-react';
+import { ScanSearch } from 'lucide-react';
+import { Minus } from '../animate-ui/icons/minus';
 import { ChevronLeft } from '../animate-ui/icons/chevron-left';
 import { ChevronRight } from '../animate-ui/icons/chevron-right';
 import { Plus } from '../animate-ui/icons/plus';
@@ -80,7 +81,7 @@ function ImageViewer({ image, images, index, select, step, zoom: zoomOptions, le
     </ScrollArea>
     <div className="zero-blog-lightbox-tools">
       {images.length > 1 && <><Button type="button" variant="ghost" size="icon-sm" aria-label="Previous image" disabled={!loop && index === 0} onClick={() => step(-1)}><ChevronLeft /></Button><span role="status">{index + 1} / {images.length}</span><Button type="button" variant="ghost" size="icon-sm" aria-label="Next image" disabled={!loop && index === images.length - 1} onClick={() => step(1)}><ChevronRight /></Button></>}
-      {limits.enabled && <><Button type="button" variant="ghost" size="icon-sm" aria-label="Zoom out" disabled={zoom <= limits.min} onClick={() => changeZoom(zoom - limits.step)}><Minus /></Button>
+      {limits.enabled && <><Button type="button" variant="ghost" size="icon-sm" aria-label="Zoom out" disabled={zoom <= limits.min} onClick={() => changeZoom(zoom - limits.step)}><Minus aria-hidden="true" /></Button>
         <output aria-label="Image zoom" aria-live="polite">{Math.round(zoom * 100)}%</output><Button type="button" variant="ghost" size="icon-sm" aria-label="Zoom in" disabled={zoom >= limits.max} onClick={() => changeZoom(zoom + limits.step)}><Plus /></Button>
         <Button type="button" variant="ghost" size="sm" onClick={() => changeZoom(limits.initial)}>Reset</Button></>}
       {hasLens && <Button type="button" variant="ghost" size="sm" aria-label="Magnifying lens" aria-pressed={lensActive} onClick={() => { setLens(value => !value); setPoint(null); }}><ScanSearch />Lens</Button>}

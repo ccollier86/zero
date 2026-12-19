@@ -1,5 +1,5 @@
 import * as React from "react"
-import { MoreHorizontal } from "lucide-react"
+import { Ellipsis } from "../animate-ui/icons/ellipsis"
 import { ChevronLeft } from "../animate-ui/icons/chevron-left"
 import { ChevronRight } from "../animate-ui/icons/chevron-right"
 
@@ -111,7 +111,7 @@ function PaginationEllipsis({
       className={cn("flex size-9 items-center justify-center", className)}
       {...props}
     >
-      <MoreHorizontal className="size-4" />
+      <Ellipsis aria-hidden="true" className="size-4" />
       <span className="sr-only">More pages</span>
     </span>
   )

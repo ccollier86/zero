@@ -440,7 +440,8 @@ function AnimateIcon({
 }
 
 const pathClassName =
-  "[&_[stroke-dasharray='1px_1px']]:![stroke-dasharray:1px_0px]";
+  "[&_[stroke-dasharray='1px_1px']]:![stroke-dasharray:1px_0px] " +
+  "[&_[stroke-dasharray='1_1']]:![stroke-dasharray:1_0]";
 
 function IconWrapper<T extends string>({
   size = 28,

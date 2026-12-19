@@ -2,7 +2,8 @@
 
 /** Acknowledged native publishing workspace for one article. Reuses Zero save/leave guards, media, rich blocks and owned dialogs. */
 import * as React from 'react';
-import { History, Save } from 'lucide-react';
+import { History } from 'lucide-react';
+import { Save } from '../animate-ui/icons/save';
 import { ArrowLeft } from '../animate-ui/icons/arrow-left';
 import { Eye } from '../animate-ui/icons/eye';
 import { Send } from '../animate-ui/icons/send';
@@ -90,7 +91,7 @@ export function BlogPostEditor({ client, initial, record = null, authors, terms,
       <span role="status">{state.busy ? 'Waiting for acknowledgment…' : state.uncertain ? 'Outcome needs reconciliation' : state.conflict ? 'Revision conflict' : state.dirty ? 'Unsaved draft' : state.record ? `Saved · revision ${state.record.revision} · ${state.record.status}` : 'New article'}</span>
       <div className="zero-blog-format-tools"><Button type="button" variant="outline" disabled={state.busy} onClick={() => setPreview(true)}><Eye />Preview</Button>
         <Button type="button" variant="outline" disabled={!state.record || state.busy} onClick={() => setHistory(true)}><History />History</Button>
-        <Button type="button" variant="outline" disabled={state.busy || state.conflict} onClick={() => { void save.save(); }}><Save />{state.uncertain ? 'Retry original operation' : 'Save draft'}</Button>
+        <Button type="button" variant="outline" disabled={state.busy || state.conflict} onClick={() => { void save.save(); }}><Save aria-hidden="true" />{state.uncertain ? 'Retry original operation' : 'Save draft'}</Button>
         {canPublish && <Button type="button" disabled={!state.record || state.busy || state.dirty || state.uncertain || state.conflict || state.record.status === 'trashed'} onClick={event => { void action('publish', event.currentTarget); }}><Send />{state.record?.publicRevision ? 'Publish changes' : 'Publish'}</Button>}
       </div>
     </header>
