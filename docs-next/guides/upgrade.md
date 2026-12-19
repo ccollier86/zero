@@ -27,7 +27,15 @@ An installed package update and an application migration are different
 operations. The normal updater does not rewrite app source, move data, change
 secrets or migrate tenants.
 
-## Animated icon refresh in development
+## Zero 2.20.1 browser session recovery
+
+Update the framework archive and rebuild the browser bundle so returning tabs
+receive the corrected refresh client. No database migration or device enrollment
+is required for this patch. Test an offline-to-online transition in the same tab.
+A proxy that keeps its own session handle also has its own expiry and restart
+behavior. [Browser recovery](../frontend/runtime/scope-transitions.md#interrupted-browser-refresh-source-checkout).
+
+## Animated icon refresh in 2.20.1
 
 Existing icon imports, registry keys and Paperclip's `default-loop` still work.
 No schema or configuration change is needed. After installing a build with the

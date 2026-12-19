@@ -8,7 +8,7 @@ visibility: internal
 system: design-system
 feature: icon-animation
 maturity: supported
-applies_to: ["Animated icon refresh on 2.20.0 source, pending release"]
+applies_to: ["2.20.1"]
 modes: ["React browser UI", "SSR markup", "managed frontend styling"]
 reviewed_against:
   package: "@zero/framework"

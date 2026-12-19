@@ -169,6 +169,15 @@ SDK does not automatically sign it out. The guard keeps protected data hidden
 and offers explicit recovery or sign-out. An initial bearer 401 followed by an
 indeterminate refresh is not a definitive session rejection.
 
+When the browser reports that it is offline before a new refresh is sent,
+Zero keeps the credential intact and masks the protected workspace. AppProvider
+waits for connectivity, then reloads the document once and runs ordinary session
+restoration. A lost response after dispatch follows the existing bounded recovery
+rules. Explicit logout and server-side rejection still retire the session.
+
+If a tab sleeps during signing, Zero can rebuild an unsent draft once. An
+already journaled attempt keeps its original receipt window and retry limits.
+
 ## Async Work And Ownership
 
 Custom callbacks must capture and recheck the boundary after awaits. Normal SDK

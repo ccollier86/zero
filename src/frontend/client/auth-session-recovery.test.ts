@@ -20,6 +20,31 @@ afterEach(() => {
 });
 
 describe('explicit browser session recovery', () => {
+  test('suspension during first signing rebuilds only the unsent draft', async () => {
+    const fixture = seeded();
+    const load = syntheticKeys();
+    const now = Date.now;
+    let offset = 0;
+    let loads = 0;
+    let sends = 0;
+    try {
+      Date.now = () => now() + offset;
+      fixture.environment.refreshKeyStore = async (...args) => {
+        if (++loads === 1) offset = 125_000;
+        return load(...args);
+      };
+      mockFetch(url => {
+        if (url.endsWith('/auth/refresh/v2')) { sends++; return refreshed(); }
+        return Response.json(url.endsWith('/auth/me') ? user() : authorization());
+      });
+      const client = createClient(fixture.environment);
+      await settled(client);
+      expect(client.user?.userId).toBe(user().userId);
+      expect([loads, sends]).toEqual([2, 1]);
+      expect(fixture.credential()?.pendingRefresh).toBeUndefined();
+    } finally { Date.now = now; }
+  });
+
   for (const failure of ['stalled', 'conflict'] as const) {
     test(`a ${failure} page renewal keeps the successor and never rotates or logs out its ambient parent`, async () => {
       const fixture = seeded(), calls: string[] = [], pages: unknown[] = [];

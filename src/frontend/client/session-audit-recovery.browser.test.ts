@@ -12,7 +12,7 @@ import { buildPlatformStyles } from '../server/style-bundle';
 
 const browserTest = playwrightTestBrowserAvailable ? test : test.skip;
 let buildOwner: Awaited<ReturnType<typeof ownedWorkerFixture>> | undefined;
-const artifacts = '/Volumes/code-bank/artifacts/zero-platform/diagnostics';
+const artifacts = process.env.ZERO_SESSION_AUDIT_ARTIFACTS ?? '/Volumes/code-bank/artifacts/zero-platform/diagnostics';
 const appDir = join(import.meta.dir, 'test-fixtures/session-audit-app/app');
 let build: string | undefined, entry: string | undefined, stylesheet: string | undefined;
 
@@ -35,8 +35,8 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => { await buildOwner?.cleanup(); }, 60000);
 
-for (const scenario of ['fresh', 'blocked', 'retry-session', 'native-activity', 'native-live'] as const) browserTest(
-  `generated native first login ${scenario === 'native-live' ? 'through reactive list and detail activity' : scenario === 'native-activity' ? 'through native record activity' : scenario === 'blocked' ? 'after blocked audit delivery and native retry' : scenario === 'retry-session' ? 'after a retryable refresh failure and native session retry' : 'with unblocked audit delivery'} reaches its protected workspace`, async () => {
+for (const scenario of ['fresh', 'offline', 'blocked', 'retry-session', 'native-activity', 'native-live'] as const) browserTest(
+  `generated native first login ${scenario === 'offline' ? 'and offline restore on reconnect' : scenario === 'native-live' ? 'through reactive list and detail activity' : scenario === 'native-activity' ? 'through native record activity' : scenario === 'blocked' ? 'after blocked audit delivery and native retry' : scenario === 'retry-session' ? 'after a retryable refresh failure and native session retry' : 'with unblocked audit delivery'} reaches its protected workspace`, async () => {
     if (!build || !entry) throw new Error('Generated browser fixture was not built.');
     const lease = await acquirePlaywrightTestBrowser(), context = await lease.browser.newContext();
     const run = await ownedWorkerFixture('session-audit-runtime');
@@ -112,6 +112,37 @@ for (const scenario of ['fresh', 'blocked', 'retry-session', 'native-activity', 
       expect(await page.getByTestId('session-audit-workspace').getAttribute('data-browser-viewer')).toBe(account.user.userId);
       expect(documents).toBeLessThanOrEqual(4);
       expect(errors).toEqual([]);
+      if (scenario === 'offline') {
+        // Simulate the network going down between document load and hydration.
+        await page.addInitScript(() => {
+          if (!sessionStorage.getItem('simulate-offline')) return;
+          Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+        });
+        await page.evaluate(() => sessionStorage.setItem('simulate-offline', '1'));
+        const refreshes: string[] = [];
+        await page.route('**/auth/refresh/**', route => route.abort('internetdisconnected'));
+        page.on('request', request => {
+          const path = new URL(request.url()).pathname;
+          if (path.startsWith('/auth/refresh')) refreshes.push(path);
+        });
+        await page.reload();
+        await page.getByText('Waiting for a connection to refresh your session…')
+          .or(page.getByRole('heading', { name: 'Session refresh required', exact: true })).waitFor();
+        expect(await page.getByRole('heading', { name: 'Session refresh required', exact: true }).count()).toBe(0);
+        expect(await page.getByTestId('session-audit-workspace').count()).toBe(0);
+        expect(refreshes).toEqual([]);
+        const before = documents;
+        await page.unroute('**/auth/refresh/**');
+        await page.evaluate(() => {
+          sessionStorage.removeItem('simulate-offline');
+          Reflect.deleteProperty(navigator, 'onLine');
+          window.dispatchEvent(new Event('online'));
+        });
+        await page.getByTestId('session-audit-workspace').waitFor();
+        expect(await page.getByTestId('session-audit-workspace').getAttribute('data-browser-viewer')).toBe(account.user.userId);
+        expect(documents).toBe(before + 1);
+        expect(refreshes).toEqual(['/auth/refresh/v2', '/auth/refresh/page']);
+      }
       if (scenario === 'native-live') {
         const before = documents;
         await page.getByRole('link', { name: 'Live fixture', exact: true }).click();

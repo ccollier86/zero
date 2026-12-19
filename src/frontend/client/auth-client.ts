@@ -698,6 +698,11 @@ export class AuthClient {
   }
 
   /** @internal Automatic refresh has stopped. Only explicit recovery may retry. */
+  /** @internal Deferred before dispatch. Reconnect can use ordinary document restore. */
+  get isRefreshDeferredOffline(): boolean {
+    return this.session.isRefreshDeferredOffline;
+  }
+
   get requiresRefreshRecovery(): boolean {
     return this.session.requiresRefreshRecovery;
   }

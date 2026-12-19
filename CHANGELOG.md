@@ -2,7 +2,11 @@
 
 All notable Zero Platform changes are tracked here.
 
-## Unreleased
+## 2.20.1 - 2026-12-19
+
+- Preserve an unsent browser refresh while offline. The protected workspace
+  resumes on reconnect. A tab waking after signing can rebuild an expired,
+  unsent draft once. [Browser recovery](docs-next/frontend/runtime/scope-transitions.md#interrupted-browser-refresh-source-checkout)
 
 - Expand [Zero's animated icons](docs-next/frontend/design-system/icons.md)
   from 65 to 773 with 327 more Lucide icons and 381 Hugeicons. Keep prior names,

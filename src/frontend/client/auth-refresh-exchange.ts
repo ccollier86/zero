@@ -4,6 +4,15 @@ import { parseAuthRefreshResponse } from './auth-completion-parser';
 import { browserRefreshKeyStore, signRefresh, type RefreshKeyStore } from './auth-refresh-proof';
 import type { AuthSessionRecoveryRequest } from './auth-session-recovery-request';
 
+/** The browser was offline before this credential was journaled or sent. */
+export class BrowserRefreshDeferredOffline extends Error {}
+
+function checkConnectivity(hasPendingAttempt: boolean): void {
+  if (globalThis.navigator?.onLine !== false) return;
+  if (hasPendingAttempt) throw new Error('Pending browser refresh is offline');
+  throw new BrowserRefreshDeferredOffline();
+}
+
 const RECEIPT_WINDOW_MS = 120_000;
 const post = (data: object): RequestInit => ({
   method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
@@ -52,6 +61,7 @@ export class AuthRefreshExchange {
     this.check(initial);
     const keys = this.keys ?? browserRefreshKeyStore();
     let current = initial;
+    let rebuiltUnsentAttempt = false;
     const namespace = this.coordinator.keys.namespace;
     for (;;) {
       const { pendingRefresh: pending, scopeId, revision } = current;
@@ -60,6 +70,7 @@ export class AuthRefreshExchange {
         || pending.scopeId !== scopeId || pending.revision !== revision || pending.namespace !== namespace
         || !Number.isSafeInteger(pending.createdAt) || !Number.isSafeInteger(pending.sends)
         || pending.sends < 1 || !explicit && pending.sends >= 2)) return null;
+      checkConnectivity(Boolean(pending));
       const predecessor = pending?.predecessor ?? current.refreshToken;
       if (!predecessor) return null;
       const target = keys ? new URL(this.url + '/v2').href : this.url;
@@ -76,7 +87,15 @@ export class AuthRefreshExchange {
         ? await this.request.run(signal => signRefresh(keys, draft, target, signal))
         : undefined;
       this.check(current);
-      if (!validTime()) return null;
+      if (!validTime()) {
+        // A suspended tab can wake with an expired draft. Only a draft that
+        // never entered the journal is safe to discard and prepare again.
+        if (pending || rebuiltUnsentAttempt) return null;
+        rebuiltUnsentAttempt = true;
+        continue;
+      }
+      // Signing may suspend while a phone is locking or switching networks.
+      checkConnectivity(Boolean(pending));
       current = this.coordinator.quarantine(current, draft && signed
         ? { ...draft, keyId: signed.keyId } : { version: 1 });
       onQuarantine();

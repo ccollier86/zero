@@ -449,6 +449,7 @@ function AuthorizationScopeGuard({
     authorizationReady: browserRouteBoundary.authorizationReady,
   });
   const refreshRecoveryRequired = auth?.requiresRefreshRecovery === true;
+  const deferredOffline = auth?.isRefreshDeferredOffline === true;
   const authorizationWork = refreshRecoveryRequired ? 'recover-session' : resolveHydratedAuthorizationWork({
     hasHydrationRoute, stable: boundary.stable, ready: boundary.ready,
     isRestoring: auth?.isRestoring ?? false, isLoading: auth?.isLoading ?? false,
@@ -577,6 +578,17 @@ function AuthorizationScopeGuard({
     });
     // A same-document history marker makes a persistent cookie/session
     // disagreement fail closed without creating an infinite reload loop.
+    if (deferredOffline && action !== 'show-recovery') {
+      const resume = () => {
+        if (window.history.state?.[marker] === reloadKey || navigator.onLine === false || !auth?.isRefreshDeferredOffline
+          || auth.authorizationScopeKey !== recoveryScopeKey) return;
+        recordAuthorizationScopeReload(reloadKey);
+        reloadAuthorizationDocument();
+      };
+      window.addEventListener('online', resume);
+      resume();
+      return () => window.removeEventListener('online', resume);
+    }
     if (refreshRecoveryRequired || action === 'show-recovery') {
       setScopeRecovery((previous) => previous?.scopeKey === recoveryScopeKey
         ? previous
@@ -596,7 +608,7 @@ function AuthorizationScopeGuard({
       return;
     }
     runScopeRecovery(action === 'clear-page-session-and-reload' ? 'sign-out' : 'recover');
-  }, [auth, authorizationWork, browserRouteBoundary.userId, recoveryPending, needsRecovery, refreshRecoveryRequired,
+  }, [auth, authorizationWork, browserRouteBoundary.userId, deferredOffline, recoveryPending, needsRecovery, refreshRecoveryRequired,
     recoveryScopeKey, recoverySettled, reloadKey, requiresRouteReload,
     routeData?.authorizationBoundary?.userId, runScopeRecovery, reloadAuthorizationDocument]);
 
@@ -651,7 +663,8 @@ function AuthorizationScopeGuard({
       },
       currentRecovery?.operation === 'recover' ? 'Refreshing your secure session…'
         : currentRecovery?.operation === 'sign-out' ? 'Signing out securely…'
-          : authorizationScopeTransitionMessage(auth?.sessionTransition.operation ?? null),
+          : deferredOffline ? 'Waiting for a connection to refresh your session…'
+            : authorizationScopeTransitionMessage(auth?.sessionTransition.operation ?? null),
     ));
   }
   return renderBoundary(createElement(Fragment, { key: display.displayedScopeKey }, children));

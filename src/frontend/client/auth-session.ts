@@ -16,7 +16,7 @@ import {
 } from './auth-browser-coordination';
 import { resolveAuthRequestUrl } from './auth-errors';
 import { parseAuthUser } from './auth-completion-parser';
-import { AuthRefreshExchange } from './auth-refresh-exchange';
+import { AuthRefreshExchange, BrowserRefreshDeferredOffline } from './auth-refresh-exchange';
 import type { RefreshKeyStore } from './auth-refresh-proof';
 import { createAuthStore, sendAuthStoreEvent } from './auth-store';
 import { AuthSessionRecoveryRequest } from './auth-session-recovery-request';
@@ -87,6 +87,8 @@ export class AuthSessionController {
   private readonly refreshKeyStore?: RefreshKeyStore;
   private pendingPageAccessRevision?: number;
   private refreshRecoveryRequired = false;
+  private offlineRecovery = false;
+
   private readonly scopeLifecycle?: AuthSessionScopeLifecycle;
   private readonly unsubscribeSignals: () => void;
   private refreshPromise: Promise<boolean> | null = null;
@@ -161,6 +163,10 @@ export class AuthSessionController {
       || current.refreshToken !== this.context.refreshToken) return null;
     this.coordinator.assertCredential(current);
     return current.refreshToken;
+  }
+
+  get isRefreshDeferredOffline(): boolean {
+    return this.offlineRecovery;
   }
 
   get requiresRefreshRecovery(): boolean {
@@ -1028,8 +1034,9 @@ export class AuthSessionController {
       this.assertAuthorizationScopeCurrent(scope);
     };
     const exchange = new AuthRefreshExchange(this.coordinator, recoveryRequest, assertCurrent, this.refreshKeyStore);
-    const unavailable = () => {
+    const unavailable = (deferredOffline = false) => {
       assertCurrent();
+      this.offlineRecovery = deferredOffline;
       this.refreshRecoveryRequired = true;
       this.send('auth.error', { error: SESSION_RECOVERY_UNAVAILABLE });
       return false;
@@ -1067,7 +1074,7 @@ export class AuthSessionController {
       return true;
     } catch (cause) {
       if (cause instanceof AuthSessionSynchronizationError) throw cause;
-      return unavailable();
+      return unavailable(cause instanceof BrowserRefreshDeferredOffline);
     }
   }
 
@@ -1157,6 +1164,7 @@ export class AuthSessionController {
 
   private adoptRecord(record: BrowserAuthCredentialRecord): void {
     this.refreshRecoveryRequired = false;
+    this.offlineRecovery = false;
     this.pendingPageAccessRevision = undefined;
     this.credentialRevision = record.revision;
     this.scopeId = record.scopeId;

@@ -8,7 +8,7 @@ visibility: internal
 system: design-system
 feature: icons
 maturity: supported
-applies_to: ["Animated icon refresh on 2.20.0 source, pending release"]
+applies_to: ["2.20.1"]
 modes: ["React browser UI", "SSR markup", "managed frontend styling"]
 reviewed_against:
   package: "@zero/framework"
@@ -45,8 +45,7 @@ Use named imports for fixed icons so bundlers can drop unused artwork. Each
 types. Root and React entrypoints expose the animation context and registry
 helpers. Dynamic lookup keeps the full catalog available synchronously.
 
-The refresh is in source pending release. Before using new names in an app,
-check the installed package's `zeroAnimatedIconNames`. No extra dependency,
+The refresh ships in 2.20.1. To check which names an app can use, inspect the installed package's `zeroAnimatedIconNames`. No extra dependency,
 provider or configuration is required.
 
 ## Complete Pack
