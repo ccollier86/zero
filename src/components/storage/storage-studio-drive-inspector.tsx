@@ -2,6 +2,7 @@
 
 /** Drive-specific inspector tabs and default panel content. */
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { HardDrive } from 'lucide-react';
 import {
@@ -77,6 +78,7 @@ export function StorageStudioDriveInspector({
 }
 
 function DriveOverview({ drive }: { drive: StorageStudioDrive }) {
+  const viewerTimeZone = useUserTimeZone();
   return (
     <StorageInspectorSection title="Drive overview" description="Identity and current provisioning state.">
       <StorageInspectorRows rows={[
@@ -86,8 +88,8 @@ function DriveOverview({ drive }: { drive: StorageStudioDrive }) {
         ['Isolation', drive.profile.isolation],
         ['Generation', String(drive.profile.generation)],
         ['Revision', String(drive.profile.revision)],
-        ['Created', formatStorageInspectorDate(drive.profile.createdAt)],
-        ['Ready', drive.profile.readyAt ? formatStorageInspectorDate(drive.profile.readyAt) : 'Not ready'],
+        ['Created', formatStorageInspectorDate(drive.profile.createdAt, viewerTimeZone)],
+        ['Ready', drive.profile.readyAt ? formatStorageInspectorDate(drive.profile.readyAt, viewerTimeZone) : 'Not ready'],
       ]} />
       {drive.profile.failureCode && (
         <div className="mt-4 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">

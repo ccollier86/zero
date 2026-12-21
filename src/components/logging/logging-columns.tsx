@@ -15,9 +15,9 @@ import { loggingActivityDescription, loggingViewState } from './logging-activity
 /** The explicit inspect control provides a real trigger for shared origin-morph dialogs. */
 export function loggingColumns(onInspect: (row: LoggingTableRow, trigger: Element) => void,
   options: { tables?: readonly LoggingTableChoice[]; presentation?: LoggingPresentation; onUser?: (id: string, person: LoggingPerson | null) => void;
-    onTarget?: (target: { type: string; id: string }) => void } = {}): DataTableColumnOverrides<LoggingTableRow> {
+    onTarget?: (target: { type: string; id: string }) => void } = {}, viewerTimeZone?: string): DataTableColumnOverrides<LoggingTableRow> {
   return {
-    time: { width: 166, cell: ({ row }) => { const at = row.stored.activity?.startedAt ?? row.stored.event.occurredAt; return <div className="space-y-0.5 py-1 text-xs tabular-nums"><p>{new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</p><p className="text-muted-foreground">{new Date(at).toLocaleDateString()}</p></div>; } },
+    time: { width: 166, cell: ({ row }) => { const at = row.stored.activity?.startedAt ?? row.stored.event.occurredAt; return <div className="space-y-0.5 py-1 text-xs tabular-nums"><p>{new Date(at).toLocaleTimeString([], { timeZone: viewerTimeZone, hour: '2-digit', minute: '2-digit', second: '2-digit' })}</p><p className="text-muted-foreground">{new Date(at).toLocaleDateString(undefined, { timeZone: viewerTimeZone })}</p></div>; } },
     action: { minWidth: 210, flex: true, cell: ({ row }) => { const activity = loggingActivity({ ...row.stored.event, action: row.stored.activity?.action ?? row.stored.event.action }, options.presentation); return <div className="space-y-1 py-1"><p className="truncate text-sm font-medium">{activity.label}</p><p className="truncate text-xs text-muted-foreground">{LOGGING_CATEGORY_LABELS[row.stored.event.family]}</p></div>; } },
     actor: { width: 210, cell: ({ row }) => {
       const actor = row.stored.event.actor;

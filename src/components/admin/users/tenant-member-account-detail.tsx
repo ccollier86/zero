@@ -1,5 +1,6 @@
 'use client';
 
+import { useUserTimeZone } from '../../../frontend/client/user-time-zone';
 import type { AuthAdminConfig, AuthAdminUserMfaStatus } from '../../../frontend/client/auth-client';
 import { Badge } from '../../ui/badge';
 import { Button } from '../../ui/button';
@@ -35,6 +36,7 @@ export function TenantMemberAccountDetail({
   onUpdateProperties,
   onDeleteProperty,
 }: TenantMemberAccountDetailProps) {
+  const viewerTimeZone = useUserTimeZone();
   if (loading && !user) {
     return <p className="text-sm text-muted-foreground" role="status">Loading account controls…</p>;
   }
@@ -58,10 +60,10 @@ export function TenantMemberAccountDetail({
       </div>
       <dl className="mt-2 grid gap-x-4 gap-y-3 text-sm sm:grid-cols-2">
         <AccountValue label="Global identity role" value={user.role} />
-        <AccountValue label="Created" value={formatAccountDate(user.createdAt)} />
+        <AccountValue label="Created" value={formatAccountDate(user.createdAt, viewerTimeZone)} />
         <AccountValue
           label="Last updated"
-          value={user.updatedAt === null ? 'Not recorded' : formatAccountDate(user.updatedAt)}
+          value={user.updatedAt === null ? 'Not recorded' : formatAccountDate(user.updatedAt, viewerTimeZone)}
         />
         <AccountValue label="Account ID" value={user.userId} mono />
       </dl>
@@ -104,7 +106,7 @@ function AccountValue({
 }
 
 /** @internal Stable UTC formatting keeps server and browser markup aligned. */
-export function formatAccountDate(timestamp: number): string {
+export function formatAccountDate(timestamp: number, viewerTimeZone?: string): string {
   if (!Number.isFinite(timestamp)) return 'Unknown';
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return 'Unknown';
@@ -112,6 +114,6 @@ export function formatAccountDate(timestamp: number): string {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
-    timeZone: 'UTC',
+    timeZone: viewerTimeZone ?? 'UTC',
   }).format(date);
 }

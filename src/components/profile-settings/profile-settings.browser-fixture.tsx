@@ -11,6 +11,8 @@ import { RouterProvider, useRouter } from '../../frontend/client/router-context'
 import { getAuthConfigController } from '../../frontend/client/auth-config-controller';
 import { AuthorizationDataBoundaryController } from '../../frontend/client/authorization-data-boundary';
 import { configureFrontendObservability, type FrontendObservabilityEvent } from '../../frontend/client/observability';
+import { GuardianTimeZoneProvider, useUserTimeZone, subscribeProfileUpdates } from '../../frontend/client/user-time-zone';
+import { AuthUserProfileTransport } from '../../frontend/client/auth-user-profile-transport';
 import { UserProfileSettings, type UserProfileSettingsProps } from './user-profile-settings';
 import { ContactEmailVerification } from './contact-email-verification';
 import type { UserAvatarCapabilities, UserAvatarSnapshot } from '../../auth/auth-user-avatar-types';
@@ -47,6 +49,7 @@ let snapshot: UserProfileSnapshot = { userId: 'account-a', email: 'jane@example.
   capabilities: capabilities(), values: { firstName: 'Jane', lastName: 'Doe', username: 'jane@example.test',
     preferredName: null, bio: 'Saved biography', website: 'https://example.test/', socialLinks: [],
     regional: { locale: null, timeZone: null, timeFormat: null, weekStartsOn: null } } };
+if (new URLSearchParams(location.search).has('saved')) snapshot.values.regional.timeZone = 'Europe/Paris';
 function makeUser(): AuthUser {
   return { userId: snapshot.userId, username: snapshot.values.username, email: snapshot.email!,
     firstName: snapshot.values.firstName, lastName: snapshot.values.lastName, role: 'member', status: 'active',
@@ -133,6 +136,14 @@ const client = { auth, _authorizationDataBoundary: data, presence: {
 } } as unknown as Client;
 const config = getAuthConfigController(auth);
 const harness = {
+  async saveZone(zone: string, accepted: boolean) {
+    const transport = new AuthUserProfileTransport({ baseUrl: '', assertResponseCurrent() {}, async authenticatedFetch() {
+      if (!accepted) return Response.json({ error: 'conflict' }, { status: 409 });
+      snapshot = { ...snapshot, revision: snapshot.revision + 1, values: { ...snapshot.values, regional: { ...snapshot.values.regional, timeZone: zone } } };
+      return Response.json(snapshot);
+    } });
+    await transport.update({ expectedRevision: snapshot.revision, changes: { regional: { timeZone: zone } } });
+  },
   calls, passwordCalls, contactCalls, completions, verified, observations, observationEvents, avatarCalls, avatarDeliveries, profileReads, avatarAcceptedCallbacks, gets: () => gets,
   resolvePassword(index: number) { passwordCalls[index]!.resolve(); },
   rejectPassword(index: number) { passwordCalls[index]!.reject({ code: 'INVALID_CREDENTIALS', status: 401 }); },
@@ -252,7 +263,7 @@ const harness = {
   },
   replaceUser(notify = true) {
     scope = 'account-b'; snapshot = { ...snapshot, userId: 'account-b', email: 'other@example.test', revision: 20,
-      values: { ...snapshot.values, firstName: 'Other', username: 'other@example.test' } };
+      values: { ...snapshot.values, regional: { ...snapshot.values.regional, timeZone: null }, firstName: 'Other', username: 'other@example.test' } };
     context = { ...context, user: makeUser() }; if (notify) for (const fn of listeners) fn();
     contactSnapshot = { ...contactSnapshot, userId: 'account-b', revision: 20,
       email: { value: 'other@example.test', state: 'unverified', verifiedAt: null, pendingValue: null, expiresAt: null, challengeId: null },
@@ -280,4 +291,13 @@ function Fixture() {
     verified.push(result.userId); if (landing.throwCallback) throw new Error('NEVER_RENDER_OR_LOG');
   }} /> : <UserProfileSettings {...props} />}</main>;
 }
-createRoot(document.getElementById('root')!).render(<ClientProvider client={client}><RouterProvider><Fixture /></RouterProvider></ClientProvider>);
+function ZoneProbe() {
+  const zone = useUserTimeZone();
+  const [signals, setSignals] = React.useState(0);
+  React.useEffect(() => subscribeProfileUpdates(() => setSignals(n => n + 1)), []);
+  return <output id="zone" data-signals={signals}>{zone}</output>;
+}
+const probe = new URLSearchParams(location.search).has('probe');
+createRoot(document.getElementById('root')!).render(<ClientProvider client={client}><RouterProvider>
+  {probe ? <GuardianTimeZoneProvider><ZoneProbe /><Fixture /></GuardianTimeZoneProvider> : <Fixture />}
+</RouterProvider></ClientProvider>);

@@ -10,8 +10,8 @@ export interface DataStudioTableDraft {
   readonly columns: readonly DataStudioEditableColumn[];
 }
 
-export function dataStudioTableOpeningDraft(table?: DataStudioTable | null, addColumn = false, maxColumns = DATA_STUDIO_MAX_COLUMNS): DataStudioTableDraft {
-  const columns = dataStudioEditableColumns(table);
+export function dataStudioTableOpeningDraft(table?: DataStudioTable | null, addColumn = false, maxColumns = DATA_STUDIO_MAX_COLUMNS, viewerTimeZone?: string): DataStudioTableDraft {
+  const columns = dataStudioEditableColumns(table, viewerTimeZone);
   if (addColumn && columns.length < dataStudioUiColumnLimit(maxColumns)) columns.push(nextDataStudioDraftColumn(columns));
   return { name: table?.name ?? '', key: table?.key ?? '', description: table?.description ?? '', columns };
 }

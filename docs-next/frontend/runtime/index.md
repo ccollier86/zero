@@ -38,6 +38,8 @@ authority still comes from the server.
 - [Scope transitions](./scope-transitions.md): how stale UI/loader data is masked
   and reloaded without exposing an old organization's data.
 - [Hydration](./hydration.md): generated route manifests and the advanced public runtime.
+- [Viewer time zones](./time-zone.md) covers Guardian preferences, date filters and user-local triggers.
+
 - [Error boundaries](./error-boundaries.md): render error/not-found presentation.
 - [Configuration](./configuration.md): exact provider props, defaults and timing.
 - [Roadmap](./roadmap.md): relevant future direction, not current runtime APIs.

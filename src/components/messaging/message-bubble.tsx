@@ -1,4 +1,6 @@
 'use client';
+
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 /** Message content, optional timeline details, attachments and delivery evidence. */
 
 import * as React from 'react';
@@ -57,12 +59,13 @@ export function NativeMessageBubble(props: NativeMessageBubbleProps) { return <M
 /** Preserve one observable article per message even when adjacent authors are grouped. */
 function MessageBubbleDisplay<Attachment extends MessagingAttachmentDisplay>({ message, mentions, own = false, onAttachment, renderAttachment, onReaction, actions, avatarActions, detailsContent, timeline, sequence, formatTime, className }: MessageBubbleDisplayProps<Attachment>) {
   const placement = useChatPopover();
+  const timeZone = useUserTimeZone();
   const date = new Date(message.createdAt), validDate = Number.isFinite(date.getTime());
   const [details, setDetails] = React.useState(false);
   const hold = useMessageHold(() => setDetails(true), !!timeline && validDate);
   const author = <span>{own ? 'You' : message.author.label}{message.author.kind === 'assistant' && <span className="zero-messaging-assistant-tag">AI</span>}</span>;
-  const timestamp = validDate && <time dateTime={date.toISOString()} title={timeline?.sent ?? date.toISOString()}>
-    {formatTime ? formatTime(message.createdAt) : timeline?.time ?? date.toISOString().slice(11, 16) + ' UTC'}
+  const timestamp = validDate && <time dateTime={date.toISOString()} title={timeline?.sent ?? date.toLocaleString(undefined, { timeZone, dateStyle: 'full', timeStyle: 'long' })}>
+    {formatTime ? formatTime(message.createdAt) : timeline?.time ?? date.toLocaleTimeString(undefined, { timeZone, timeStyle: 'short' })}
   </time>;
   return <article data-slot="message-bubble" data-message-id={message.id} data-message-sequence={sequence} data-own={own || undefined} className={cn('zero-messaging-message', className)} aria-label={`Message from ${message.author.label}`}>
     {!own && !timeline?.continuation && <MessagingAvatar participant={message.author} actions={avatarActions} className="zero-messaging-message-avatar" />}

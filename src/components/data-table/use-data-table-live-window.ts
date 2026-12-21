@@ -1,6 +1,7 @@
 'use client';
 
 /** Binds complete-source live buffering to the same row data used by controls, selection and actions. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { createTable, getCoreRowModel, getFilteredRowModel, getSortedRowModel } from '@tanstack/react-table';
 import type { Row } from '../../sync/types';
@@ -21,6 +22,7 @@ export function useDataTableLiveWindow<T extends Row>(options: {
   liveLeadingRowId?: string | null;
 }) {
   const { props, data, boundary, criteria, state: interaction, primaryKey, loading } = options;
+  const timeZone = useUserTimeZone();
   const complete = options.sourceType === 'data' || options.sourceType === 'collection';
   const server = options.sourceType === 'server';
   const enabled = (complete || server) && props.liveUpdates !== false;
@@ -36,12 +38,12 @@ export function useDataTableLiveWindow<T extends Row>(options: {
     if (server) return data.map(row => ({ id: getId(row)! }));
     const columns = createDataTableColumns<T>({ schema: props.schema, columns: props.columns,
       columnOverrides: props.columnOverrides, sortable: props.sortable,
-      searchableFields: typeof props.searchable === 'object' ? props.searchable.fields : undefined });
+      searchableFields: typeof props.searchable === 'object' ? props.searchable.fields : undefined }, timeZone);
     const table = createTable<T>({ data, columns, state: interaction, onStateChange: () => {}, renderFallbackValue: null,
       getRowId: (row, index) => getId(row) ?? String(index),
       getCoreRowModel: getCoreRowModel(), getFilteredRowModel: getFilteredRowModel(), getSortedRowModel: getSortedRowModel() });
     return table.getSortedRowModel().rows;
-  }, [enabled, stable, server, data, props.schema, props.columns, props.columnOverrides, props.sortable,
+  }, [timeZone, enabled, stable, server, data, props.schema, props.columns, props.columnOverrides, props.sortable,
     props.searchable, interaction.globalFilter, interaction.columnFilters, interaction.sorting, getId]);
   const leadingRowId = server ? options.liveLeadingRowId : allMatching?.[0]?.id ?? null;
   const [window, setWindow] = React.useState<DataTableLiveWindowState<T> | null>(null);

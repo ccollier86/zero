@@ -61,7 +61,7 @@ function RowDialogSession(props: DataStudioRowDialogProps & { isOwnerCurrent(): 
         </div>}
         {state.archived && <p role="status" className="text-muted-foreground">This table is archived. Restore it before adding records.</p>}
         <div data-slot="data-studio-row-dialog-fields" className="grid min-w-0 gap-x-4 gap-y-3.5 sm:grid-cols-2">
-          {columns.map(column => <DataStudioRowField key={column.columnId} column={column} draft={state.draft[column.columnId]}
+          {columns.map(column => <DataStudioRowField timeZone={state.opening.timeZone} key={column.columnId} column={column} draft={state.draft[column.columnId]}
             id={id + '-' + column.columnId} disabled={state.fieldsBlocked || state.confirmation !== null}
             error={state.fieldErrors[column.columnId]} onChange={raw => state.changeField(column.columnId, raw)} />)}
         </div>

@@ -1,7 +1,8 @@
 'use client';
 
 /** Regional controls compose existing Zero selectors over global-user values. */
-import { useId } from 'react';
+import { validTimeZone } from '../../time/zone';
+import { useId, useMemo } from 'react';
 import { Label } from '../ui/label';
 import { Input } from '../ui/input';
 import { Combobox } from '../ui/combobox';
@@ -20,16 +21,20 @@ export interface UserRegionalSettingsProps {
   capabilities: UserProfileCapabilities;
   readOnly?: boolean;
   pending?: boolean;
+  timeZoneOptions?: readonly string[];
 }
-export function UserRegionalSettings({ form, capabilities, readOnly, pending }: UserRegionalSettingsProps) {
+export function UserRegionalSettings({ form, capabilities, readOnly, pending, timeZoneOptions }: UserRegionalSettingsProps) {
   const prefix = useId(), regional = capabilities.regional;
+  const timeZones = useMemo(() => timeZoneOptions
+    ? [...new Set(timeZoneOptions.filter(zone => validTimeZone(zone)))]
+    : [...new Set(['UTC', ...(typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [])])],
+    [timeZoneOptions]);
   if (!regional.enabled) return null;
   const locked = readOnly || !regional.editable || capabilities.state !== 'ready';
-  const timeZones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : ['UTC'];
   const options = {
     locale: [{ value: 'inherit', label: 'Application default' }, ...LANGUAGES.map(([value, label]) => ({ value: value!, label: label! }))],
-    timeZone: [{ value: 'inherit', label: 'Application default' }, { value: 'UTC', label: 'UTC' },
-      ...timeZones.filter(zone => zone !== 'UTC').map(zone => ({ value: zone, label: zone.replaceAll('_', ' ') }))],
+    timeZone: [{ value: 'inherit', label: 'Application default' },
+      ...timeZones.map(zone => ({ value: zone, label: zone.replaceAll('_', ' ') }))],
     timeFormat: [{ value: 'inherit', label: 'Application default' }, { value: '12h', label: '12-hour · 3:30 PM' }, { value: '24h', label: '24-hour · 15:30' }],
     weekStartsOn: [{ value: 'inherit', label: 'Application default' }, ...DAYS.map((label, index) => ({ value: String(index), label }))],
   };

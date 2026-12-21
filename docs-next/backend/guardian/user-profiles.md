@@ -181,3 +181,5 @@ capabilities from a configuration change alone.
 - [Presence](./presence.md) is activity/availability, never authentication proof.
 - [Accepted form drafts](../../frontend/forms/save-and-leave.md) preserve newer typing.
 - [Data planes](../../concepts/data-planes.md) explains SYSTEM versus app/tenant data.
+
+See [viewer time zones](../../frontend/runtime/time-zone.md) to consume a current own-profile snapshot in SDK and server code.

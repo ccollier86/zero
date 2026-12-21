@@ -30,6 +30,8 @@ cannot enable a disabled server capability or grant itself a data plane.
 
 ## AppProvider Props
 
+The optional `timeZone` prop sets the application-wide IANA display override, including notification quiet hours. See [viewer time zones](./time-zone.md).
+
 | Prop | Accepted shape | Resolution / omitted behavior |
 | --- | --- | --- |
 | url | required HTTP server URL string | used when creating the browser SDK; WebSocket URL derived by SDK |

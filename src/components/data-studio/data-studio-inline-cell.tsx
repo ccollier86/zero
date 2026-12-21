@@ -1,5 +1,6 @@
 'use client';
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { Check, Minus } from 'lucide-react';
 import {
@@ -64,8 +65,10 @@ export function DataStudioInlineCell({
   onNavigate,
   className,
 }: DataStudioInlineCellProps) {
+  const viewerTimeZone = useUserTimeZone();
+  const editZone = React.useRef(viewerTimeZone);
   const [editing, setEditing] = React.useState(false);
-  const [draft, setDraft] = React.useState(() => dataStudioValueDraft(value, column));
+  const [draft, setDraft] = React.useState(() => dataStudioValueDraft(value, column, viewerTimeZone));
   const [state, setState] = React.useState<DataStudioCellSaveState>('idle');
   const [message, setMessage] = React.useState<string | null>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -99,8 +102,8 @@ export function DataStudioInlineCell({
   }, []);
 
   React.useEffect(() => {
-    if (!editing && state !== 'pending') setDraft(dataStudioValueDraft(value, column));
-  }, [column, editing, state, value]);
+    if (!editing && state !== 'pending') setDraft(dataStudioValueDraft(value, column, viewerTimeZone));
+  }, [column, editing, state, value, viewerTimeZone]);
 
   React.useEffect(() => {
     mounted.current = true;
@@ -119,7 +122,8 @@ export function DataStudioInlineCell({
     saveRevision.current += 1;
     clearSavedTimer();
     skipBlur.current = false;
-    const nextDraft = dataStudioValueDraft(value, column);
+    editZone.current = viewerTimeZone;
+    const nextDraft = dataStudioValueDraft(value, column, viewerTimeZone);
     initialDraft.current = nextDraft;
     draftDirty.current = false;
     editRevision.current = revision;
@@ -128,7 +132,7 @@ export function DataStudioInlineCell({
     setMessage(null);
     setState('idle');
     setEditing(true);
-  }, [clearSavedTimer, column, disabled, onCommit, onSelect, revision, state, value]);
+  }, [clearSavedTimer, column, disabled, onCommit, onSelect, revision, state, value, viewerTimeZone]);
 
   const cancel = React.useCallback(() => {
     saveRevision.current += 1;
@@ -136,12 +140,12 @@ export function DataStudioInlineCell({
     skipBlur.current = true;
     editRevision.current = null;
     draftDirty.current = false;
-    setDraft(dataStudioValueDraft(value, column));
+    setDraft(dataStudioValueDraft(value, column, viewerTimeZone));
     setMessage(null);
     setState('idle');
     setEditing(false);
     scheduleInteraction(() => triggerRef.current?.focus());
-  }, [clearSavedTimer, column, scheduleInteraction, value]);
+  }, [clearSavedTimer, column, scheduleInteraction, value, viewerTimeZone]);
 
   const showAuthoritativeConflict = React.useCallback(() => {
     saveRevision.current += 1;
@@ -149,12 +153,12 @@ export function DataStudioInlineCell({
     skipBlur.current = true;
     editRevision.current = null;
     draftDirty.current = false;
-    setDraft(dataStudioValueDraft(value, column));
+    setDraft(dataStudioValueDraft(value, column, viewerTimeZone));
     setEditing(false);
     setState('conflict');
     setMessage('This record changed elsewhere. The latest value was restored.');
     scheduleInteraction(() => triggerRef.current?.focus());
-  }, [clearSavedTimer, column, scheduleInteraction, value]);
+  }, [clearSavedTimer, column, scheduleInteraction, value, viewerTimeZone]);
 
   React.useEffect(() => {
     if (!editing
@@ -212,7 +216,7 @@ export function DataStudioInlineCell({
       draftDirty.current = false;
       const conflict = isDataStudioRevisionConflict(cause);
       setEditing(false);
-      setDraft(dataStudioValueDraft(value, column));
+      setDraft(dataStudioValueDraft(value, column, viewerTimeZone));
       setState(conflict ? 'conflict' : 'error');
       setMessage(conflict
         ? 'This record changed elsewhere. The latest value was restored.'
@@ -231,7 +235,7 @@ export function DataStudioInlineCell({
     } finally {
       commitPending.current = false;
     }
-  }, [clearSavedTimer, column, onNavigate, onReload, scheduleInteraction, state, value]);
+  }, [clearSavedTimer, column, onNavigate, onReload, scheduleInteraction, state, value, viewerTimeZone]);
 
   const saveDraft = React.useCallback(async (
     move?: -1 | 1,
@@ -252,7 +256,7 @@ export function DataStudioInlineCell({
     }
     let parsed: DataStudioValue;
     try {
-      parsed = parseDataStudioValueDraft(acceptedDraft, column);
+      parsed = parseDataStudioValueDraft(acceptedDraft, column, editZone.current);
     } catch (cause) {
       setState('error');
       setMessage(errorMessage(cause));
@@ -260,7 +264,7 @@ export function DataStudioInlineCell({
       return;
     }
     await saveValue(parsed, move, restoreFocus);
-  }, [column, draft, finishWithoutCommit, revision, saveValue, showAuthoritativeConflict]);
+  }, [column, draft, finishWithoutCommit, revision, saveValue, showAuthoritativeConflict, viewerTimeZone]);
 
   const handleKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
     const action = resolveDataStudioCellKeyAction(
@@ -280,7 +284,7 @@ export function DataStudioInlineCell({
     );
   }, [cancel, saveDraft]);
 
-  const display = formatDataStudioValue(value, column);
+  const display = formatDataStudioValue(value, column, viewerTimeZone);
   const isBoolean = column.type === 'boolean';
   const isTemporal = column.type === 'date' || column.type === 'datetime';
   const isJson = column.type === 'json';
@@ -346,7 +350,7 @@ export function DataStudioInlineCell({
             {display || '\u00a0'}
           </span>
           {isTemporal ? (
-            <DataStudioTemporalCellEditor open={editing} type={column.type as 'date' | 'datetime'}
+            <DataStudioTemporalCellEditor timeZone={editZone.current} open={editing} type={column.type as 'date' | 'datetime'}
               label={column.label} required={column.required} value={draft} disabled={disabled}
               pending={state === 'pending'} dirty={draft !== initialDraft.current} error={editing ? message : null}
               onOpenChange={(open) => { if (open) beginEdit(); else cancel(); }}

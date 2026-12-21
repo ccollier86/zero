@@ -1,5 +1,7 @@
 'use client';
 
+import { civilDay, civilDateFormatter } from '../../time/zone';
+import { useCivilClock, useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { InboxIcon } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
@@ -52,19 +54,20 @@ export interface NotificationListProps {
 // ─── Grouping Helper ─────────────────────────────────────────────────────
 
 function groupByDay(
-  items: NotificationListItem[],
+  items: NotificationListItem[], timeZone: string, now: Date,
 ): { label: string; items: NotificationListItem[] }[] {
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const yesterdayStart = todayStart - 86_400_000;
+  const format = civilDateFormatter(timeZone);
+  const today = civilDay(format, now.getTime());
+  const yesterday = new Date(Date.parse(today + 'T00:00:00Z') - 86_400_000).toISOString().slice(0, 10);
 
   const groups: Map<string, NotificationListItem[]> = new Map();
 
   for (const item of items) {
     let label: string;
-    if (item.timestamp >= todayStart) {
+    const day = Number.isFinite(new Date(item.timestamp).getTime()) ? civilDay(format, item.timestamp) : '';
+    if (day >= today) {
       label = 'Today';
-    } else if (item.timestamp >= yesterdayStart) {
+    } else if (day === yesterday) {
       label = 'Yesterday';
     } else {
       label = 'Earlier';
@@ -103,6 +106,8 @@ function NotificationList({
   className,
   itemClassName,
 }: NotificationListProps) {
+  const timeZone = useUserTimeZone();
+  const now = useCivilClock(timeZone);
   if (items.length === 0) {
     return (
       <div
@@ -137,8 +142,8 @@ function NotificationList({
     />
   );
 
-  const content = grouped ? (
-    groupByDay(items).map(({ label, items: groupItems }) => (
+  const content = grouped && now ? (
+    groupByDay(items, timeZone, now).map(({ label, items: groupItems }) => (
       <div key={label} className="space-y-1">
         <p className="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
           {label}

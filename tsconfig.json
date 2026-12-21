@@ -60,6 +60,8 @@
       "@zero/framework/components/calendar": ["./src/components/calendar"],
       "@zero/framework/components/blog": ["./src/components/blog"],
       "@zero/framework/components/command-palette": ["./src/components/command-palette"],
+      "@zero/framework/time-zone": ["./src/time/zone"],
+      "@zero/framework/react/time-zone": ["./src/frontend/client/user-time-zone"],
       "@zero/framework/icons": ["./src/frontend/icons"],
       "@zero/framework/components/*": ["./src/components/*"],
       "@zero/framework/components/code-block/metadata": ["./src/components/code-block/code-block-metadata.ts"],

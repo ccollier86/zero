@@ -323,3 +323,5 @@ Production-build regressions also serve the earlier presentation parts and style
 from both a normal server bundle and the compiled executable. The new native
 workspace has its own [evidence and qualification limits](../../_work/messaging-workspace-review.md);
 do not transfer those older fixture results to its complete runtime automatically.
+
+Chat dividers, sent and read times, search results, inbox dates and quiet hours use the [viewer time zone](../runtime/time-zone.md).

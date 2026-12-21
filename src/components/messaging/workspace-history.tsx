@@ -1,5 +1,6 @@
 'use client';
 /** A past membership has its own read-only view, with no live conversation controller selection. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import { useEffect, useMemo, useState } from 'react';
 import type { MessagingHistoryMessage, MessagingHistoryPeriod, MessagingPage } from '../../messaging/contracts';
 import { ArrowLeft } from '../animate-ui/icons/arrow-left';
@@ -53,7 +54,8 @@ export function WorkspaceHistory({ labeled, controller, state, onOpenChange }: P
 function HistoryView({ controller, close }: { controller: MessagingWorkspaceController; close: () => void }) {
   const [selection, select] = useState<Selection | null>({});
   const [view, setView] = useState<View>();
-  const date = useMemo(() => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }), []);
+  const timeZone = useUserTimeZone();
+  const date = useMemo(() => new Intl.DateTimeFormat(undefined, { timeZone, dateStyle: 'medium', timeStyle: 'short' }), [timeZone]);
   useEffect(() => {
     setView(undefined);
     if (!selection) return;

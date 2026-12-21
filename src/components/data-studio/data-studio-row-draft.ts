@@ -18,6 +18,7 @@ export type DataStudioRowDraft = Readonly<Record<string, DataStudioRowDraftField
 
 /** Opening schema is detached so a background cache update cannot rewrite the form. */
 export interface DataStudioRowOpening {
+  readonly timeZone?: string;
   readonly tableId: string;
   readonly schemaRevision: number;
   readonly schema: DataStudioSchema;
@@ -26,16 +27,16 @@ export interface DataStudioRowOpening {
 }
 
 /** Capture one table/schema lifetime and its visible server defaults. */
-export function createDataStudioRowOpening(table: DataStudioTable): DataStudioRowOpening {
+export function createDataStudioRowOpening(table: DataStudioTable, viewerTimeZone?: string): DataStudioRowOpening {
   const schema = normalizeDataStudioSchema(table.schema);
   const fields: Record<string, DataStudioRowDraftField> = Object.create(null);
   for (const column of schema.columns) {
     const raw = Object.hasOwn(column, 'defaultValue')
-      ? column.type === 'boolean' ? String(column.defaultValue) : dataStudioValueDraft(column.defaultValue, column)
+      ? column.type === 'boolean' ? String(column.defaultValue) : dataStudioValueDraft(column.defaultValue, column, viewerTimeZone)
       : '';
     fields[column.columnId] = Object.freeze({ raw, touched: false });
   }
-  return Object.freeze({ tableId: table.tableId, schemaRevision: table.schemaRevision, schema,
+  return Object.freeze({ timeZone: viewerTimeZone, tableId: table.tableId, schemaRevision: table.schemaRevision, schema,
     schemaKey: dataStudioRowSchemaKey(table), initial: Object.freeze(fields) });
 }
 
@@ -72,7 +73,7 @@ export function buildDataStudioRowDraft(opening: DataStudioRowOpening, draft: Da
       if (column.required && !Object.hasOwn(column, 'defaultValue')) errors[column.columnId] = requiredMessage(column);
       continue;
     }
-    try { values[column.key] = normalizeDataStudioValueForColumn(column, parseField(entry.raw, column)); }
+    try { values[column.key] = normalizeDataStudioValueForColumn(column, parseField(entry.raw, column, opening.timeZone)); }
     catch (cause) { errors[column.columnId] = fieldError(column, cause); }
   }
   if (Object.keys(errors).length) return { values: null, errors: Object.freeze(errors), error: 'Review the highlighted fields.' };
@@ -82,7 +83,7 @@ export function buildDataStudioRowDraft(opening: DataStudioRowOpening, draft: Da
   return { values: Object.freeze(values), errors: Object.freeze(errors), error: null };
 }
 
-function parseField(raw: string, column: DataStudioColumn): unknown {
+function parseField(raw: string, column: DataStudioColumn, viewerTimeZone?: string): unknown {
   if (new TextEncoder().encode(raw).byteLength > DATA_STUDIO_MAX_VALUE_BYTES) {
     throw new DataStudioError('DATA_STUDIO_LIMIT_EXCEEDED', 'Field input exceeds its byte limit.');
   }
@@ -97,7 +98,7 @@ function parseField(raw: string, column: DataStudioColumn): unknown {
     if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u.test(raw.trim())) throw new TypeError('Invalid number draft.');
     return Number(raw);
   }
-  if (column.type === 'date' || column.type === 'datetime') return parseDataStudioTemporalDraft(raw, column.type);
+  if (column.type === 'date' || column.type === 'datetime') return parseDataStudioTemporalDraft(raw, column.type, viewerTimeZone);
   return JSON.parse(raw);
 }
 

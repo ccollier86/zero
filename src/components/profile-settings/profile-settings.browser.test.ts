@@ -5,10 +5,11 @@ import { buildPlatformStyles } from '../../frontend/server/style-bundle';
 import { acquirePlaywrightTestBrowser, playwrightTestBrowserAvailable, type PlaywrightTestBrowserLease } from '../../test-support/playwright-test-browser';
 const browserTest = playwrightTestBrowserAvailable ? test : test.skip;
 let browser: Browser, lease: PlaywrightTestBrowserLease | undefined, bundle = '', css = '';
+const diagnosticRoot = process.env.PROJECT_SCRATCH_DIR ?? '/Volumes/code-bank/artifacts/zero-platform/diagnostics';
 const failures = new WeakMap<Page, string[]>();
 beforeAll(async () => {
   if (!playwrightTestBrowserAvailable) return;
-  const root = '/Volumes/code-bank/tmp/scratch/zero-platform/profile-settings-browser';
+  const root = (process.env.PROJECT_SCRATCH_DIR ?? '/Volumes/code-bank/tmp/scratch/zero-platform') + '/profile-settings-browser';
   const styles = await buildPlatformStyles(root, `${root}/absent-app`); css = await Bun.file(styles.cssPath).text();
   const script = `const result=await Bun.build({entrypoints:[${JSON.stringify(`${import.meta.dir}/profile-settings.browser-fixture.tsx`)}],target:'browser',format:'iife',define:{'process.env.NODE_ENV':JSON.stringify('test')}});if(!result.success){for(const log of result.logs)await Bun.write(Bun.stderr,log.message+'\\n');process.exit(1);}await Bun.write(Bun.stdout,await result.outputs[0].text());`;
   const build = Bun.spawn({ cmd: [process.execPath, '--no-env-file', '-e', script], cwd: `${import.meta.dir}/../../..`, stdout: 'pipe', stderr: 'pipe' });
@@ -213,7 +214,7 @@ for (const dark of [false, true]) browserTest(`avatar crop has a fade-only stabl
     expect(geometry.width).toBe(320); expect(geometry.square).toBe(true); expect(geometry.controls).toBe(true);
     expect(geometry.transform).not.toContain('matrix3d');
     expect(await page.evaluate(() => [...document.querySelectorAll('style')].filter(element => element.textContent?.includes('.reactEasyCrop_Container')).length)).toBe(1);
-    await page.screenshot({ path: `/Volumes/code-bank/artifacts/zero-platform/diagnostics/avatar-crop-${dark ? 'dark' : 'light'}.png` });
+    await page.screenshot({ path: `${diagnosticRoot}/avatar-crop-${dark ? 'dark' : 'light'}.png` });
   } finally { await close(page); }
 }, 30_000);
 
@@ -739,7 +740,7 @@ for (const dark of [false, true]) browserTest(`contact inputs and actions fit320
       return context.measureText(input.value).width + parseFloat(styles.paddingLeft) + parseFloat(styles.paddingRight) <= input.clientWidth;
     });
     expect(fits).toBe(true);
-    await page.screenshot({ path: `/Volumes/code-bank/artifacts/zero-platform/diagnostics/profile-contacts-${dark ? 'dark' : 'light'}.png`, fullPage: true });
+    await page.screenshot({ path: `${diagnosticRoot}/profile-contacts-${dark ? 'dark' : 'light'}.png`, fullPage: true });
   } finally { await close(page); }
 }, 30_000);
 
@@ -758,11 +759,52 @@ for (const dark of [false, true]) browserTest(`profile controls fit320px and inh
     });
     expect(measurements.width).toBe(320); expect(measurements.left).toBeGreaterThanOrEqual(0); expect(measurements.right).toBeLessThanOrEqual(320);
     expect(measurements.controls.every(rect => rect.left >= 0 && rect.right <= 320)).toBe(true); expect(measurements.card.trim()).not.toBe('');
-    await page.screenshot({ path: `/Volumes/code-bank/artifacts/zero-platform/diagnostics/profile-settings-${dark ? 'dark' : 'light'}.png`, fullPage: true });
+    await page.screenshot({ path: `${diagnosticRoot}/profile-settings-${dark ? 'dark' : 'light'}.png`, fullPage: true });
     await page.evaluate(() => window.__profileSettings.setProps({ saveMode: 'field' }));
     const fieldControls = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.profile-settings__control input,.profile-settings__field-actions button')]
       .map(element => { const rect = element.getBoundingClientRect(); return { left: rect.left, right: rect.right }; }));
     expect(fieldControls.every(rect => rect.left >= 0 && rect.right <= 320)).toBe(true);
-    await page.screenshot({ path: `/Volumes/code-bank/artifacts/zero-platform/diagnostics/profile-settings-field-${dark ? 'dark' : 'light'}.png`, fullPage: true });
+    await page.screenshot({ path: `${diagnosticRoot}/profile-settings-field-${dark ? 'dark' : 'light'}.png`, fullPage: true });
   } finally { await close(page); }
+}, 30_000);
+
+browserTest('acknowledged profile zone propagates privately; rejected saves, account replacement and limited choices preserve scope', async () => {
+  const context = await browser.newContext();
+  try {
+    await context.route('http://zero.test/**', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
+    const a = await context.newPage(), b = await context.newPage();
+    const device = await context.newCDPSession(a);
+    await device.send('Emulation.setTimezoneOverride', { timezoneId: 'Pacific/Honolulu' });
+    for (const page of [a, b]) {
+      await page.goto('http://zero.test/?probe'); await page.addScriptTag({ content: bundle });
+      await page.waitForFunction(() => document.querySelector('#zone')?.textContent === 'UTC');
+    }
+    await a.evaluate(() => window.__profileSettings.saveZone('Asia/Tokyo', false).catch(() => {}));
+    expect(await a.locator('#zone').getAttribute('data-signals')).toBe('0');
+    await a.evaluate(() => window.__profileSettings.saveZone('Asia/Tokyo', true));
+    await a.waitForFunction(() => document.querySelector('#zone')?.textContent === 'Asia/Tokyo');
+    await b.waitForFunction(() => document.querySelector('#zone')?.getAttribute('data-signals') === '1');
+    // Tab B's simulated server still returns its own default. The signal itself cannot supply a zone.
+    expect(await b.locator('#zone').textContent()).toBe('UTC');
+    expect(await a.evaluate(() => Object.values(localStorage).join(''))).not.toContain('Tokyo');
+    await a.evaluate(() => window.__profileSettings.setProps({ timeZoneOptions: ['America/New_York'] }));
+    // Start with a preference saved before an app narrowed its choices.
+    await a.goto('http://zero.test/?probe&saved'); await a.addScriptTag({ content: bundle });
+    await a.evaluate(() => window.__profileSettings.setProps({ timeZoneOptions: ['America/New_York'] }));
+    const combo = a.getByRole('combobox', { name: 'Time zone', exact: true }); await combo.click();
+    await a.getByRole('option', { name: 'America/New York' }).waitFor();
+    expect(await a.getByRole('option', { name: 'Application default' }).count()).toBe(1);
+    expect(await a.getByRole('option', { name: 'Europe/London' }).count()).toBe(0);
+    expect(await a.getByRole('option', { name: 'Europe/Paris' }).count()).toBe(1);
+    await a.keyboard.press('Escape');
+    await a.evaluate(() => window.__profileSettings.saveZone('Asia/Tokyo', true));
+    await a.waitForFunction(() => document.querySelector('#zone')?.textContent === 'Asia/Tokyo');
+    await a.evaluate(() => window.__profileSettings.replaceUser());
+    await a.waitForFunction(() => document.querySelector('#zone')?.textContent === 'UTC');
+    await a.evaluate(() => window.__profileSettings.setPolicy('disabled'));
+    await a.waitForFunction(() => document.querySelector('#zone')?.textContent === 'Pacific/Honolulu');
+    await device.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Denver' });
+    await a.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await a.waitForFunction(() => document.querySelector('#zone')?.textContent === 'America/Denver');
+  } finally { await context.close(); }
 }, 30_000);

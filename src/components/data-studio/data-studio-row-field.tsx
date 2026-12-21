@@ -18,13 +18,13 @@ const TYPE_INFO = {
 } as const;
 
 /** One stable-ID field with accessible validation, type context and default-omission feedback. */
-export function DataStudioRowField({ column, draft, id, disabled, error, onChange }: {
-  column: DataStudioColumn; draft: DataStudioRowDraftField; id: string; disabled: boolean;
+export function DataStudioRowField({ column, draft, id, disabled, error, onChange, timeZone }: {
+  timeZone?: string; column: DataStudioColumn; draft: DataStudioRowDraftField; id: string; disabled: boolean;
   error?: string; onChange(raw: string): void;
 }) {
   const type = TYPE_INFO[column.type], Icon = type.icon;
   const hasDefault = Object.hasOwn(column, 'defaultValue');
-  const defaultText = hasDefault ? formatDataStudioValue(column.defaultValue, column) : '';
+  const defaultText = hasDefault ? formatDataStudioValue(column.defaultValue, column, timeZone) : '';
   const hintId = `${id}-hint`, errorId = `${id}-error`;
   const describedBy = [column.description || hasDefault || column.type === 'datetime' ? hintId : '', error ? errorId : ''].filter(Boolean).join(' ') || undefined;
   const common = { id, disabled, 'aria-required': column.required || undefined,
@@ -45,7 +45,7 @@ export function DataStudioRowField({ column, draft, id, disabled, error, onChang
     </Select> : column.type === 'json' ? <Textarea {...common} value={draft.raw} rows={4}
       className="min-h-24 max-h-48 resize-y font-mono text-xs leading-relaxed" placeholder={column.required ? '{ "key": "value" }' : 'Optional JSON value'}
       onChange={event => onChange(event.target.value)} /> : column.type === 'date' || column.type === 'datetime'
-      ? <DataStudioTemporalInput id={id} type={column.type} value={draft.raw} onValueChange={onChange} disabled={disabled}
+      ? <DataStudioTemporalInput timeZone={timeZone} id={id} type={column.type} value={draft.raw} onValueChange={onChange} disabled={disabled}
         required={column.required} invalid={Boolean(error)} aria-label={column.label} aria-describedby={describedBy} size="sm" />
       : <Input {...common} value={draft.raw} type="text" inputMode={column.type === 'number' ? 'decimal' : undefined}
         className="h-8 text-sm" autoComplete="off" placeholder={column.type === 'number' ? 'Enter a number' : column.required ? `Enter ${column.label.toLowerCase()}` : 'Optional value'}

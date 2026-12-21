@@ -24,14 +24,16 @@ export interface DataStudioEditableColumn {
   readonly description: string;
   readonly defaultMode: DataStudioDefaultMode;
   readonly defaultDraft: string;
+  /** Preserve the authoring zone and either original fold occurrence for untouched defaults. */
+  readonly temporalDefault?: { zone: string; draft: string; instant?: string };
   /** Existing API keys never follow later label edits implicitly. */
   readonly persisted: boolean;
 }
 
 export function dataStudioEditableColumns(
-  table?: DataStudioTable | null,
+  table?: DataStudioTable | null, viewerTimeZone?: string,
 ): DataStudioEditableColumn[] {
-  return table?.schema.columns.map((column) => editableDataStudioColumn(column, true))
+  return table?.schema.columns.map((column) => editableDataStudioColumn(column, true, viewerTimeZone))
     ?? [newDataStudioEditableColumn(0)];
 }
 
@@ -77,7 +79,7 @@ export function moveDataStudioEditableColumn(
 }
 
 export function buildDataStudioSchema(
-  columns: readonly DataStudioEditableColumn[],
+  columns: readonly DataStudioEditableColumn[], viewerTimeZone?: string,
 ): DataStudioSchema {
   const keys = new Set<string>();
   const normalized = columns.map((column, index): DataStudioColumn => {
@@ -100,7 +102,7 @@ export function buildDataStudioSchema(
     if (column.defaultMode === 'none') return base;
     const candidate = column.defaultMode === 'null'
       ? null
-      : parseDefaultDraft(column, base);
+      : parseDefaultDraft(column, base, viewerTimeZone);
     return {
       ...base,
       defaultValue: normalizeDataStudioValueForColumn(base, candidate),
@@ -111,14 +113,16 @@ export function buildDataStudioSchema(
 
 function parseDefaultDraft(
   column: DataStudioEditableColumn,
-  normalizedColumn: DataStudioColumn,
+  normalizedColumn: DataStudioColumn, viewerTimeZone?: string,
 ) {
   if (column.type !== 'text' && column.type !== 'boolean'
     && column.defaultDraft.trim() === '') {
     throw new Error(`${column.label} requires a default value or the Null mode.`);
   }
   if (column.type !== 'boolean') {
-    return parseDataStudioValueDraft(column.defaultDraft, normalizedColumn);
+    const saved = normalizedColumn.type === 'datetime' ? column.temporalDefault : undefined;
+    if (saved?.instant && saved.draft === column.defaultDraft) return saved.instant;
+    return parseDataStudioValueDraft(column.defaultDraft, normalizedColumn, saved?.zone ?? viewerTimeZone);
   }
   if (column.defaultDraft === 'true') return true;
   if (column.defaultDraft === 'false') return false;
@@ -144,7 +148,7 @@ export function normalizeDataStudioKey(value: string): string {
 
 export function editableDataStudioColumn(
   column: DataStudioColumn,
-  persisted = true,
+  persisted = true, viewerTimeZone?: string,
 ): DataStudioEditableColumn {
   const hasDefault = Object.hasOwn(column, 'defaultValue');
   const defaultMode: DataStudioDefaultMode = !hasDefault
@@ -152,7 +156,11 @@ export function editableDataStudioColumn(
     : column.defaultValue === null
       ? 'null'
       : 'value';
+  const draft = defaultMode === 'value' ? dataStudioValueDraft(column.defaultValue, column, viewerTimeZone) : initialDataStudioDefaultDraft(column.type);
   return {
+    ...(column.type === 'datetime' && viewerTimeZone ? { temporalDefault: {
+      zone: viewerTimeZone, draft, ...(typeof column.defaultValue === 'string' ? { instant: column.defaultValue } : {}),
+    } } : {}),
     columnId: column.columnId,
     key: column.key,
     label: column.label,
@@ -160,9 +168,7 @@ export function editableDataStudioColumn(
     required: column.required,
     description: column.description ?? '',
     defaultMode,
-    defaultDraft: defaultMode === 'value'
-      ? dataStudioValueDraft(column.defaultValue, column)
-      : initialDataStudioDefaultDraft(column.type),
+    defaultDraft: draft,
     persisted,
   };
 }

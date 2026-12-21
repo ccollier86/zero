@@ -1,4 +1,6 @@
 'use client';
+
+import { useUserTimeZone } from '../../../frontend/client/user-time-zone';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CalendarBookingOffers, CalendarBookingOutcome, CalendarBookingReview, CalendarBookingVisitor,
   CalendarSelfBooking } from '../../../calendar/self-booking-contracts';
@@ -61,6 +63,7 @@ export function CalendarSelfBookingForm(props: CalendarSelfBookingFormProps) {
   </section>;
 }
 function BookingSession({ booking, intakeId, from, resumeRequestId, onRequest, onAccepted }: CalendarSelfBookingFormProps) {
+  const viewerZone = useUserTimeZone();
   const [initial] = useState(() => from ?? new Date().toISOString());
   const [cursor, setCursor] = useState(initial), [provider, setProvider] = useState<string | null>(null);
   const [selected, setSelected] = useState<string>(), [consent, setConsent] = useState(false);
@@ -119,11 +122,11 @@ function BookingSession({ booking, intakeId, from, resumeRequestId, onRequest, o
     <Title order={3}>{!result ? 'Checking your request' : result.status === 'confirmed' ? 'Appointment confirmed'
       : result.status === 'pending-review' ? (deadlinePassed ? 'Check request status' : 'Waiting for review')
         : result.status === 'expired' ? 'Request expired' : 'Request declined'}</Title>
-    {result && <Text size="sm">{result.provider.label} · {date(result.startAt, page?.timeZone)} {page?.timeZone ?? 'local time'}</Text>}
+    {result && <Text size="sm">{result.provider.label} · {date(result.startAt, page?.timeZone ?? viewerZone)} {page?.timeZone ?? viewerZone}</Text>}
     {result?.status === 'pending-review' && deadlinePassed && <Text size="sm">The review deadline has passed. Check status for the outcome.</Text>}
     {result?.status === 'pending-review' && !deadlinePassed && <Text size="sm">
       {result.capacity === 'reserved' ? 'This time is held, but not confirmed.' : 'This time is not reserved.'}
-      {' '}Review expires {date(result.expiresAt!, page?.timeZone)}.
+      {' '}Review expires {date(result.expiresAt!, page?.timeZone ?? viewerZone)}.
     </Text>}
     <Text size="xs">Request reference: {key}</Text>
     {error && <Text role="alert" size="sm">{error}</Text>}
@@ -166,7 +169,9 @@ function BookingSession({ booking, intakeId, from, resumeRequestId, onRequest, o
 }
 
 interface Decision { reviewId: string; decision: 'approve' | 'reject'; idempotencyKey: string }
-export function CalendarBookingReviewPanel({ booking, pending, timeZone }: CalendarBookingReviewPanelProps) {
+export function CalendarBookingReviewPanel({ booking, pending, timeZone: override }: CalendarBookingReviewPanelProps) {
+  const viewerZone = useUserTimeZone();
+  const timeZone = override ?? viewerZone;
   const [rows, setRows] = useState<readonly CalendarBookingReview[]>(), [error, setError] = useState('');
   const [revision, refresh] = useState(0), [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
   const [unknown, setUnknown] = useState<Decision>();

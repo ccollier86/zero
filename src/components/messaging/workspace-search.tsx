@@ -1,5 +1,6 @@
 'use client';
 /** Conversation search owns a short-lived projection, independent of the live transcript and read cursor. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DurableMessage, MessageHistoryQuery, MessagingPage } from '../../messaging/contracts';
 import { MessagingLiveError } from '../../messaging/live-error';
@@ -119,7 +120,8 @@ function SearchView({ state, controller, onBack }: ViewProps) {
   const [request, setRequest] = useState<Request>({ term: '' });
   const [response, setResponse] = useState<{ request: Request; result: Result | null }>();
   const viewport = useRef<HTMLDivElement>(null);
-  const date = useMemo(() => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }), []);
+  const timeZone = useUserTimeZone();
+  const date = useMemo(() => new Intl.DateTimeFormat(undefined, { timeZone, dateStyle: 'medium', timeStyle: 'short' }), [timeZone]);
   const result = response?.request === request ? response.result : undefined;
   const { term, cursor } = request;
   const searching = !!term.trim();

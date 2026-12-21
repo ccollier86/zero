@@ -1,4 +1,5 @@
 /** Own-profile HTTP transport. Authority and mutations remain Guardian-owned. */
+import { notifyProfileUpdate } from './profile-zone-signal';
 import type { UpdateUserProfileInput, UserProfileSnapshot } from '../../auth/auth-user-profile-types';
 import { createAuthClientError } from './auth-errors';
 import { isUserProfileSnapshot } from './auth-user-profile-parser';
@@ -15,9 +16,11 @@ export class AuthUserProfileTransport {
   get(signal?: AbortSignal): Promise<UserProfileSnapshot> {
     return this.request({ signal });
   }
-  update(input: UpdateUserProfileInput, signal?: AbortSignal): Promise<UserProfileSnapshot> {
-    return this.request({ method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+  async update(input: UpdateUserProfileInput, signal?: AbortSignal): Promise<UserProfileSnapshot> {
+    const snapshot = await this.request({ method: 'PATCH', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input), signal });
+    notifyProfileUpdate();
+    return snapshot;
   }
   private async request(init: RequestInit): Promise<UserProfileSnapshot> {
     // A timeout/cancellation is ambiguous about server commit. Do not reset

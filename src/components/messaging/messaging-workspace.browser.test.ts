@@ -1646,7 +1646,7 @@ for (const sync of [false, true]) browserTest('alert settings round trip, previe
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   try {
     const played = await captureSounds(page);
-    const address = f.base + '/workspace?sounds&preferences' + (sync ? '&sync' : '');
+    const address = f.base + '/workspace?sounds&preferences&zone=America%2FChicago' + (sync ? '&sync' : '');
     await page.goto(address);
     const dnd = page.getByRole('switch', { name: 'Do not disturb' });
     await dnd.waitFor();
@@ -1659,6 +1659,7 @@ for (const sync of [false, true]) browserTest('alert settings round trip, previe
     await page.getByRole('option', { name: 'Glass' }).click();
     await page.getByRole('switch', { name: 'Quiet hours' }).click();
     await page.getByRole('combobox', { name: 'Quiet hours start' }).waitFor();
+    await page.getByText('Pauses sounds and pop-ups every day in America/Chicago.', { exact: true }).waitFor();
     if (!sync) await page.screenshot({ path: join(evidence, 'alert-settings.png'), fullPage: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.getByRole('switch', { name: 'Quiet hours' }).click();

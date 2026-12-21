@@ -1,4 +1,5 @@
 /** One schema-to-column definition path for the displayed table and complete-source live matching. */
+import { civilDateFormatter, civilDay } from '../../time/zone';
 import type { ColumnDef, FilterFnOption } from '@tanstack/react-table';
 import type { FieldMeta } from '../../schema/field-types';
 import { decodeFieldValue } from '../../schema/field-codecs';
@@ -7,11 +8,11 @@ import type { UseDataTableOptions } from './use-data-table';
 
 /** Preserve the same codecs, search eligibility, filters and overrides in every local row model. */
 export function createDataTableColumns<T extends Row>(options: Pick<UseDataTableOptions<T>,
-  'schema' | 'columns' | 'columnOverrides' | 'editable' | 'sortable' | 'searchableFields'>): ColumnDef<T, unknown>[] {
+  'schema' | 'columns' | 'columnOverrides' | 'editable' | 'sortable' | 'searchableFields'>, timeZone?: string): ColumnDef<T, unknown>[] {
   const { schema, columnOverrides, editable = [] } = options;
   const fields = options.columns ?? schema.fieldNames.filter(name => schema.fields.get(name)?.tableVisible !== false);
   return fields.map(name => {
-    const meta = schema.fields.get(name), override = columnOverrides?.[name], filterFn = schemaFilter<T>(meta);
+    const meta = schema.fields.get(name), override = columnOverrides?.[name], filterFn = schemaFilter<T>(meta, timeZone);
     return {
       id: name,
       accessorFn: row => meta ? decodeFieldValue(meta, row[name]) : row[name],
@@ -35,7 +36,16 @@ export function createDataTableColumns<T extends Row>(options: Pick<UseDataTable
   });
 }
 
-function schemaFilter<T extends Row>(meta: FieldMeta | undefined): FilterFnOption<T> | undefined {
+function schemaFilter<T extends Row>(meta: FieldMeta | undefined, timeZone?: string): FilterFnOption<T> | undefined {
+  if (meta?.type === 'datetime' && timeZone) {
+    const formatter = civilDateFormatter(timeZone);
+    return (row, column, filter) => {
+      const value = row.getValue(column);
+      if (typeof value !== 'string' || typeof filter !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(filter)) return value === filter;
+      const epoch = Date.parse(value);
+      return Number.isFinite(epoch) && civilDay(formatter, epoch) === filter;
+    };
+  }
   switch (meta?.type) {
     case 'boolean': case 'date': case 'datetime': case 'enum': case 'number': case 'select': return 'equals';
     case 'combobox': return meta.multiple ? 'arrIncludes' : 'equals';

@@ -14,10 +14,10 @@ export function safeBlogHref(value: string | undefined, mail = false): string | 
 export function blogPostHref(post: BlogPost, baseUrl = '/blog'): string {
   return safeBlogHref(post.href) ?? `${safeBlogHref(baseUrl)?.replace(/\/+$/u, '') ?? '/blog'}/${encodeURIComponent(['.', '..'].includes(post.slug) ? post.id : post.slug)}`;
 }
-export function blogDate(value: string | undefined, locale = 'en-US'): { label: string; iso: string } | undefined {
+export function blogDate(value: string | undefined, locale = 'en-US', timeZone = 'UTC'): { label: string; iso: string } | undefined {
   if (!value) return undefined;
   const date = new Date(value); if (!Number.isFinite(date.getTime())) return undefined;
-  try { return { label: new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(date), iso: date.toISOString() }; }
+  try { return { label: new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', year: 'numeric', timeZone: /^\d{4}-\d{2}-\d{2}$/.test(value) ? 'UTC' : timeZone }).format(date), iso: date.toISOString() }; }
   catch { return { label: date.toISOString().slice(0, 10), iso: date.toISOString() }; }
 }
 export function blogHeadingId(text: string, index: number): string {

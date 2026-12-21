@@ -1,5 +1,6 @@
 'use client';
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { Archive, Braces, Database, FileJson2, Pencil, RotateCcw } from 'lucide-react';
 import type {
@@ -148,13 +149,14 @@ export function DataStudioInspector({
 }
 
 function RecordInspector({ table, row }: { table: DataStudioTable; row: DataStudioRow }) {
+  const viewerTimeZone = useUserTimeZone();
   return (
     <div className="space-y-4 p-3">
       <dl className="grid grid-cols-2 gap-2 rounded-lg border bg-muted/20 p-3 text-xs">
         <Metadata label="Row ID" value={row.rowId} mono />
         <Metadata label="Revision" value={String(row.revision)} />
         <Metadata label="Schema" value={`v${row.schemaRevision}`} />
-        <Metadata label="Updated" value={formatTimestamp(row.updatedAt)} />
+        <Metadata label="Updated" value={formatTimestamp(row.updatedAt, viewerTimeZone)} />
       </dl>
       <div className="space-y-1">
         {table.schema.columns.map((column) => {
@@ -169,7 +171,7 @@ function RecordInspector({ table, row }: { table: DataStudioTable; row: DataStud
                 'min-w-0 whitespace-pre-wrap break-words text-right font-mono text-xs [overflow-wrap:anywhere]',
                 value == null && 'italic text-muted-foreground',
               )}>
-                {value === undefined ? 'Not set' : formatDataStudioValue(value, column)}
+                {value === undefined ? 'Not set' : formatDataStudioValue(value, column, viewerTimeZone)}
               </p>
             </div>
           );
@@ -180,6 +182,7 @@ function RecordInspector({ table, row }: { table: DataStudioTable; row: DataStud
 }
 
 function TableInspector({ table }: { table: DataStudioTable }) {
+  const viewerTimeZone = useUserTimeZone();
   return (
     <div className="space-y-3 p-3">
       {table.description && <p className="text-sm text-muted-foreground">{table.description}</p>}
@@ -191,8 +194,8 @@ function TableInspector({ table }: { table: DataStudioTable }) {
         <Metadata label="Columns" value={String(table.schema.columns.length)} />
         <Metadata label="Rows" value={String(table.rowCount)} />
         <Metadata label="Lifecycle" value={table.status} />
-        <Metadata label="Created" value={formatTimestamp(table.createdAt)} />
-        <Metadata label="Updated" value={formatTimestamp(table.updatedAt)} />
+        <Metadata label="Created" value={formatTimestamp(table.createdAt, viewerTimeZone)} />
+        <Metadata label="Updated" value={formatTimestamp(table.updatedAt, viewerTimeZone)} />
       </dl>
       <p className="text-xs leading-relaxed text-muted-foreground">Edit individual columns from their grid headers. Use Edit schema to work on the full table definition.</p>
     </div>
@@ -208,7 +211,7 @@ function Metadata({ label, value, mono = false }: { label: string; value: string
   );
 }
 
-function formatTimestamp(value: number): string {
+function formatTimestamp(value: number, viewerTimeZone?: string): string {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Unknown' : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? 'Unknown' : date.toLocaleString(undefined, { timeZone: viewerTimeZone });
 }

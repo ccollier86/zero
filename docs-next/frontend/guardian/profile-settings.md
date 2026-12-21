@@ -210,3 +210,7 @@ may continue to tenant selection/native consent rather than app success. See
 - [Account actions](./account-actions.md) documents independent password/property forms.
 - [Authentication flows](./authentication-flows.md) owns restricted continuations.
 - [MFA controls](./mfa-controls.md) documents method enrollment/challenge behavior.
+
+## Time zone choices and acknowledged saves
+
+Pass an optional `timeZoneOptions` array of IANA identifiers to `UserProfileSettings`. The selector retains the current value and the application-default choice. Read the [viewer time zone guide](../runtime/time-zone.md) for subscriptions, fallback and trigger examples.

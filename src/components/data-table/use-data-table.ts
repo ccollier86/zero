@@ -1,5 +1,6 @@
 /** Schema-aware TanStack wiring; source transport and interaction state live separately. */
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   getCoreRowModel,
@@ -122,6 +123,7 @@ export function useDataTable<T extends Row>(
     columnOverrides,
     initialState,
   } = options;
+  const timeZone = useUserTimeZone();
   const primaryKey = getSchemaPrimaryKey(schema, primaryKeyOverride);
 
   // ─── State ──────────────────────────────────────────────────────────
@@ -161,13 +163,13 @@ export function useDataTable<T extends Row>(
   const columnDefs = useMemo(() => createDataTableColumns<T>({
     schema, columns: visibleColumns, editable, columnOverrides,
     sortable: options.sortable, searchableFields: options.searchableFields,
-  }), [columnOverrides, schema, visibleColumns, editable, options.sortable, options.searchableFields]);
+  }, timeZone), [timeZone, columnOverrides, schema, visibleColumns, editable, options.sortable, options.searchableFields]);
 
   // ─── Table Instance ─────────────────────────────────────────────────
 
   // TanStack's core-row memo keys only on data, not on getRowId. A new identity
   // boundary must rebuild wrappers even if the caller retains its array.
-  const rowData = useMemo(() => [...data], [data, options.boundaryKey, primaryKey, options.getRowId, schema]);
+  const rowData = useMemo(() => [...data], [data, options.boundaryKey, primaryKey, options.getRowId, schema, timeZone]);
 
   const table = useReactTable<T>({
     data: rowData,

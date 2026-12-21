@@ -1,5 +1,6 @@
 'use client';
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import type {
   AuthTenantMember,
@@ -197,6 +198,7 @@ function TenantMemberMembership({
   tenantSingular: string;
   headingId: string;
 }) {
+  const viewerTimeZone = useUserTimeZone();
   return (
     <section className="border-t border-border/70 pt-4" aria-labelledby={headingId}>
       <h3 id={headingId} className="text-sm font-semibold">
@@ -204,8 +206,8 @@ function TenantMemberMembership({
       </h3>
       <dl className="mt-2 grid gap-x-4 gap-y-3 text-sm sm:grid-cols-2">
         <DetailValue label="Status" value={member.status} />
-        <DetailValue label="Joined" value={formatMembershipDate(member.joinedAt)} />
-        <DetailValue label="Last updated" value={formatMembershipDate(member.updatedAt)} />
+        <DetailValue label="Joined" value={formatMembershipDate(member.joinedAt, viewerTimeZone)} />
+        <DetailValue label="Last updated" value={formatMembershipDate(member.updatedAt, viewerTimeZone)} />
         <DetailValue label="Account ID" value={member.identity.userId} mono />
         <DetailValue label="Membership ID" value={member.membershipId} mono />
       </dl>
@@ -233,13 +235,13 @@ function DetailValue({
 }
 
 /** @internal Stable UTC formatting avoids server/client timezone disagreement. */
-export function formatMembershipDate(timestamp: number): string {
+export function formatMembershipDate(timestamp: number, viewerTimeZone?: string): string {
   if (!Number.isFinite(timestamp)) return 'Unknown';
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return 'Unknown';
   return new Intl.DateTimeFormat('en-US', {
     dateStyle: 'medium',
-    timeZone: 'UTC',
+    timeZone: viewerTimeZone ?? 'UTC',
   }).format(date);
 }
 

@@ -1,5 +1,6 @@
 'use client';
 /** Readable current-profile presentation stays separate from historical evidence and its exact identity. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { Bot } from '../animate-ui/icons/bot';
 import { FileText } from '../animate-ui/icons/file-text';
@@ -27,6 +28,7 @@ import { LoggingRecordLink, type LoggingRecordLinkResolver } from './logging-rec
 /** A dialog masks evidence synchronously when its captured authorization scope retires. */
 export function LoggingEventDetail({ stored, scopeKey, person, initiator, tables = [], presentation, platform = false, resolveRecordLink }: { stored: StoredLoggingEvent; scopeKey: string;
   person?: LoggingPerson | null; initiator?: LoggingPerson | null; tables?: readonly LoggingTableChoice[]; presentation?: LoggingPresentation; platform?: boolean; resolveRecordLink?: LoggingRecordLinkResolver }) {
+  const viewerTimeZone = useUserTimeZone();
   const scope = useAuthorizationScopeBoundary();
   if (!scope.ready || !scope.stable || scope.key !== scopeKey) return <p role="status" className="text-sm text-muted-foreground">Evidence is hidden while access is revalidated.</p>;
   if (stored.event.actor.kind !== 'user' || stored.event.actor.id !== person?.id) person = null;
@@ -50,7 +52,7 @@ export function LoggingEventDetail({ stored, scopeKey, person, initiator, tables
     {view && <section aria-label="Observed viewing time" className="space-y-2"><h4 className="text-sm font-semibold">Observed viewing time</h4><dl className="grid gap-2 sm:grid-cols-3">{[
       ['Foreground', loggingDuration(view.visibleMs)], ['Active', loggingDuration(view.activeMs)], ['Elapsed', loggingDuration(view.elapsedMs)],
     ].map(([label, value]) => <div key={label} className="rounded-lg border p-3"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 text-base font-medium tabular-nums">{value}</dd></div>)}</dl>
-      <p className="text-xs text-muted-foreground">Foreground means the tab was visible and focused. Active is bounded by recent interaction. Neither proves attention. {view.complete ? 'All reported intervals through this revision are contiguous.' : 'Intervals are missing or interrupted; no missing time has been invented.'} {view.closedAt === null ? 'A closing observation has not been received.' : `Closed ${loggingDate(view.closedAt)}.`}</p>
+      <p className="text-xs text-muted-foreground">Foreground means the tab was visible and focused. Active is bounded by recent interaction. Neither proves attention. {view.complete ? 'All reported intervals through this revision are contiguous.' : 'Intervals are missing or interrupted; no missing time has been invented.'} {view.closedAt === null ? 'A closing observation has not been received.' : `Closed ${loggingDate(view.closedAt, viewerTimeZone)}.`}</p>
     </section>}
     {receiptId && <LoggingResultExplorer receiptId={receiptId} activityId={stored.activity?.id} highWaterOrdinal={stored.activity?.revision} scopeKey={scopeKey} platform={platform} />}
     {event.detail?.kind === 'record-change' && <section className="space-y-2" aria-label="Committed field changes"><h4 className="text-sm font-semibold">What changed</h4>
@@ -62,8 +64,8 @@ export function LoggingEventDetail({ stored, scopeKey, person, initiator, tables
       {event.detail.omittedFields > 0 && <p className="text-xs text-muted-foreground">{event.detail.omittedFields} changed fields were omitted by privacy policy or the bounded capture budget. This is not a complete value snapshot.</p>}
     </section>}
     <div className="rounded-xl border border-border bg-muted/30 p-3.5"><div className="mb-1.5 flex items-center gap-2 text-sm font-medium"><Info aria-hidden="true" className="size-4 shrink-0 text-primary" />{evidence.label}</div><p className="text-xs leading-relaxed text-muted-foreground">{evidence.description}</p></div>
-    <div className="grid gap-3 sm:grid-cols-2"><div className="rounded-lg border border-border p-3"><p className="mb-1 text-xs text-muted-foreground">Occurred · source clock</p><time className="text-sm tabular-nums">{loggingDate(event.occurredAt)}</time></div>
-      <div className="rounded-lg border border-border p-3"><p className="mb-1 text-xs text-muted-foreground">Ingested · retained order</p><time className="text-sm tabular-nums">{loggingDate(stored.ingestedAt)}</time></div></div>
+    <div className="grid gap-3 sm:grid-cols-2"><div className="rounded-lg border border-border p-3"><p className="mb-1 text-xs text-muted-foreground">Occurred · source clock</p><time className="text-sm tabular-nums">{loggingDate(event.occurredAt, viewerTimeZone)}</time></div>
+      <div className="rounded-lg border border-border p-3"><p className="mb-1 text-xs text-muted-foreground">Ingested · retained order</p><time className="text-sm tabular-nums">{loggingDate(stored.ingestedAt, viewerTimeZone)}</time></div></div>
     {stored.activity && <Collapsible className="rounded-xl border px-3.5 py-3"><CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 text-sm font-medium">Supporting evidence · {stored.activity.evidenceCount} stages<ChevronDown className="size-4 transition-transform group-data-[state=open]:rotate-180" /></CollapsibleTrigger><CollapsibleContent><div className="pt-4"><LoggingHistory scopeKey={scopeKey} platform={platform} query={{ projection: 'events', activityId: stored.activity.id, highWaterOrdinal: stored.activity.revision }} /></div></CollapsibleContent></Collapsible>}
     <Collapsible className="rounded-xl border border-border px-3.5 py-3"><CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Technical details<ChevronDown className="size-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" /></CollapsibleTrigger><CollapsibleContent><div className="space-y-4 pt-4">
     <Details title="User and record identifiers" icon={<FileText aria-hidden="true" className="size-3.5" />} rows={[

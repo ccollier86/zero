@@ -1,5 +1,6 @@
 'use client';
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { Badge } from '#zero/components/ui/badge';
 import { Button } from '#zero/components/ui/button';
@@ -203,11 +204,12 @@ export function ControlPlaneAuditViewer({
 
 /** @internal Exported from this module only so column semantics stay regression-tested. */
 export function AuditRow({ event }: { event: AuthAuditEvent }) {
+  const viewerTimeZone = useUserTimeZone();
   return (
     <tr className="align-top">
       <td className="whitespace-nowrap px-3 py-3 text-muted-foreground">
         <time dateTime={new Date(event.occurredAt).toISOString()}>
-          {new Date(event.occurredAt).toLocaleString()}
+          {new Date(event.occurredAt).toLocaleString(undefined, { timeZone: viewerTimeZone })}
         </time>
       </td>
       <td className="px-3 py-3">

@@ -1,5 +1,6 @@
 'use client';
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { AlertCircle, LoaderCircle, RotateCcw } from 'lucide-react';
 import type { FieldMeta } from '../../schema/field-types';
@@ -68,6 +69,7 @@ function EditableCellContent({
   refreshOnSuccess,
   runner,
 }: EditableCellProps & { runner: DataTableMutationRunner }) {
+  const viewerTimeZone = useUserTimeZone();
   const lifecycle = useEditableCellSave({
     rowId,
     columnId,
@@ -135,7 +137,7 @@ function EditableCellContent({
         onStartEdit();
       }}
     >
-      {displayValue ?? formatEditableCellValue(value, fieldMeta)}
+      {displayValue ?? formatEditableCellValue(value, fieldMeta, viewerTimeZone)}
     </div>
   );
 }

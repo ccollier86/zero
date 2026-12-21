@@ -1,5 +1,6 @@
 'use client';
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import type {
   AuthTenantInvitation,
@@ -209,6 +210,7 @@ export function TenantInvitationList({
   onLoadMore(): void;
   onRevoke(invitation: AuthTenantInvitation, trigger: HTMLButtonElement): void;
 }) {
+  const viewerTimeZone = useUserTimeZone();
   return (
     <section aria-labelledby={headingId}>
       <h3 ref={headingRef} id={headingId} tabIndex={-1} className="text-sm font-semibold">
@@ -225,7 +227,7 @@ export function TenantInvitationList({
             <div className="min-w-0">
               <p className="truncate text-sm font-medium">{invitation.email}</p>
               <p className="text-xs text-muted-foreground">
-                Expires {new Date(invitation.expiresAt).toLocaleString()}
+                Expires {new Date(invitation.expiresAt).toLocaleString(undefined, { timeZone: viewerTimeZone })}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">

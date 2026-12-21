@@ -1,5 +1,6 @@
 'use client';
 /** Private media, files and text references from a single conversation. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft } from '../animate-ui/icons/arrow-left';
 import { ChevronLeft } from '../animate-ui/icons/chevron-left';
@@ -78,7 +79,8 @@ function SharedView({ controller, scope }: { controller: MessagingWorkspaceContr
 function SharedResults({ section, filter, page, request, move }: {
   section: Section; filter: MediaType; page: SharedPage; request: SharedRequest; move: (cursor?: SharedRequest['cursor']) => void;
 }) {
-  const date = useMemo(() => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }), []);
+  const timeZone = useUserTimeZone();
+  const date = useMemo(() => new Intl.DateTimeFormat(undefined, { timeZone, dateStyle: 'medium', timeStyle: 'short' }), [timeZone]);
   const gallery = section === 'Media';
   const files = page.files.filter(({ file }) => {
     const kind = workspaceMediaKind(file);

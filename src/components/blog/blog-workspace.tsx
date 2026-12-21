@@ -1,6 +1,7 @@
 'use client';
 
 /** Self-wired publishing organism. Existing AppProvider/Guardian choose authority; DataTable owns query presentation and native facades own persistence. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { Plus } from '../animate-ui/icons/plus';
 import { useClientMaybe } from '../../frontend/client/client-context';
@@ -110,6 +111,7 @@ function PublishingWorkspace({ client, boundaryKey, className = '', autoSave, re
   </section>;
 }
 function PostsTable({ client, authors, onOpen, onCreate }: { client: Client; authors: readonly BlogAuthorRecord[]; onOpen(id: string): void; onCreate?: () => void }) {
+  const viewerTimeZone = useUserTimeZone();
   const [status, setStatus] = React.useState('all'), [revision, setRevision] = React.useState(0), [readable, setReadable] = React.useState(true);
   const [tableState, setTableState] = React.useState<Partial<DataTableState>>({ pagination: { pageIndex: 0, pageSize: 20 }, globalFilter: '' });
   const currentAuthors = React.useRef(authors); currentAuthors.current = authors;
@@ -128,8 +130,8 @@ function PostsTable({ client, authors, onOpen, onCreate }: { client: Client; aut
       const page = await client.blog.posts.list({ ...(status === 'all' ? {} : { status: status as BlogPostQuery['status'] }), search: query.search || undefined,
         limit: query.pagination.pageSize, offset: query.pagination.pageIndex * query.pagination.pageSize }, { signal });
       return { rows: page.items.map(post => ({ id: post.id, title: post.title, status: post.status, author: currentAuthors.current.find(author => author.id === post.authorId)?.profile.displayName ?? 'Author',
-        updated: new Date(post.updatedAt).toLocaleString(), changes: post.status === 'published' ? post.hasUnpublishedChanges ? 'Unpublished changes' : 'Public revision is current' : 'Private' })), page: { mode: 'offset', offset: page.offset, total: page.total, hasMore: page.hasMore } };
-    } } }), [client, status]);
+        updated: new Date(post.updatedAt).toLocaleString(undefined, { timeZone: viewerTimeZone }), changes: post.status === 'published' ? post.hasUnpublishedChanges ? 'Unpublished changes' : 'Public revision is current' : 'Private' })), page: { mode: 'offset', offset: page.offset, total: page.total, hasMore: page.hasMore } };
+    } } }), [client, status, viewerTimeZone]);
   return <><div className="zero-blog-workspace-toolbar"><Select value={status} onValueChange={value => { setStatus(value); setTableState(previous => ({ ...previous, pagination: { pageIndex: 0, pageSize: previous.pagination?.pageSize ?? 20 } })); }}><SelectTrigger aria-label="Article status"><SelectValue /></SelectTrigger><SelectContent>{['all', 'draft', 'published', 'withdrawn', 'trashed'].map(value => <SelectItem key={value} value={value}>{value === 'all' ? 'All statuses' : value}</SelectItem>)}</SelectContent></Select></div>
     {readable ? <DataTable schema={schema} source={source} refreshKey={revision} primaryKey="id" columns={schema.fieldNames as string[]} searchable sortable={false} filterable={false} paginated={{ pageSize: 20 }} state={tableState} onStateChange={value => setTableState(previous => JSON.stringify(previous) === JSON.stringify(value) ? previous : value)}
       showExport={false} cellMotion={false} onRowClick={row => onOpen(row.id)} emptyState={<div className="zero-blog-empty"><strong>{status !== 'all' || tableState.globalFilter?.trim() ? 'No matching articles' : onCreate ? 'Start your first article' : 'No articles yet'}</strong>

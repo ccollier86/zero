@@ -54,7 +54,7 @@ export function DataStudioDefaultEditor({
     );
   }
   if (column.type === 'date' || column.type === 'datetime') {
-    return <DataStudioTemporalInput type={column.type} value={column.defaultDraft}
+    return <DataStudioTemporalInput timeZone={column.temporalDefault?.zone} type={column.type} value={column.defaultDraft}
       disabled={disabled} onValueChange={onChange} aria-label={`${column.label} default value`} />;
   }
   return (

@@ -1,7 +1,8 @@
 'use client';
 
 /** Format the admitted timeline without changing its order, message identities or read markers. */
-import { useEffect, useMemo, useState } from 'react';
+import { useCivilClock, useUserTimeZone } from '../../frontend/client/user-time-zone';
+import { useMemo } from 'react';
 import type { DurableMessage } from '../../messaging/contracts';
 
 export interface WorkspaceTimelineEntry {
@@ -51,9 +52,9 @@ function previousDay(key: string): string {
 }
 
 /** Allocate locale formatters once per calendar context, including a zone on the full timestamp. */
-function localTimestamp(now: Date, locale?: string, timeZone?: string): (date: Date) => Timestamp {
+function localTimestamp(now: Date | undefined, locale?: string, timeZone?: string): (date: Date) => Timestamp {
   const calendar = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
-  const today = dayKey(calendar, now), yesterday = previousDay(today);
+  const today = now && dayKey(calendar, now), yesterday = today && previousDay(today);
   const dateLabel = new Intl.DateTimeFormat(locale, { timeZone, dateStyle: 'medium' });
   const time = new Intl.DateTimeFormat(locale, { timeZone, timeStyle: 'short' });
   const sent = new Intl.DateTimeFormat(locale, { timeZone, dateStyle: 'full', timeStyle: 'long' });
@@ -79,7 +80,8 @@ function continues(previous: DurableMessage, current: DurableMessage): boolean {
 
 /** Reuse formatted timestamps for unchanged message objects while reevaluating adjacency after backfill. */
 export function createWorkspaceTimeline(now?: Date, locale?: string, timeZone?: string) {
-  const format = now && Number.isFinite(now.getTime()) ? localTimestamp(now, locale, timeZone) : utcTimestamp;
+  const format = now && Number.isFinite(now.getTime()) ? localTimestamp(now, locale, timeZone)
+    : timeZone && timeZone !== 'UTC' ? localTimestamp(undefined, locale ?? 'en-US', timeZone) : utcTimestamp;
   const cache = new WeakMap<DurableMessage, Timestamp>();
   /** Use the same civil day for inbox summaries and open conversations. */
   function dayLabel(timestamp: number, compact = false): string {
@@ -120,31 +122,11 @@ export function createWorkspaceTimeline(now?: Date, locale?: string, timeZone?: 
   return { project, dayLabel };
 }
 
-/** Hydrate in UTC, then refresh browser-local labels at midnight and after a suspended page returns. */
+/** Refresh labels at viewer-local midnight and after a suspended page returns. */
 export function useWorkspaceTimeline(messages: readonly DurableMessage[], conversations: readonly { updatedAt: number }[]) {
-  const [now, setNow] = useState<Date>();
-  useEffect(() => {
-    let timer: number | undefined;
-    /** Recalculate the next local midnight after a date, zone or visibility transition. */
-    function refresh() {
-      window.clearTimeout(timer);
-      if (document.visibilityState === 'hidden') return;
-      const current = new Date();
-      setNow(current);
-      const midnight = new Date(current);
-      midnight.setHours(24, 0, 0, 0);
-      timer = window.setTimeout(refresh, Math.max(1, midnight.getTime() - current.getTime()));
-    }
-    refresh();
-    document.addEventListener('visibilitychange', refresh);
-    window.addEventListener('pageshow', refresh);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', refresh);
-      window.removeEventListener('pageshow', refresh);
-    };
-  }, []);
-  const timeline = useMemo(() => createWorkspaceTimeline(now), [now]);
+  const timeZone = useUserTimeZone();
+  const now = useCivilClock(timeZone);
+  const timeline = useMemo(() => createWorkspaceTimeline(now, undefined, timeZone), [now, timeZone]);
   const entries = useMemo(() => timeline.project(messages), [timeline, messages]);
   const updated = useMemo(() => conversations.map(row => timeline.dayLabel(row.updatedAt, true)), [timeline, conversations]);
   return { entries, updated };

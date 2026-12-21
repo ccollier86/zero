@@ -7,6 +7,7 @@
  * It owns presentation and typed buffers only, never persistence or transport.
  */
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/utils';
@@ -25,6 +26,7 @@ import {
 /** Raw date/local-datetime binding; callers retain touched/default/null policy. */
 export interface DataStudioTemporalInputProps {
   readonly type: DataStudioTemporalType;
+  readonly timeZone?: string;
   readonly value: string;
   readonly onValueChange: (value: string) => void;
   readonly id?: string;
@@ -43,11 +45,13 @@ export interface DataStudioTemporalInputProps {
 
 /** Preserve precision and invalid text while offering the platform's existing pickers. */
 export function DataStudioTemporalInput({
-  type, value, onValueChange, id, disabled = false, readOnly = false, required = false,
+  timeZone, type, value, onValueChange, id, disabled = false, readOnly = false, required = false,
   invalid = false, 'aria-label': label = type === 'date' ? 'Date' : 'Date and time',
   'aria-describedby': describedBy, onBlur, onKeyDown, autoFocus, size = 'default', className,
 }: DataStudioTemporalInputProps) {
-  const parts = dataStudioTemporalParts(value, type);
+  const userZone = useUserTimeZone();
+  const viewerTimeZone = timeZone ?? userZone;
+  const parts = dataStudioTemporalParts(value, type, viewerTimeZone);
   const current = React.useRef(value);
   current.current = value;
   // Only a text draft created by this field may retain its previous calendar
@@ -88,14 +92,14 @@ export function DataStudioTemporalInput({
         inputProps={{ id, required, autoFocus, 'aria-label': label, 'aria-describedby': describedBy,
           'aria-invalid': inputInvalid || undefined, maxLength: 64, className: size === 'sm' ? 'h-8 text-sm' : undefined }}
         onInputValueChange={(text) => {
-          const active = dataStudioTemporalParts(current.current, type);
+          const active = dataStudioTemporalParts(current.current, type, viewerTimeZone);
           const prior = textFallback.current?.value === current.current && textFallback.current.field === field
             ? textFallback.current.date : undefined;
           const calendar = active.date ?? prior;
           const next = calendar && text === formatDatePickerValue(calendar)
             ? updateDataStudioTemporalDate(current.current, calendar, type)
             : updateDataStudioTemporalDateText(current.current, text, type);
-          textFallback.current = next !== '' && !dataStudioTemporalParts(next, type).date
+          textFallback.current = next !== '' && !dataStudioTemporalParts(next, type, viewerTimeZone).date
             ? { value: next, field, date: calendar } : null;
           change(next);
         }}
@@ -110,7 +114,7 @@ export function DataStudioTemporalInput({
     </div>
     {type === 'datetime' && <div className="min-w-0 space-y-1.5">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-        <TimePicker value={parts.time} onChange={(time) => change(updateDataStudioTemporalTime(current.current, time))}
+        <TimePicker value={parts.time} onChange={(time) => change(updateDataStudioTemporalTime(current.current, time, viewerTimeZone))}
           disabled={disabled || readOnly} aria-label={`${label} time`} aria-describedby={describedBy}
           aria-invalid={inputInvalid || undefined}
           className="min-w-0 flex-1" triggerClassName={size === 'sm' ? 'h-8' : undefined} />
@@ -119,7 +123,7 @@ export function DataStudioTemporalInput({
             disabled={disabled} readOnly={readOnly} aria-label={`${label} seconds`}
             aria-describedby={describedBy} aria-invalid={inputInvalid || undefined}
             placeholder="00.000" className={cn('font-mono tabular-nums', size === 'sm' && 'h-8 text-sm')}
-            onChange={(event) => change(updateDataStudioTemporalSeconds(current.current, event.target.value))} />
+            onChange={(event) => change(updateDataStudioTemporalSeconds(current.current, event.target.value, viewerTimeZone))} />
         </div>
       </div>
       <p className="text-[11px] text-muted-foreground">Local time · seconds and milliseconds retained</p>

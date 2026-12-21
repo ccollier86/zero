@@ -1,3 +1,4 @@
+import { zonedParts as calendarZonedParts, wallTimeCandidates as calendarWallTimeCandidates } from '../../../time/zone';
 /** Pure display adapter for authoritative timed core records. Never interprets the browser's timezone as scheduling authority. */
 import type { CalendarAppointmentView, CalendarBlockView, CalendarCommandReceipt, CalendarRangeQuery, CalendarResourceView, CalendarLocationSnapshot, CalendarVisitMode,
   CalendarAppointmentTypeSnapshot, CalendarParticipantReference } from '../../../calendar/contracts';
@@ -50,25 +51,7 @@ export function calendarWorkspaceQueries(days: readonly string[], resourceIds: r
 export function calendarUiResource(resource: CalendarResourceView): CalendarResource {
   return { id: resource.id, name: resource.label, color: 'blue', initials: resource.label.split(/\s+/).filter(Boolean).slice(0, 2).map(word => [...word][0]).join('').toLocaleUpperCase() };
 }
-export function calendarZonedParts(instant: string | number, timeZone: string): { date: string; minute: number; second: number; offset: number } {
-  const epoch = typeof instant === 'number' ? instant : Date.parse(instant);
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone, calendar: 'gregory', era: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(epoch);
-  const value = (kind: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === kind)!.value;
-  const year = value('era') === 'BC' ? 1 - Number(value('year')) : Number(value('year'));
-  const yearLabel = year < 0 ? '-' + String(-year).padStart(6, '0') : year > 9999 ? '+' + String(year).padStart(6, '0') : String(year).padStart(4, '0');
-  const date = `${yearLabel}-${value('month')}-${value('day')}`, minute = Number(value('hour')) * 60 + Number(value('minute')), second = Number(value('second'));
-  const wall = Date.parse(`${date}T${value('hour')}:${value('minute')}:${value('second')}.000Z`);
-  return { date, minute, second, offset: wall - Math.floor(epoch / 1000) * 1000 };
-}
-/** All matching instants, not an arbitrary fold preference. Gaps and ambiguous times require an explicit different choice in the core editor. */
-export function calendarWallTimeCandidates(date: string, minute: number, timeZone: string): readonly string[] {
-  if (!isDay(date) || !Number.isInteger(minute) || minute < 0 || minute >= 1440) return [];
-  const wall = Date.parse(`${date}T${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}:00.000Z`), offsets = new Set<number>();
-  for (let hours = -36; hours <= 36; hours += 6) offsets.add(calendarZonedParts(wall + hours * 3600_000, timeZone).offset);
-  return [...offsets].map(offset => wall - offset).filter(epoch => {
-    const p = calendarZonedParts(epoch, timeZone); return p.date === date && p.minute === minute && p.second === 0;
-  }).sort((a, b) => a - b).map(epoch => new Date(epoch).toISOString());
-}
+export { calendarZonedParts, calendarWallTimeCandidates };
 export function calendarCoreDraftInterval(draft: CalendarCoreDraft, timeZone: string): { startAt: string; endAt: string } | { error: string } {
   if (!draft.title.trim() || draft.title.length > 512 || /[\u0000-\u001f\u007f]/.test(draft.title)) return { error: 'Enter a valid core appointment title.' };
   if (!isDay(draft.date) || !Number.isInteger(draft.start) || !Number.isInteger(draft.end) || draft.start >= draft.end) return { error: 'Choose a valid date and an end time after the start.' };

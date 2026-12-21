@@ -1,6 +1,7 @@
 'use client';
 
 /** Reusable column settings over a caller-owned draft; local validation precedes optional acceptance. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import type { DataStudioColumn } from '../../data-studio/data-studio-contracts';
 import { DATA_STUDIO_MAX_COLUMN_DESCRIPTION_LENGTH } from '../../data-studio/data-studio-contracts';
@@ -39,6 +40,7 @@ export function DataStudioColumnEditor({
   column, onChange, onApply, onCancel, disabled = false, keyEditable = true,
   autoFocus = true, applyLabel = 'Apply changes', className,
 }: DataStudioColumnEditorProps) {
+  const viewerTimeZone = useUserTimeZone();
   const id = React.useId();
   const labelRef = React.useRef<HTMLInputElement>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -64,7 +66,7 @@ export function DataStudioColumnEditor({
       setError('Confirm the field key change before applying it.'); return;
     }
     let normalized: DataStudioColumn;
-    try { normalized = buildDataStudioSchema([column]).columns[0]!; }
+    try { normalized = buildDataStudioSchema([column], viewerTimeZone).columns[0]!; }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Review the field settings.'); return; }
     inFlight.current = true; setPending(true);
     const identity = column.columnId;

@@ -15,9 +15,9 @@ export interface LoggingTableSource extends DataTableServerSource<LoggingTableRo
   watchStatus(listener: (status: Status) => void): () => void;
 }
 const identity = (stored: StoredLoggingEvent) => stored.activity ? JSON.stringify(['activity', stored.activity.id]) : JSON.stringify([stored.event.sourceId, stored.event.id]);
-export function loggingTableRow(stored: StoredLoggingEvent, people: readonly LoggingPerson[] = []): LoggingTableRow {
+export function loggingTableRow(stored: StoredLoggingEvent, people: readonly LoggingPerson[] = [], viewerTimeZone?: string): LoggingTableRow {
   const e = stored.event;
-  return { id: identity(stored), time: new Date(e.occurredAt).toLocaleString(), actor: e.actor.id ?? e.actor.kind,
+  return { id: identity(stored), time: new Date(e.occurredAt).toLocaleString(undefined, { timeZone: viewerTimeZone }), actor: e.actor.id ?? e.actor.kind,
     action: stored.activity?.action ?? e.action, target: e.target ? `${e.target.type} · ${e.target.id}` : '—', outcome: stored.activity?.outcome ?? e.outcome, evidence: e.evidence, stored,
     person: e.actor.kind === 'user' ? people.find(person => person.id === e.actor.id) ?? null : null,
     initiator: e.actor.initiatorId ? people.find(person => person.id === e.actor.initiatorId) ?? null : null };
@@ -25,7 +25,7 @@ export function loggingTableRow(stored: StoredLoggingEvent, people: readonly Log
 
 /** One scoped connection; actual INSERTs drive DataTable's existing motion, membership and incoming-record handling. */
 export function createLoggingTableSource(client: Pick<LoggingClient, 'page'> & Partial<Pick<LoggingClient, 'watch'>>,
-  stream: LoggingStream, criteria: LoggingQuery = {}, options: { platform?: boolean } = {}): LoggingTableSource {
+  stream: LoggingStream, criteria: LoggingQuery = {}, options: { platform?: boolean } = {}, viewerTimeZone?: string): LoggingTableSource {
   const filters = structuredClone(criteria);
   const listeners = new Set<(change: DataTableServerChange) => void>(), observers = new Set<(status: Status) => void>();
   let baseline: Promise<number> | null = null, cursor: number | undefined, status: Status = 'connecting';
@@ -107,7 +107,7 @@ export function createLoggingTableSource(client: Pick<LoggingClient, 'page'> & P
         // so new head inserts cannot turn a page transition into a new initial load.
         const page = await client.page(stream, { ...filters,
           ...(before === undefined ? {} : { beforeOrdinal: Math.min(before, filters.beforeOrdinal ?? before) }), limit: query.pagination.pageSize }, { signal });
-        return { rows: page.events.map(event => loggingTableRow(event, page.people)), page: { mode: 'cursor', hasMore: page.hasMore,
+        return { rows: page.events.map(event => loggingTableRow(event, page.people, viewerTimeZone)), page: { mode: 'cursor', hasMore: page.hasMore,
           ...(page.total === undefined ? {} : { total: page.total }), nextCursor: page.nextBeforeOrdinal === null ? null : String(page.nextBeforeOrdinal) } };
       },
       async confirmInsertedRows(query, rowIds, { signal }) {

@@ -1,6 +1,7 @@
 'use client';
 
 /** Payload-safe presentation only. The workspace owns reads, confirmations and mutations. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import { useId, type ReactNode } from 'react';
 import type { JobActionUnavailableReason, JobOccurrenceView, JobScheduleDetail, JobScheduleSummary } from '../../jobs/contracts';
 import { Badge } from '../ui/badge';
@@ -99,11 +100,12 @@ function OccurrenceReference({ item, renderRun }: { item: JobOccurrenceView; ren
 }
 
 function OccurrenceSummary({ item, renderRun }: { item: JobOccurrenceView | null; renderRun?: (id: string) => ReactNode }) {
+  const viewerTimeZone = useUserTimeZone();
   if (!item) return <span className="text-muted-foreground">None recorded</span>;
   return (
     <div className="space-y-1">
       <OccurrenceStatus item={item} />
-      <p className="text-muted-foreground">{formatJobTimestamp(item.scheduledAt)} · Generation {item.generation}</p>
+      <p className="text-muted-foreground">{formatJobTimestamp(item.scheduledAt, viewerTimeZone)} · Generation {item.generation}</p>
       <OccurrenceReference item={item} renderRun={renderRun} />
     </div>
   );
@@ -120,6 +122,7 @@ export interface JobsScheduleDetailsProps {
 }
 
 export function JobsScheduleDetails({ detail, definitionLabel, renderOwner, renderRun, onAction, disabled = false, onEdit }: JobsScheduleDetailsProps) {
+  const viewerTimeZone = useUserTimeZone();
   const reasonId = useId();
   const timing = detail.timing;
   const timezone = timing.kind === 'cron' ? timing.timezone : 'UTC';
@@ -147,7 +150,7 @@ export function JobsScheduleDetails({ detail, definitionLabel, renderOwner, rend
         <DetailRow label="Owner">{renderOwner ? renderOwner(detail.ownerId) : detail.ownerId}</DetailRow>
         <DetailRow label="Run as">{detail.runAs === 'actor' ? 'Schedule owner (actor)' : 'Service identity'}</DetailRow>
         <DetailRow label="Timing">
-          {timing.kind === 'once' ? <>Once · {formatJobTimestamp(Date.parse(timing.at))}</> : <>Cron · <code className="break-all font-mono">{timing.pattern}</code></>}
+          {timing.kind === 'once' ? <>Once · {formatJobTimestamp(Date.parse(timing.at), viewerTimeZone)}</> : <>Cron · <code className="break-all font-mono">{timing.pattern}</code></>}
         </DetailRow>
         <DetailRow label="Time zone">{timezone}</DetailRow>
         <DetailRow label="Next due">{detail.nextDueAt === null ? 'No next due time' : formatJobTimestamp(detail.nextDueAt, timezone)}</DetailRow>
@@ -172,7 +175,7 @@ export function JobsScheduleDetails({ detail, definitionLabel, renderOwner, rend
           <p className="mt-1 text-muted-foreground">One representative of claimed or accepted work, not an active-work count. It may belong to an earlier generation.</p>
         </DetailRow>
         <DetailRow label="Revision / generation">{detail.revision} / {detail.generation}</DetailRow>
-        <DetailRow label="Updated">{formatJobTimestamp(detail.updatedAt)}</DetailRow>
+        <DetailRow label="Updated">{formatJobTimestamp(detail.updatedAt, viewerTimeZone)}</DetailRow>
       </dl>
 
       <section aria-label="Schedule actions" className="space-y-2 border-t border-border pt-3">
@@ -219,6 +222,7 @@ export interface JobsOccurrenceListProps {
 }
 
 export function JobsOccurrenceList({ items, total, offset, limit, onOffset, renderRun }: JobsOccurrenceListProps) {
+  const viewerTimeZone = useUserTimeZone();
   const hasPrevious = offset > 0;
   const hasNext = offset + limit < total;
   return (
@@ -236,11 +240,11 @@ export function JobsOccurrenceList({ items, total, offset, limit, onOffset, rend
                 <OccurrenceStatus item={item} />
                 <span className="text-xs text-muted-foreground">Generation {item.generation}</span>
               </div>
-              <p className="text-xs">Due {formatJobTimestamp(item.scheduledAt)}</p>
+              <p className="text-xs">Due {formatJobTimestamp(item.scheduledAt, viewerTimeZone)}</p>
               <p className="break-all text-xs text-muted-foreground">{item.id}</p>
               <div className="text-xs"><span className="text-muted-foreground">Workflow: </span><OccurrenceReference item={item} renderRun={renderRun} /></div>
               {item.errorCode && <p className="text-xs text-muted-foreground">{blockedReasons[item.errorCode] ?? 'This occurrence requires review. No additional safe detail is available.'}</p>}
-              <p className="text-xs text-muted-foreground">Updated {formatJobTimestamp(item.updatedAt)}</p>
+              <p className="text-xs text-muted-foreground">Updated {formatJobTimestamp(item.updatedAt, viewerTimeZone)}</p>
             </li>
           ))}
         </ol>

@@ -49,9 +49,10 @@ export function parseSoundPreferences(value: unknown): NotificationSoundPreferen
 }
 
 /** Local wall time. An overnight range crosses midnight and ends on the first non-quiet minute. */
-export function isQuietHour(hours: NotificationSoundPreferences['quietHours'], date: Date): boolean {
+export function isQuietHour(hours: NotificationSoundPreferences['quietHours'], date: Date, timeZone?: string): boolean {
   if (!hours || hours.start === hours.end) return false;
-  const time = String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');
+  const time = timeZone ? new Intl.DateTimeFormat('en-GB', { timeZone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }).format(date)
+    : String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');
   return hours.start < hours.end ? time >= hours.start && time < hours.end : time >= hours.start || time < hours.end;
 }
 export function isMutedTarget(settings: NotificationSoundPreferences, conversationId?: string, senderId?: string | null) {

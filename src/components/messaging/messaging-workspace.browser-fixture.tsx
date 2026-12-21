@@ -75,7 +75,7 @@ async function mount() {
   const client = createClient({ url: location.origin, auth: true, presence: true, stateSync: query.has('sync'), autoConnect: false });
   await client.login(query.get('user') === 'peer' ? 'workspace-peer' : query.get('user') === 'other' ? 'workspace-other' : 'workspace-admin', 'Synthetic-workspace-password-123');
   client.connect();
-  createRoot(document.getElementById('root')!).render(<StrictMode><AppProvider url={location.origin} tables={{}} auth notificationSounds={query.has('sounds')}>
+  createRoot(document.getElementById('root')!).render(<StrictMode><AppProvider timeZone={query.get('zone') ?? undefined} url={location.origin} tables={{}} auth notificationSounds={query.has('sounds')}>
     <NotificationProvider>{query.has('sounds') && <SoundControls />}
       {query.has('preferences') ? <Preferences />
         : <FixtureWorkspace query={query} />}<Toaster /></NotificationProvider>

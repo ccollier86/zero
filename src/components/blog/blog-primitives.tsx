@@ -1,5 +1,6 @@
 'use client';
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { Text, Heading, type HeadingElement } from '../typography';
@@ -27,7 +28,8 @@ export function Prose({ className, size = 'lg', ...props }: React.ComponentProps
   return <div {...props} className={cn('zero-blog-prose', className)} data-size={size} />;
 }
 export function BlogPostMeta({ post, showAuthor = true, showReadingTime = true }: { post: BlogPost; showAuthor?: boolean; showReadingTime?: boolean }) {
-  const { locale } = useBlogPresentation(), date = blogDate(post.publishedAt, locale);
+  const timeZone = useUserTimeZone();
+  const { locale } = useBlogPresentation(), date = blogDate(post.publishedAt, locale, timeZone);
   if (!(showAuthor && post.author) && !date && !(showReadingTime && post.readingTime)) return null;
   return <div className="zero-blog-meta">
     {showAuthor && post.author && <span className="zero-blog-byline"><AuthorAvatar author={post.author} size="xs" showTooltip /><span>{post.author.name}</span></span>}

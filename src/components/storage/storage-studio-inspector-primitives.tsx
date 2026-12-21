@@ -123,8 +123,8 @@ export function capitalizeStorageLabel(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-export function formatStorageInspectorDate(value: number): string {
-  return new Intl.DateTimeFormat(undefined, {
+export function formatStorageInspectorDate(value: number, viewerTimeZone?: string): string {
+  return new Intl.DateTimeFormat(undefined, { timeZone: viewerTimeZone,
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(new Date(value));

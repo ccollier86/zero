@@ -1,6 +1,7 @@
 'use client';
 
 /** Owns one visual/code schema draft; invalid buffers never become admitted schemas. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import { useCallback, useState } from 'react';
 import type { DataStudioSchema } from '../../data-studio/data-studio-contracts';
 import {
@@ -12,6 +13,8 @@ import { parseDataStudioSchemaCode, type DataStudioSchemaDraftError } from './da
 export type DataStudioSchemaEditorMode = 'visual' | 'json';
 
 export function useDataStudioSchemaDraft(initial: readonly DataStudioEditableColumn[]) {
+  const currentZone = useUserTimeZone();
+  const [viewerTimeZone] = useState(currentZone);
   const [columns, setColumns] = useState<DataStudioEditableColumn[]>(() => [...initial]);
   const [mode, setMode] = useState<DataStudioSchemaEditorMode>('visual');
   const [code, setCode] = useState('');
@@ -35,12 +38,12 @@ export function useDataStudioSchemaDraft(initial: readonly DataStudioEditableCol
       if (!result.ok) { setError(result.error); return null; }
       setError(null); return result.schema;
     }
-    try { const schema = buildDataStudioSchema(columns); setError(null); return schema; }
+    try { const schema = buildDataStudioSchema(columns, viewerTimeZone); setError(null); return schema; }
     catch (cause) {
       setError({ path: '$.columns', message: cause instanceof Error ? cause.message : 'Review the field settings.' });
       return null;
     }
-  }, [code, columns, mode]);
+  }, [code, columns, mode, viewerTimeZone]);
 
   const changeMode = useCallback((next: DataStudioSchemaEditorMode, candidate?: unknown) => {
     if (next === mode) return true;
@@ -48,12 +51,12 @@ export function useDataStudioSchemaDraft(initial: readonly DataStudioEditableCol
     if (!schema) return false;
     if (next === 'json') { setCode(JSON.stringify(schema, null, 2)); setJsonValue(schema); }
     else {
-      const converted = schema.columns.map(column => editableDataStudioColumn(column, persistedIds.has(column.columnId)));
+      const converted = schema.columns.map(column => editableDataStudioColumn(column, persistedIds.has(column.columnId), viewerTimeZone));
       setColumns(converted);
       if (!converted.some(column => column.columnId === selectedId)) selectColumn(converted[0]?.columnId ?? null);
     }
     setRawTextDraft(null); setJsonEditing(false); setMode(next); return true;
-  }, [mode, persistedIds, readSchema, selectedId]);
+  }, [mode, persistedIds, readSchema, selectedId, viewerTimeZone]);
 
   const changeCode = useCallback((text: string) => {
     setCode(text); setRawTextDraft(text);

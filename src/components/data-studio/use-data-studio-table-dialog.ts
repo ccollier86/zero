@@ -1,6 +1,7 @@
 'use client';
 
 /** One mounted editing session owns its opening revision, local draft and awaited save lifecycle. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { OBS_CODES } from '../../observability/codes';
 import { emitFrontendCode } from '../../frontend/client/observability';
@@ -14,7 +15,9 @@ import type { DataStudioTableDialogProps } from './data-studio-table-dialog.type
 import type { ModalCloseReason } from '../../modals/modal-system.types';
 
 export function useDataStudioTableDialog(props: DataStudioTableDialogProps) {
-  const [opening] = React.useState(() => ({ table: props.table, initial: dataStudioTableOpeningDraft(props.table, props.startWithNewColumn, props.maxColumns) }));
+  const currentZone = useUserTimeZone();
+  const [viewerTimeZone] = React.useState(currentZone);
+  const [opening] = React.useState(() => ({ table: props.table, initial: dataStudioTableOpeningDraft(props.table, props.startWithNewColumn, props.maxColumns, viewerTimeZone) }));
   const [name, setName] = React.useState(opening.initial.name), [key, setKey] = React.useState(opening.initial.key);
   const [description, setDescription] = React.useState(opening.initial.description);
   const schema = useDataStudioSchemaDraft(opening.initial.columns);
@@ -28,13 +31,13 @@ export function useDataStudioTableDialog(props: DataStudioTableDialogProps) {
   React.useEffect(() => {
     if (props.startWithNewColumn) schema.selectColumn(opening.initial.columns.at(-1)?.columnId ?? null);
   }, []);
-  const [initialSchema] = React.useState(() => opening.table?.schema ?? buildDataStudioSchema(opening.initial.columns));
+  const [initialSchema] = React.useState(() => opening.table?.schema ?? buildDataStudioSchema(opening.initial.columns, viewerTimeZone));
   let candidate: unknown;
   try {
     if (schema.mode === 'json') {
       const parsed = parseDataStudioSchemaCode(schema.code);
       candidate = parsed.ok ? parsed.schema : schema.code;
-    } else candidate = buildDataStudioSchema(schema.columns);
+    } else candidate = buildDataStudioSchema(schema.columns, viewerTimeZone);
   } catch { candidate = schema.columns; }
   const initialSignature = dataStudioDraftSignature(opening.initial.name, opening.initial.key, opening.initial.description, initialSchema);
   const dirty = schema.jsonEditing || dataStudioDraftSignature(name, key, description, candidate) !== initialSignature;

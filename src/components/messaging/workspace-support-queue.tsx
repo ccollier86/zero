@@ -1,4 +1,6 @@
 'use client';
+
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 /** Staff discovery is content-free. Only an explicit native claim admits a transcript. */
 import { useEffect, useRef, useState } from 'react';
 import { MessageCircle } from '../animate-ui/icons/message-circle';
@@ -17,6 +19,7 @@ interface View { page: MessagingPage<MessagingSupportQueueItem> | null; loading:
 const EMPTY: View = { page: null, loading: true, error: null };
 const FILTERS = [['triage', 'Waiting'], ['assistant', 'AI'], ['human', 'Assigned'], ['all', 'All']] as const;
 export function WorkspaceSupportQueue({ controller, state, onOpen }: { controller: MessagingWorkspaceController; state: MessagingWorkspaceState; onOpen(): void }) {
+  const timeZone = useUserTimeZone();
   const [filter, setFilter] = useState<Filter>('triage'), [cursors, setCursors] = useState<Array<string | undefined>>([undefined]), [index, setIndex] = useState(0), [retry, setRetry] = useState(0);
   const [owner, setOwner] = useState<{ controller: MessagingWorkspaceController; key: string; view: View } | null>(null);
   const [container, setContainer] = useState<HTMLUListElement | null>(null);
@@ -66,7 +69,7 @@ export function WorkspaceSupportQueue({ controller, state, onOpen }: { controlle
       <MenuActiveHighlight container={container} activeSelector="[aria-pressed=true]" hoverSelector="[data-support-request]" preserveSelectionFill={false} />
       {view.page?.items.map(item => <li key={item.id}><button type="button" data-support-request data-support-id={item.id} className="zero-messaging-conversation" disabled={locked}
         aria-label={`${item.owner === 'human' ? 'Take over' : 'Claim'} support request ${item.id.slice(-8)}`} onClick={event => { void claim(item, event.currentTarget); }}>
-        <MessageCircle aria-hidden="true" className="size-5" /><span className="zero-messaging-conversation-detail"><span className="zero-messaging-conversation-title"><b>Request {item.id.slice(-8)}</b><small>{new Date(item.createdAt).toISOString().slice(0, 10)}</small></span>
+        <MessageCircle aria-hidden="true" className="size-5" /><span className="zero-messaging-conversation-detail"><span className="zero-messaging-conversation-title"><b>Request {item.id.slice(-8)}</b><small>{new Date(item.createdAt).toLocaleDateString(undefined, { timeZone })}</small></span>
           <span className="zero-messaging-conversation-preview">{item.owner === 'triage' ? 'Waiting for a person' : item.owner === 'assistant' ? 'With the assistant' : 'Assigned to support'}</span>
           {item.inboxId && <small>{choices.find(choice => choice.id === item.inboxId)?.title ?? 'Routed inbox'}</small>}
           <span className="zero-messaging-conversation-bottom"><small>{item.owner === 'human' ? 'Take ownership' : 'Claim request'}</small></span></span>

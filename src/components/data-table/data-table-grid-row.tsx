@@ -1,6 +1,7 @@
 'use client';
 
 /** One React-owned native row, with acknowledged editors and non-interactive exiting presentation. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { flexRender, type Row as TableRow } from '@tanstack/react-table';
 import type { FieldMeta } from '../../schema/field-types';
@@ -26,6 +27,7 @@ export function DataTableGridRow<T extends Row>({ row, leaving, pending, fresh, 
   onCellSave, onCellAccepted, getNextEditableCell,
 }: DataTableGridProps<T> & { row: TableRow<T>; leaving: boolean; pending: boolean; fresh: boolean;
   rowRef: React.Ref<HTMLTableRowElement>; query: string; motionEnabled: boolean }) {
+  const viewerTimeZone = useUserTimeZone();
   const { editingCell, setEditingCell } = controls;
   return <tr ref={rowRef} data-slot="table-row" data-row-id={row.id} data-table-leaving={leaving ? '' : undefined}
     data-table-fresh={fresh && motionEnabled ? '' : undefined} inert={leaving || pending ? true : undefined}
@@ -48,8 +50,9 @@ export function DataTableGridRow<T extends Row>({ row, leaving, pending, fresh, 
       const plainText = !meta?.customCell && (typeof value === 'string' || value == null)
         && ['text', 'textarea', 'email', 'phone', 'url'].includes(meta?.fieldMeta?.type ?? 'text');
       const text = typeof value === 'string' ? value : '';
-      const content = plainText && typeof value === 'string' ? highlightDataTableText(text, query)
-        : plainText && meta?.isEditable ? formatEditableCellValue(value, meta.fieldMeta) : rendered;
+      const temporal = !meta?.customCell && ['date', 'datetime', 'dateRange'].includes(meta?.fieldMeta?.type ?? '');
+      const content = temporal ? formatEditableCellValue(value, meta?.fieldMeta, viewerTimeZone) : plainText && typeof value === 'string' ? highlightDataTableText(text, query)
+        : plainText && meta?.isEditable ? formatEditableCellValue(value, meta.fieldMeta, viewerTimeZone) : rendered;
       const display = plainText ? <DataTableAnimatedText value={text}
         enabled={motionEnabled && cellMotion === 'typewriter' && !leaving && !isEditing}>{content}</DataTableAnimatedText> : content;
       const editableDisplay = plainText && !isEditing ? display : undefined;

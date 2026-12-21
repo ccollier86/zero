@@ -1,5 +1,6 @@
 'use client';
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { Filter, Plus, Trash2 } from 'lucide-react';
 import type {
@@ -19,7 +20,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { DataStudioTemporalInput } from './data-studio-temporal-input';
 import { parseDataStudioTemporalDraft } from './data-studio-temporal-value';
-import { dataStudioValueDraft } from './data-studio-value';
+import { dataStudioValueDraft, parseDataStudioValueDraft } from './data-studio-value';
 import {
   Select,
   SelectContent,
@@ -56,6 +57,7 @@ export function DataStudioFilterControl({
   onChange,
   disabled = false,
 }: DataStudioFilterControlProps) {
+  const viewerTimeZone = useUserTimeZone();
   const [open, setOpen] = React.useState(false);
   const [drafts, setDrafts] = React.useState<readonly DataStudioRowFilter[]>(filters);
   const filterableColumns = React.useMemo(
@@ -67,7 +69,7 @@ export function DataStudioFilterControl({
     return (filter.value === null && isRangeOperator(filter.operator))
       || (typeof filter.value === 'number' && !Number.isFinite(filter.value))
       || ((column?.type === 'date' || column?.type === 'datetime') && filter.value !== null
-        && !validTemporalFilter(filter.value, column));
+        && !validTemporalFilter(filter.value, column, viewerTimeZone));
   });
   const filtersTooLarge = JSON.stringify(drafts).length > 8_192;
 
@@ -238,6 +240,7 @@ function FilterValueInput({
   onChange: (value: DataStudioRowFilterValue) => void;
   disabled: boolean;
 }) {
+  const viewerTimeZone = useUserTimeZone();
   if (column.type === 'boolean') {
     return (
       <Select value={String(value === true)} disabled={disabled} onValueChange={(next) => onChange(next === 'true')}>
@@ -252,19 +255,19 @@ function FilterValueInput({
     );
   }
   if (column.type === 'date' || column.type === 'datetime') {
-    return <DataStudioTemporalInput type={column.type} value={filterInputValue(value, column)}
+    return <DataStudioTemporalInput type={column.type} value={filterInputValue(value, column, viewerTimeZone)}
       aria-label={`${column.label} filter value`} size="sm" disabled={disabled}
-      onValueChange={(next) => onChange(filterValue(next, column))} />;
+      onValueChange={(next) => onChange(filterValue(next, column, viewerTimeZone))} />;
   }
   return (
     <Input
       type={column.type === 'number' ? 'number' : 'text'}
-      value={filterInputValue(value, column)}
+      value={filterInputValue(value, column, viewerTimeZone)}
       aria-label={`${column.label} filter value`}
       maxLength={4_096}
       disabled={disabled}
       className="h-8 min-w-0 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
-      onChange={(event) => onChange(filterValue(event.target.value, column))}
+      onChange={(event) => onChange(filterValue(event.target.value, column, viewerTimeZone))}
     />
   );
 }
@@ -302,27 +305,30 @@ function defaultValue(column: DataStudioColumn): DataStudioRowFilterValue {
 
 function filterInputValue(
   value: DataStudioRowFilterValue,
-  column: DataStudioColumn,
+  column: DataStudioColumn, viewerTimeZone?: string,
 ): string {
   if (value == null) return '';
   if (column.type !== 'datetime' || typeof value !== 'string' || value === '') return String(value);
   // Incomplete local text stays visible; valid stored timestamps are displayed
   // with the same seconds/milliseconds-preserving binding as records/defaults.
   if (!/Z$|[+-]\d{2}:\d{2}$/.test(value)) return value;
-  return dataStudioValueDraft(value, column);
+  return dataStudioValueDraft(value, column, viewerTimeZone);
 }
 
-function filterValue(value: string, column: DataStudioColumn): DataStudioRowFilterValue {
+function filterValue(value: string, column: DataStudioColumn, viewerTimeZone?: string): DataStudioRowFilterValue {
   if (column.type === 'number') return value === '' ? null : Number(value);
   if (column.type === 'datetime' && value !== '') {
-    try { return parseDataStudioTemporalDraft(value, 'datetime'); }
+    try { return parseDataStudioTemporalDraft(value, 'datetime', viewerTimeZone); }
     catch { return value; }
   }
   return value;
 }
 
-function validTemporalFilter(value: DataStudioRowFilterValue, column: DataStudioColumn): boolean {
+function validTemporalFilter(value: DataStudioRowFilterValue, column: DataStudioColumn, viewerTimeZone?: string): boolean {
   if (typeof value !== 'string' || value === '') return false;
-  try { parseDataStudioTemporalDraft(filterInputValue(value, column), column.type as 'date' | 'datetime'); return true; }
+  if (column.type === 'datetime' && /(?:Z|[+-]\d{2}:\d{2})$/.test(value)) {
+    try { parseDataStudioValueDraft(value, column, viewerTimeZone); return true; } catch { return false; }
+  }
+  try { parseDataStudioTemporalDraft(filterInputValue(value, column, viewerTimeZone), column.type as 'date' | 'datetime', viewerTimeZone); return true; }
   catch { return false; }
 }

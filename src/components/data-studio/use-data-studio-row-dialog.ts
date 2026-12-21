@@ -7,6 +7,7 @@
  * lifecycle. Application callbacks own persistence/idempotency; this hook fences
  * stale UI completions and never emits submitted values or callback exceptions.
  */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { reportDataStudioFrontendFailure } from '../../frontend/client/data-studio-observability';
 import type { DataStudioRowDialogProps } from './data-studio-row-dialog.types';
@@ -19,7 +20,8 @@ type CloseConfirmation = 'discard' | 'reload' | null;
 
 /** One mounted table/scope lifetime; schema changes require an explicit reload, not silent remapping. */
 export function useDataStudioRowDialog(props: DataStudioRowDialogProps & { isOwnerCurrent(): boolean }) {
-  const [opening, setOpening] = React.useState(() => createDataStudioRowOpening(props.table!));
+  const viewerTimeZone = useUserTimeZone();
+  const [opening, setOpening] = React.useState(() => createDataStudioRowOpening(props.table!, viewerTimeZone));
   const openingRef = React.useRef(opening); openingRef.current = opening;
   const [draft, setDraft] = React.useState<DataStudioRowDraft>(opening.initial);
   const draftRef = React.useRef(draft); draftRef.current = draft;
@@ -67,7 +69,7 @@ export function useDataStudioRowDialog(props: DataStudioRowDialogProps & { isOwn
   };
   const reload = () => {
     if (!ownsSession() || current.current.busy || inFlight.current || !current.current.table || uncertainRef.current) return;
-    const next = createDataStudioRowOpening(current.current.table);
+    const next = createDataStudioRowOpening(current.current.table, viewerTimeZone);
     openingRef.current = next; draftRef.current = next.initial;
     setOpening(next); setDraft(next.initial); setFieldErrors({}); setError(null); setConfirmation(null);
     requestAnimationFrame(() => { if (ownsSession()) focusField(); });

@@ -19,6 +19,8 @@ import {
   FormDescription,
   FormMessage,
 } from '#zero/components/ui/form-field';
+import { InstantDateField } from '../controls/date-time/instant-date-field';
+import { formatDatePickerCalendarValue, parseDatePickerCalendarValue } from '../controls/date-time/date-picker-value';
 import { DatePicker } from '#zero/components/ui/date-picker';
 import { DateRangePicker } from '#zero/components/ui/date-range-picker';
 import { TagInput } from '#zero/components/ui/tag-input';
@@ -235,33 +237,27 @@ function renderInput(
     case 'date':
       return (
         <DatePicker
-          value={value ? new Date(value as string) : undefined}
-          onChange={(date) => onChange(date ? date.toISOString().split('T')[0] : '')}
+          value={typeof value === 'string' ? parseDatePickerCalendarValue(value) : undefined}
+          onChange={(date) => onChange(date ? formatDatePickerCalendarValue(date) : '')}
           placeholder={meta.placeholder}
         />
       );
 
     case 'datetime':
-      return (
-        <DatePicker
-          value={value ? new Date(value as string) : undefined}
-          onChange={(date) => onChange(date ? date.toISOString() : '')}
-          placeholder={meta.placeholder}
-        />
-      );
+      return <InstantDateField value={value} onChange={onChange} placeholder={meta.placeholder} />;
 
     case 'dateRange': {
       const rangeVal = Array.isArray(value) ? value as string[] : ['', ''];
       const range: DateRange | undefined =
         rangeVal[0] && rangeVal[1]
-          ? { from: new Date(rangeVal[0]), to: new Date(rangeVal[1]) }
+          ? { from: parseDatePickerCalendarValue(rangeVal[0]), to: parseDatePickerCalendarValue(rangeVal[1]) }
           : undefined;
       return (
         <DateRangePicker
           value={range}
           onChange={(r) => {
             if (r?.from && r?.to) {
-              onChange([r.from.toISOString().split('T')[0], r.to.toISOString().split('T')[0]]);
+              onChange([formatDatePickerCalendarValue(r.from), formatDatePickerCalendarValue(r.to)]);
             } else {
               onChange(['', '']);
             }

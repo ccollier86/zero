@@ -1,5 +1,6 @@
 'use client';
 
+import { useUserTimeZone } from '../../../frontend/client/user-time-zone';
 import type { UserManagementUser } from './user-management-types';
 
 export function UserManagementAccountOverview({
@@ -9,6 +10,7 @@ export function UserManagementAccountOverview({
   user: UserManagementUser;
   roleLabel?: string;
 }) {
+  const viewerTimeZone = useUserTimeZone();
   return (
     <section aria-labelledby={`account-overview-${user.userId}`}>
       <h3 id={`account-overview-${user.userId}`} className="text-sm font-semibold">
@@ -21,12 +23,12 @@ export function UserManagementAccountOverview({
         <AccountValue label="Last name" value={user.lastName || 'Not set'} />
         <AccountValue label="Global identity role" value={roleLabel ?? user.role} />
         <AccountValue label="Status" value={user.status} />
-        <AccountValue label="Created" value={formatAccountTimestamp(user.createdAt)} />
+        <AccountValue label="Created" value={formatAccountTimestamp(user.createdAt, viewerTimeZone)} />
         <AccountValue
           label="Last updated"
           value={user.updatedAt === null
             ? 'Not recorded'
-            : formatAccountTimestamp(user.updatedAt)}
+            : formatAccountTimestamp(user.updatedAt, viewerTimeZone)}
         />
         <AccountValue label="Account ID" value={user.userId} mono />
       </dl>
@@ -53,7 +55,7 @@ function AccountValue({
   );
 }
 
-function formatAccountTimestamp(timestamp: number): string {
+function formatAccountTimestamp(timestamp: number, viewerTimeZone?: string): string {
   if (!Number.isFinite(timestamp)) return 'Unknown';
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return 'Unknown';
@@ -61,6 +63,6 @@ function formatAccountTimestamp(timestamp: number): string {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
-    timeZone: 'UTC',
+    timeZone: viewerTimeZone ?? 'UTC',
   }).format(date);
 }

@@ -23,6 +23,10 @@ reviewed_against:
 
 [Guides index](./index.md) · [Documentation index](../index.md)
 
+## 2.20.2 viewer time zones
+
+No new migration, backfill or required app setting. The normal updater installs the package. Rebuild clients and review app-owned copies of native components. See [viewer time zones and compatibility](../frontend/runtime/time-zone.md).
+
 An installed package update and an application migration are different
 operations. The normal updater does not rewrite app source, move data, change
 secrets or migrate tenants.

@@ -1,5 +1,6 @@
 'use client';
 /** Self-wired, scope-masked investigation organism composed from Zero DataTable, Select, ScrollArea and managed dialogs. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { SearchX } from 'lucide-react';
 import { Activity } from '../animate-ui/icons/activity';
@@ -35,6 +36,7 @@ export function LoggingWorkspace(props: LoggingWorkspaceProps) {
   return hosted ? <Workspace {...props} /> : <ModalManager><Workspace {...props} /></ModalManager>;
 }
 function Workspace({ className, defaultStream = 'audit', initialQuery = {}, allowExport = true, scope = 'current', presentation, resolveRecordLink }: LoggingWorkspaceProps) {
+  const viewerTimeZone = useUserTimeZone();
   const client = useClientMaybe(), boundary = useAuthorizationScopeBoundary(client);
   const [stream, setStream] = React.useState(defaultStream), [query, setQuery] = React.useState(initialQuery), [revision, setRevision] = React.useState(0);
   const [directory, setDirectory] = React.useState<{ key: string; tables: readonly LoggingTableChoice[]; error: boolean } | null>(null);
@@ -60,7 +62,7 @@ function Workspace({ className, defaultStream = 'audit', initialQuery = {}, allo
   React.useEffect(() => () => { lifetime.current++; }, []);
   const busy = busyKey === key;
   const effectiveQuery: LoggingQuery = { ...query, projection: query.projection ?? (stream === 'audit' ? 'activities' : 'events') };
-  const source = React.useMemo(() => client ? createLoggingTableSource({ page: scope === 'platform' ? client.logging.platformPage : client.logging.page, watch: client.logging.watch }, stream, effectiveQuery, { platform: scope === 'platform' }) : null, [client, key]);
+  const source = React.useMemo(() => client ? createLoggingTableSource({ page: scope === 'platform' ? client.logging.platformPage : client.logging.page, watch: client.logging.watch }, stream, effectiveQuery, { platform: scope === 'platform' }, viewerTimeZone) : null, [client, key, viewerTimeZone]);
   React.useEffect(() => {
     if (!source || !boundary.ready || !boundary.stable) return;
     return source.watchStatus(status => {
@@ -120,7 +122,7 @@ function Workspace({ className, defaultStream = 'audit', initialQuery = {}, allo
   const filterTarget = React.useCallback((target: { type: string; id: string }) => {
     setQuery(query => ({ ...query, targetType: target.type, targetId: target.id })); setRevision(n => n + 1);
   }, []);
-  const columns = React.useMemo(() => loggingColumns(inspect, { tables, presentation, onUser: filterUser, onTarget: filterTarget }), [inspect, tables, presentation, filterUser, filterTarget]);
+  const columns = React.useMemo(() => loggingColumns(inspect, { tables, presentation, onUser: filterUser, onTarget: filterTarget }, viewerTimeZone), [inspect, tables, presentation, filterUser, filterTarget, viewerTimeZone]);
   if (!client || !source || !boundary.ready || !boundary.stable) return <section role="status" className="p-4 text-sm text-muted-foreground">Logging requires a ready authenticated AppProvider.</section>;
   const status = connection?.key === key ? connection.status : 'connecting';
   return <section data-slot="logging-workspace" className={cn('min-w-0 space-y-4', className)} aria-label="Logging investigation">

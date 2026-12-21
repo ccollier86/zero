@@ -1,5 +1,6 @@
 'use client';
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import type {
   AuthApiKeyIssueInput,
@@ -114,6 +115,7 @@ export function ApiKeyList({
     trigger: HTMLButtonElement,
   ): void;
 }) {
+  const viewerTimeZone = useUserTimeZone();
   return (
     <div className="divide-y divide-border/70 rounded-md border border-border/80">
       {apiKeys.map((apiKey) => {
@@ -166,13 +168,13 @@ export function ApiKeyList({
               </div>
             </div>
             <dl className="grid gap-x-4 gap-y-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
-              <ApiKeyDetail label="Created" value={formatApiKeyTimestamp(apiKey.createdAt)} />
-              <ApiKeyDetail label="Expires" value={formatApiKeyTimestamp(apiKey.expiresAt)} />
+              <ApiKeyDetail label="Created" value={formatApiKeyTimestamp(apiKey.createdAt, viewerTimeZone)} />
+              <ApiKeyDetail label="Expires" value={formatApiKeyTimestamp(apiKey.expiresAt, viewerTimeZone)} />
               <ApiKeyDetail
                 label="Last used"
                 value={apiKey.lastUsedAt === null
                   ? 'Never'
-                  : formatApiKeyTimestamp(apiKey.lastUsedAt)}
+                  : formatApiKeyTimestamp(apiKey.lastUsedAt, viewerTimeZone)}
               />
               <ApiKeyDetail label="User" value={apiKey.userId} code />
               {apiKey.tenantId && (
@@ -188,7 +190,7 @@ export function ApiKeyList({
               {apiKey.revokedAt !== null && (
                 <ApiKeyDetail
                   label="Revoked"
-                  value={formatApiKeyTimestamp(apiKey.revokedAt)}
+                  value={formatApiKeyTimestamp(apiKey.revokedAt, viewerTimeZone)}
                 />
               )}
             </dl>
@@ -281,12 +283,12 @@ function ApiKeyDetail({
   );
 }
 
-export function formatApiKeyTimestamp(timestamp: number): string {
+export function formatApiKeyTimestamp(timestamp: number, viewerTimeZone?: string): string {
   return new Intl.DateTimeFormat('en-US', {
     dateStyle: 'medium',
     timeStyle: 'short',
-    timeZone: 'UTC',
-  }).format(new Date(timestamp)) + ' UTC';
+    timeZone: viewerTimeZone ?? 'UTC',
+  }).format(new Date(timestamp)) + ' ' + (viewerTimeZone ?? 'UTC');
 }
 
 function capitalize(value: string): string {

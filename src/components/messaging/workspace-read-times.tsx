@@ -1,5 +1,6 @@
 'use client';
 /** Consent and acknowledged times are read on demand and scoped to the open direct conversation. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { MessagingReadSharing } from '../../messaging/contracts';
 import { Clock } from '../animate-ui/icons/clock';
@@ -66,6 +67,7 @@ export function WorkspaceReadSharing(scope: Scope) {
 
 /** Fetch only for an open, own-message detail. Never derive a time from delivery or an unread count. */
 export function MessageReadTime({ messageId, ...scope }: Scope & { messageId: string }) {
+  const timeZone = useUserTimeZone();
   const { controller, conversationId, revision } = scope;
   const [readAt, setReadAt] = useState<number | null>(null);
   useEffect(() => {
@@ -95,6 +97,6 @@ export function MessageReadTime({ messageId, ...scope }: Scope & { messageId: st
   if (readAt === null || !current(scope)) return null;
   const date = new Date(readAt);
   return Number.isFinite(date.getTime()) ? <div data-read-time="">Read <time dateTime={date.toISOString()}>
-    {new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'long' }).format(date)}
+    {new Intl.DateTimeFormat(undefined, { timeZone, dateStyle: 'full', timeStyle: 'long' }).format(date)}
   </time></div> : null;
 }

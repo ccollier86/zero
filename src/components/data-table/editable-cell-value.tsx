@@ -4,7 +4,7 @@ import { Badge } from '#zero/components/ui/badge';
 
 export function formatEditableCellValue(
   value: unknown,
-  meta?: FieldMeta,
+  meta?: FieldMeta, viewerTimeZone?: string,
 ): React.ReactNode {
   if (value == null || value === '') return '\u00A0';
   if (meta?.type === 'boolean') return value ? '\u2713' : '\u2717';
@@ -22,14 +22,14 @@ export function formatEditableCellValue(
   }
 
   if (meta?.type === 'date' && typeof value === 'string') {
-    return formatDate(value, false);
+    return formatDate(value, false, viewerTimeZone);
   }
   if (meta?.type === 'datetime' && typeof value === 'string') {
-    return formatDate(value, true);
+    return formatDate(value, true, viewerTimeZone);
   }
   if (meta?.type === 'dateRange' && Array.isArray(value)) {
     const [from, to] = value as string[];
-    return from && to ? `${formatDate(from, false)} – ${formatDate(to, false)}` : '\u00A0';
+    return from && to ? `${formatDate(from, false, viewerTimeZone)} – ${formatDate(to, false, viewerTimeZone)}` : '\u00A0';
   }
 
   if (meta?.type === 'tags' && Array.isArray(value)) {
@@ -54,10 +54,11 @@ export function formatEditableCellValue(
   return String(value);
 }
 
-function formatDate(value: string, includeTime: boolean): string {
+function formatDate(value: string, includeTime: boolean, viewerTimeZone?: string): string {
   try {
     const date = new Date(value);
-    return includeTime ? date.toLocaleString() : date.toLocaleDateString();
+    if (!includeTime && /^\d{4}-\d{2}-\d{2}$/.test(value)) return date.toLocaleDateString(undefined, { timeZone: 'UTC' });
+    return includeTime ? date.toLocaleString(undefined, { timeZone: viewerTimeZone }) : date.toLocaleDateString(undefined, { timeZone: viewerTimeZone });
   } catch {
     return value;
   }

@@ -1,3 +1,4 @@
+import { wallTimeDraft } from '../../time/zone';
 import type {
   DataStudioColumn,
   DataStudioTable,
@@ -12,10 +13,13 @@ const STRICT_ZONED_DATETIME = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5
 /** Format a typed cell without collapsing null into a misleading string. */
 export function formatDataStudioValue(
   value: DataStudioValue | undefined,
-  column?: Pick<DataStudioColumn, 'type'>,
+  column?: Pick<DataStudioColumn, 'type'>, timeZone?: string,
 ): string {
   if (value === undefined) return '';
   if (value === null) return 'null';
+  if (column?.type === 'datetime' && timeZone && typeof value === 'string' && Number.isFinite(Date.parse(value))) {
+    return new Intl.DateTimeFormat(undefined, { timeZone, dateStyle: 'medium', timeStyle: 'long' }).format(new Date(value));
+  }
   if (column?.type === 'boolean') return value === true ? 'True' : 'False';
   if (column?.type === 'json' || typeof value === 'object') {
     return JSON.stringify(value);
@@ -26,13 +30,14 @@ export function formatDataStudioValue(
 /** Format the value used by a local inline editor without dropping timestamp precision. */
 export function dataStudioValueDraft(
   value: DataStudioValue | undefined,
-  column: DataStudioColumn,
+  column: DataStudioColumn, viewerTimeZone?: string,
 ): string {
   if (value == null) return '';
   if (column.type === 'json') return JSON.stringify(value);
   if (column.type === 'datetime' && typeof value === 'string') {
     const parsed = new Date(value);
     if (!Number.isNaN(parsed.getTime())) {
+      if (viewerTimeZone) return wallTimeDraft(parsed.getTime(), viewerTimeZone);
       const local = new Date(parsed.getTime() - (parsed.getTimezoneOffset() * 60_000));
       // Data Studio canonicalizes datetimes to millisecond precision. Keep
       // that precision visible so an intentional minute/hour edit does not
@@ -46,7 +51,7 @@ export function dataStudioValueDraft(
 /** Parse one editor draft into the exact JSON-safe domain value. */
 export function parseDataStudioValueDraft(
   draft: string,
-  column: DataStudioColumn,
+  column: DataStudioColumn, viewerTimeZone?: string,
 ): DataStudioValue {
   switch (column.type) {
     case 'text':
@@ -67,7 +72,7 @@ export function parseDataStudioValueDraft(
         if (!column.required) return null;
         throw new Error(`${column.label} requires a date.`);
       }
-      try { return parseDataStudioTemporalDraft(draft, 'date'); }
+      try { return parseDataStudioTemporalDraft(draft, 'date', viewerTimeZone); }
       catch { throw new Error(`${column.label} requires a valid date.`); }
     case 'datetime': {
       if (!draft && !column.required) return null;
@@ -79,7 +84,7 @@ export function parseDataStudioValueDraft(
           if (!STRICT_ZONED_DATETIME.test(draft)) throw new TypeError('Invalid timestamp.');
           return normalizeDataStudioValueForColumn(column, draft);
         }
-        return parseDataStudioTemporalDraft(draft, 'datetime');
+        return parseDataStudioTemporalDraft(draft, 'datetime', viewerTimeZone);
       }
       catch { throw new Error(`${column.label} requires a valid local date and time.`); }
     }

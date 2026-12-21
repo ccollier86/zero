@@ -8,6 +8,7 @@
  * are owned by the parent file browser and storage hooks.
  */
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { Copy, File, Pencil } from 'lucide-react';
 import { AnimateIcon } from '../animate-ui/icons/icon';
@@ -44,6 +45,7 @@ export function StorageFileDetailPanel({
   onToggleVisibility,
   onDelete,
 }: StorageFileDetailPanelProps) {
+  const viewerTimeZone = useUserTimeZone();
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
@@ -56,8 +58,8 @@ export function StorageFileDetailPanel({
         <StorageDetailRow label="Size" value={formatStorageBytes(file.sizeBytes)} />
         <StorageDetailRow label="Type" value={file.mimeType ?? (file.type === 'folder' ? 'Folder' : 'Unknown')} />
         <StorageDetailRow label="Checksum" value={file.checksum ? `${file.checksum.slice(0, 16)}...` : 'N/A'} />
-        <StorageDetailRow label="Created" value={new Date(file.createdAt).toLocaleString()} />
-        <StorageDetailRow label="Updated" value={new Date(file.updatedAt).toLocaleString()} />
+        <StorageDetailRow label="Created" value={new Date(file.createdAt).toLocaleString(undefined, { timeZone: viewerTimeZone })} />
+        <StorageDetailRow label="Updated" value={new Date(file.updatedAt).toLocaleString(undefined, { timeZone: viewerTimeZone })} />
         <StorageDetailRow
           label="Visibility"
           value={

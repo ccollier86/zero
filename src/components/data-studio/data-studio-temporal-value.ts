@@ -6,6 +6,7 @@
  * a UTC date-only string, and does not mutate records or choose default values.
  */
 
+import { parseWallTime } from '../../time/zone';
 import { parseDatePickerInput, parseDatePickerCalendarValue, formatDatePickerCalendarValue } from '../ui/date-picker-value';
 import { parseTimeValue } from '../ui/time-picker-value';
 
@@ -37,7 +38,8 @@ function fragments(value: string, type: DataStudioTemporalType): { date: string;
 }
 
 /** Validate a local draft and return the existing API's canonical date/UTC value. */
-export function parseDataStudioTemporalDraft(draft: string, type: DataStudioTemporalType): string {
+export function parseDataStudioTemporalDraft(draft: string, type: DataStudioTemporalType, viewerTimeZone?: string): string {
+  if (type === 'datetime' && viewerTimeZone) return parseWallTime(draft, viewerTimeZone);
   const parts = fragments(draft, type);
   const calendar = dataStudioCalendarDate(parts.date);
   if (!calendar) throw new TypeError('Choose a valid calendar date.');
@@ -59,11 +61,11 @@ export function parseDataStudioTemporalDraft(draft: string, type: DataStudioTemp
 }
 
 /** Read visible picker parts without mutating or canonicalizing the raw draft. */
-export function dataStudioTemporalParts(value: string, type: DataStudioTemporalType): DataStudioTemporalParts {
+export function dataStudioTemporalParts(value: string, type: DataStudioTemporalType, viewerTimeZone?: string): DataStudioTemporalParts {
   const parts = fragments(value, type);
   let valid = value === '';
   if (value !== '') {
-    try { parseDataStudioTemporalDraft(value, type); valid = true; } catch { /* Invalid drafts remain editable. */ }
+    try { parseDataStudioTemporalDraft(value, type, viewerTimeZone); valid = true; } catch { /* Invalid drafts remain editable. */ }
   }
   const minute = parts.time.slice(0, 5);
   return {
@@ -89,14 +91,14 @@ export function updateDataStudioTemporalDateText(value: string, text: string, ty
 }
 
 /** A minute/hour edit retains seconds exactly, even while that precision draft is invalid. */
-export function updateDataStudioTemporalTime(value: string, time: string): string {
+export function updateDataStudioTemporalTime(value: string, time: string, viewerTimeZone?: string): string {
   if (!parseTimeValue(time)) throw new TypeError('Choose a valid hour and minute.');
-  const parts = dataStudioTemporalParts(value, 'datetime');
+  const parts = dataStudioTemporalParts(value, 'datetime', viewerTimeZone);
   return `${parts.dateDraft}T${time}:${parts.seconds}`;
 }
 
 /** Retain partially entered seconds so validation can block, rather than erase, them. */
-export function updateDataStudioTemporalSeconds(value: string, seconds: string): string {
-  const parts = dataStudioTemporalParts(value, 'datetime');
+export function updateDataStudioTemporalSeconds(value: string, seconds: string, viewerTimeZone?: string): string {
+  const parts = dataStudioTemporalParts(value, 'datetime', viewerTimeZone);
   return `${parts.dateDraft}T${parts.time}:${seconds}`;
 }

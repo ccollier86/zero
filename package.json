@@ -1,6 +1,6 @@
 {
   "name": "@zero/framework",
-  "version": "2.20.1",
+  "version": "2.20.2",
   "description": "Bun/Elysia full-stack app framework with Guardian auth, ReactiveDB Fabric, Torrent workflow orchestration, reactive data, and reusable React UI.",
   "type": "module",
   "engines": {
@@ -311,6 +311,8 @@
       "types": "./src/components/logging/index.ts",
       "import": "./src/components/logging/index.ts"
     },
+    "./time-zone": "./src/time/zone.ts",
+    "./react/time-zone": "./src/frontend/client/user-time-zone.tsx",
     "./icons": {
       "types": "./src/frontend/icons.ts",
       "import": "./src/frontend/icons.ts"

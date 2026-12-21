@@ -13,6 +13,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '#zero/components/ui/select';
+import { InstantDateField } from '../controls/date-time/instant-date-field';
+import { formatDatePickerCalendarValue, parseDatePickerCalendarValue } from '../controls/date-time/date-picker-value';
 import { DatePicker } from '#zero/components/ui/date-picker';
 import { DateRangePicker } from '#zero/components/ui/date-range-picker';
 import { TagInput } from '#zero/components/ui/tag-input';
@@ -155,14 +157,17 @@ function EditorControl({
     );
   }
 
-  if (type === 'date' || type === 'datetime') {
+  if (type === 'datetime') {
+    return <InstantDateField value={draft} disabled={pending} onChange={next => { setDraft(next); void commit(next); }} />;
+  }
+  if (type === 'date') {
     return (
       <DatePicker
-        value={draft ? new Date(draft as string) : undefined}
+        value={typeof draft === 'string' ? parseDatePickerCalendarValue(draft) : undefined}
         disabled={pending}
         onChange={(date) => {
           const next = date
-            ? type === 'datetime' ? date.toISOString() : date.toISOString().split('T')[0]
+            ? formatDatePickerCalendarValue(date)
             : '';
           setDraft(next);
           void commit(next);
@@ -174,7 +179,7 @@ function EditorControl({
   if (type === 'dateRange') {
     const values = Array.isArray(draft) ? draft as string[] : ['', ''];
     const range: DateRange | undefined = values[0] && values[1]
-      ? { from: new Date(values[0]), to: new Date(values[1]) }
+      ? { from: parseDatePickerCalendarValue(values[0]), to: parseDatePickerCalendarValue(values[1]) }
       : undefined;
     return (
       <DateRangePicker
@@ -183,8 +188,8 @@ function EditorControl({
         onChange={(nextRange) => {
           if (nextRange?.from && nextRange.to) {
             const next = [
-              nextRange.from.toISOString().split('T')[0],
-              nextRange.to.toISOString().split('T')[0],
+              formatDatePickerCalendarValue(nextRange.from),
+              formatDatePickerCalendarValue(nextRange.to),
             ];
             setDraft(next);
             void commit(next);

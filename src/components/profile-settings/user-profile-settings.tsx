@@ -31,6 +31,8 @@ import { userProfilePolicyKey } from '../../frontend/client/user-profile-policy'
 import { userProfileError } from '../../frontend/client/user-profile-errors';
 
 export interface UserProfileSettingsProps {
+  /** Offered IANA choices. Existing saved values and application inheritance remain available. */
+  timeZoneOptions?: readonly string[];
   mode?: 'full' | 'compact' | 'read-only';
   /** Field mode adds explicit small check/cancel actions; blur never saves. */
   saveMode?: 'page' | 'field';
@@ -91,7 +93,7 @@ export function UserProfileIdentitySummary({ snapshot, roles = [], avatar }: {
 }
 
 function UserProfileSettingsEditor({ snapshot, profile, onReload, mode = 'full', saveMode = 'page',
-  saveBar, security = true, contacts = true, avatar = true, presence = true, sounds = true, additionalProperties = true, className, children,
+  timeZoneOptions, saveBar, security = true, contacts = true, avatar = true, presence = true, sounds = true, additionalProperties = true, className, children,
   policyPending = false, policyError = false, onRetryPolicy }: UserProfileSettingsProps & {
   snapshot: UserProfileSnapshot; profile: UseUserProfileResult; onReload(): Promise<void>;
   policyPending?: boolean;
@@ -192,7 +194,7 @@ function UserProfileSettingsEditor({ snapshot, profile, onReload, mode = 'full',
         {(form.hasConflict || fieldError || profile.error) && <Button type="button" variant="ghost" size="sm"
           onClick={() => { void save.requestLeave(onReload); }}><RefreshCw />Review latest profile</Button>}
       </section>
-      <UserRegionalSettings form={form} capabilities={snapshot.capabilities} readOnly={readOnly}
+      <UserRegionalSettings timeZoneOptions={timeZoneOptions} form={form} capabilities={snapshot.capabilities} readOnly={readOnly}
         pending={!readOnly && (profile.isSaving || Boolean(savingField))} />
     </form>
     {contacts && <UserContactSettings readOnly={readOnly} className="profile-settings__section" />}

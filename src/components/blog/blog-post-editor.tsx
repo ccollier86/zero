@@ -1,6 +1,7 @@
 'use client';
 
 /** Acknowledged native publishing workspace for one article. Reuses Zero save/leave guards, media, rich blocks and owned dialogs. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { History } from 'lucide-react';
 import { Save } from '../animate-ui/icons/save';
@@ -121,6 +122,7 @@ function PrivatePreview({ content, client, authorName }: { content: BlogPostCont
     })}</>} /></BlogProvider>;
 }
 function RevisionHistory({ client, id, signal, restore, disabled }: { client: BlogClient; id: string; signal: AbortSignal; restore(revision: number): Promise<void>; disabled: boolean }) {
+  const viewerTimeZone = useUserTimeZone();
   const [page, setPage] = React.useState<BlogPage<BlogRevisionRecord> | null>(null), [offsets, setOffsets] = React.useState([0]), [error, setError] = React.useState(false), [busy, setBusy] = React.useState(false), [version, setVersion] = React.useState(0);
   const offset = offsets.at(-1)!;
   React.useEffect(() => { const owner = new AbortController(), combined = AbortSignal.any([signal, owner.signal]); setPage(null); setError(false);
@@ -128,7 +130,7 @@ function RevisionHistory({ client, id, signal, restore, disabled }: { client: Bl
     return () => owner.abort(); }, [client, id, offset, signal, version]);
   return <div className="zero-blog-revision-history">{disabled && <p>Save or reconcile the current draft before restoring a revision.</p>}{error && <BlogReadError compact title="History could not be loaded" description="Your current draft has not changed." onRetry={() => setVersion(value => value + 1)} />}{!page && !error && <p role="status">Loading immutable revisions…</p>}
     {page && !page.items.length && <p role="status">{offset ? 'No older revisions on this page.' : 'No saved revisions yet.'}</p>}
-    {page?.items.map(item => <section key={item.id}><div><strong>Revision {item.revision} · {item.action}</strong><p>{item.content.title}</p><time>{new Date(item.createdAt).toLocaleString()}</time></div><Button type="button" variant="outline" disabled={disabled || busy} onClick={async event => {
+    {page?.items.map(item => <section key={item.id}><div><strong>Revision {item.revision} · {item.action}</strong><p>{item.content.title}</p><time>{new Date(item.createdAt).toLocaleString(undefined, { timeZone: viewerTimeZone })}</time></div><Button type="button" variant="outline" disabled={disabled || busy} onClick={async event => {
       if (!await modals.confirm({ title: 'Restore this revision as a draft?', description: 'This creates a new revision; it does not change the current public article.', confirmLabel: 'Restore as draft', trigger: event.currentTarget })) return;
       if (signal.aborted) return; setBusy(true); try { await restore(item.revision); } finally { if (!signal.aborted) setBusy(false); }
     }}>Restore draft</Button></section>)}

@@ -1,4 +1,5 @@
 'use client';
+import { useUserTimeZone } from './user-time-zone';
 import { createContext, createElement, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useClientMaybe } from './client-context';
 import { readAuthorizationScopeBoundaryKey, useAuthorizationScopeBoundary } from './authorization-scope-hooks';
@@ -11,6 +12,7 @@ import { useSoundPreferences } from './notification-preferences';
 import { createNotificationAudio, notificationSoundOptions, type NotificationAudio, type NotificationSoundOptions, type NotificationSoundStatus } from './notification-audio';
 
 interface FeedbackContext extends ReturnType<typeof useSoundPreferences> {
+  timeZone: string;
   feedback: NotificationFeedback;
   enabled: boolean;
   options: Required<NotificationSoundOptions>;
@@ -37,7 +39,8 @@ export function NotificationFeedbackProvider({ sounds, children }: NotificationF
   const { ready, settings, update, storage } = preferences;
   const volume = settings.volume ?? options.volume;
   const disabled = !ready || options.muted || !!settings.muted || volume === 0;
-  const policy = { boundary, ready, settings, options, enabled };
+  const timeZone = useUserTimeZone();
+  const policy = { timeZone, boundary, ready, settings, options, enabled };
   const latest = useRef(policy);
   latest.current = policy;
   const current = useCallback(() => latest.current.boundary.ready && latest.current.boundary.key === boundary.key
@@ -56,7 +59,7 @@ export function NotificationFeedbackProvider({ sounds, children }: NotificationF
     if (tone !== 'off') audio.current?.play(tone, kind === 'mention');
   }, (conversationId, senderId) => {
     const { enabled, ready, settings } = latest.current;
-    return enabled && (!ready || !!settings.doNotDisturb || isQuietHour(settings.quietHours, new Date())
+    return enabled && (!ready || !!settings.doNotDisturb || isQuietHour(settings.quietHours, new Date(), latest.current.timeZone)
       || isMutedTarget(settings, conversationId, senderId));
   }), [current, client]);
   useOnNewNotification(notification => feedback.observe(notification));
@@ -74,9 +77,9 @@ export function NotificationFeedbackProvider({ sounds, children }: NotificationF
   const setMuted = useCallback((muted: boolean) => update({ muted }), [update]);
   const preview = useCallback((tone: NotificationSoundKind) => { if (current()) audio.current?.preview(tone); }, [current]);
   const unlock = useCallback(() => { if (current()) audio.current?.unlock(); }, [current]);
-  const value = useMemo(() => ({ feedback, enabled, options, ready, settings, update, storage, status,
+  const value = useMemo(() => ({ feedback, timeZone, enabled, options, ready, settings, update, storage, status,
     muted: disabled, setMuted, preview, unlock }),
-    [feedback, enabled, options, ready, settings, update, storage, status, disabled, setMuted, preview, unlock]);
+    [feedback, timeZone, enabled, options, ready, settings, update, storage, status, disabled, setMuted, preview, unlock]);
   return createElement(Context.Provider, { value }, children);
 }
 /** Optional for low-level compositions. It never creates a second audio owner. */

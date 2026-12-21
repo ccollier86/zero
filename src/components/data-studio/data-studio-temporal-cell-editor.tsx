@@ -8,11 +8,12 @@ import { DataStudioTemporalInput } from './data-studio-temporal-input';
 
 /** Calendar/time interaction is a draft until Apply; portal focus changes never save it. */
 export function DataStudioTemporalCellEditor({
-  children, open, type, label, required, value, disabled, pending, dirty, error,
+  children, open, timeZone, type, label, required, value, disabled, pending, dirty, error,
   onOpenChange, onValueChange, onApply, onCancel,
 }: {
   readonly children: React.ReactElement;
   readonly open: boolean;
+  readonly timeZone?: string;
   readonly type: 'date' | 'datetime';
   readonly label: string;
   readonly required?: boolean;
@@ -30,7 +31,7 @@ export function DataStudioTemporalCellEditor({
     <DataStudioCellEditor open={open} label={label} disabled={disabled} pending={pending} dirty={dirty}
       description={type === 'datetime' ? 'Local date and time · stored as an exact timestamp' : undefined}
       error={error} onOpenChange={onOpenChange} onApply={onApply} onCancel={onCancel}
-      content={<DataStudioTemporalInput type={type} value={value} onValueChange={onValueChange} size="sm"
+      content={<DataStudioTemporalInput timeZone={timeZone} type={type} value={value} onValueChange={onValueChange} size="sm"
           disabled={disabled || pending} required={required} invalid={!!error}
           aria-label={`Edit ${label}`} autoFocus
           onKeyDown={(event) => {

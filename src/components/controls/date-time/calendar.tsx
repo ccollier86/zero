@@ -1,6 +1,10 @@
 /** Tokenized DayPicker facade; shared drill-down presentation never replaces date selection policy. */
 'use client';
 
+import { useCivilClock, useUserTimeZone } from '../../../frontend/client/user-time-zone';
+import { civilDateFormatter, civilDay } from '../../../time/zone';
+import { parseDatePickerCalendarValue } from './date-picker-value';
+
 import * as React from 'react';
 import { DayPicker, Nav, type DayPickerProps } from 'react-day-picker';
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon } from 'lucide-react';
@@ -26,12 +30,18 @@ type CalendarProps = DayPickerProps & {
 /** Render an accessible calendar supporting all existing DayPicker modes and extension points. */
 function Calendar({ className, classNames, showOutsideDays = true, showToday = true,
   enableViewPicker = true, yearRange, view, onViewChange, components, fixedWeeks = true, ...props }: CalendarProps) {
+  const viewerZone = useUserTimeZone();
+  const now = useCivilClock(props.timeZone ?? viewerZone);
+  // Date-only controls use a local Date as a carrier for the selected calendar fields.
+  const today = props.today ?? (now && (props.timeZone ? now : parseDatePickerCalendarValue(civilDay(civilDateFormatter(viewerZone), now.getTime()))));
   return (
     <CalendarPresentationContext.Provider value={{ showToday, enableViewPicker: enableViewPicker && !components?.Month && !components?.MonthGrid
       && !components?.CaptionLabel && !components?.MonthCaption,
       yearRange, view, onViewChange }}>
     <DayPicker
       {...props}
+      today={today}
+      defaultMonth={props.defaultMonth ?? today}
       showOutsideDays={showOutsideDays}
       fixedWeeks={fixedWeeks}
       className={cn('zero-calendar relative min-w-0 max-w-full p-3', className)}

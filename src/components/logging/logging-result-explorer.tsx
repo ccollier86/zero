@@ -1,5 +1,6 @@
 'use client';
 /** Ordered historical result exploration. Reauthorization occurs on every version/manifest request. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { useClientMaybe } from '../../frontend/client/client-context';
 import { useAuthorizationScopeBoundary } from '../../frontend/client/authorization-scope-hooks';
@@ -17,6 +18,7 @@ const schema = defineSchema({ position: field.number({ label: 'Position' }), rec
 export function LoggingResultExplorer({ receiptId, activityId, highWaterOrdinal, scopeKey, platform = false }: {
   receiptId: string; activityId?: string; highWaterOrdinal?: number; scopeKey: string; platform?: boolean;
 }) {
+  const viewerTimeZone = useUserTimeZone();
   const client = useClientMaybe(), boundary = useAuthorizationScopeBoundary(client), key = JSON.stringify([scopeKey, platform, activityId, highWaterOrdinal]);
   const [selected, setSelected] = React.useState(receiptId), [retry, setRetry] = React.useState(0);
   const [versions, setVersions] = React.useState<{ key: string; page: LoggingResultVersions } | null>(null);
@@ -61,7 +63,7 @@ export function LoggingResultExplorer({ receiptId, activityId, highWaterOrdinal,
   return <section className="space-y-3" aria-label="Recorded result"><div className="flex flex-wrap items-center justify-between gap-2"><h4 className="text-sm font-semibold">Recorded result</h4>
     {activityId && <Select value={selected} onValueChange={setSelected}><SelectTrigger aria-label="Displayed result version" className="max-w-xs"><SelectValue /></SelectTrigger><SelectContent>
       {!page?.items.some(item => item.receipt.id === receiptId) && <SelectItem value={receiptId}>Displayed result at this activity revision</SelectItem>}
-      {page?.items.filter((item, index, items) => items.findIndex(other => other.receipt.id === item.receipt.id) === index).map(item => <SelectItem key={item.receipt.id} value={item.receipt.id}>{new Date(item.preparedAt).toLocaleString()} · {item.receipt.count} records</SelectItem>)}
+      {page?.items.filter((item, index, items) => items.findIndex(other => other.receipt.id === item.receipt.id) === index).map(item => <SelectItem key={item.receipt.id} value={item.receipt.id}>{new Date(item.preparedAt).toLocaleString(undefined, { timeZone: viewerTimeZone })} · {item.receipt.count} records</SelectItem>)}
     </SelectContent></Select>}
   </div>
     {!visible ? <p role="status" className="text-sm text-muted-foreground">Loading recorded result…</p> : visible.failed ? <div role="alert" className="space-y-2 text-sm"><p>The historical result could not be loaded under current access.</p><Button variant="outline" size="sm" onClick={() => setRetry(n => n + 1)}>Retry historical result</Button></div>

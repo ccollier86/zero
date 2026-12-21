@@ -6,6 +6,7 @@
  * Adapted from Arc UI (https://uiarc.dev), MIT, Copyright (c) 2026 Elia Kuratli.
  */
 
+import { useUserTimeZone } from '../../../../frontend/client/user-time-zone';
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref } from "react";
 import { animate, motion, useMotionValue } from "motion/react";
 import { motionTokens } from "../shared/motion-tokens";
@@ -66,9 +67,7 @@ const draw = physical({ visualDuration: .9, bounce: 0 });
 const TOP = 28, GAP = 14, GRIP = 14;
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const grouped = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
-const utc = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...options });
-const fullDate = utc({ weekday: "short", month: "short", day: "numeric", year: "numeric" });
-const shortDate = utc({ month: "short", day: "numeric", year: "numeric" });
+
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 const time = (date: Date | number) => typeof date === "number" ? date : date.getTime();
 const clean = (value: number) => Number(value.toPrecision(12));
@@ -88,7 +87,11 @@ function useWidth<T extends HTMLElement>() {
   return [node, width] as const;
 }
 
-function BrushChartRenderer({ motion:motionEnabled, data, label, unit = "", formatValue = value => grouped.format(value), formatTick = value => compact.format(value), formatDate = date => fullDate.format(date), annotations = [], range, defaultRange, onRangeChange, minSpan = 7 * DAY, height = 240, overviewHeight = 52, emptyLabel = "No data yet", activeDate,defaultActiveDate,onActiveChange, ref, className }: BrushChartProps) {
+function BrushChartRenderer({ motion:motionEnabled, data, label, unit = "", formatValue = value => grouped.format(value), formatTick = value => compact.format(value), formatDate: suppliedFormatDate, annotations = [], range, defaultRange, onRangeChange, minSpan = 7 * DAY, height = 240, overviewHeight = 52, emptyLabel = "No data yet", activeDate,defaultActiveDate,onActiveChange, ref, className }: BrushChartProps) {
+  const timeZone = useUserTimeZone();
+  const fullDate = useMemo(() => new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }), [timeZone]);
+  const shortDate = useMemo(() => new Intl.DateTimeFormat('en-US', { timeZone, month: 'short', day: 'numeric', year: 'numeric' }), [timeZone]);
+  const formatDate = suppliedFormatDate ?? fullDate.format;
   const uid = `brush${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const figure = useRef<HTMLElement>(null);
   const tip = useRef<HTMLDivElement>(null);

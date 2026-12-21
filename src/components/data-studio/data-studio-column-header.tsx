@@ -1,6 +1,7 @@
 'use client';
 
 /** Schema-aware grid headings own anchored editing, menu focus transfer and accepted action UI. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import type { Header } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, Calendar, CalendarClock, Hash, Braces, ToggleLeft, Type, LoaderCircle } from 'lucide-react';
@@ -35,11 +36,12 @@ export function DataStudioColumnHeader({ column, index, count, resizeHeader, onW
   onWidthChange: (width: number) => void; sorted: boolean;
   sortDirection: 'asc' | 'desc'; onSort?: (columnId: string, direction: 'asc' | 'desc') => void;
 }) {
+  const viewerTimeZone = useUserTimeZone();
   const [menuOpen, setMenuOpen] = React.useState(false);
   const trigger = React.useRef<HTMLButtonElement>(null);
   const [editorOpen, setEditorOpen] = React.useState(false);
   const [removeOpen, setRemoveOpen] = React.useState(false);
-  const [draft, setDraft] = React.useState(() => editableDataStudioColumn(column));
+  const [draft, setDraft] = React.useState(() => editableDataStudioColumn(column, undefined, viewerTimeZone));
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const admitted = React.useRef(false);
@@ -71,7 +73,7 @@ export function DataStudioColumnHeader({ column, index, count, resizeHeader, onW
   const openEditor = () => {
     if (!editable || !allowed.current || !mounted.current || admitted.current) return;
     editRevision.current = tableRevision; editCommit.current = onUpdateColumn;
-    setDraft(editableDataStudioColumn(column)); setError(null); setEditorOpen(true);
+    setDraft(editableDataStudioColumn(column, undefined, viewerTimeZone)); setError(null); setEditorOpen(true);
   };
   const Icon = TYPE_ICONS[column.type];
   const SortIcon = sortDirection === 'asc' ? ArrowUp : ArrowDown;

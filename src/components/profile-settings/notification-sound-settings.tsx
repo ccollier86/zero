@@ -119,7 +119,7 @@ export function NotificationSoundSettings({ readOnly = false, className }: Notif
             <TimePicker value={hours[field]} aria-label={'Quiet hours ' + field} clearable={false} minuteStep={15}
               disabled={locked} onChange={value => update({ quietHours: { ...hours, [field]: value } })} /></div>)}</div>
         <p className="profile-settings__hint">{hours.start === hours.end ? 'Choose different times to pause alerts.'
-          : 'Pauses sounds and pop-ups every day in this device’s time zone.'}</p>
+          : `Pauses sounds and pop-ups every day in ${sounds.timeZone}.`}</p>
       </>}
       {(['mutedPeople', 'mutedConversations'] as const).map(key => settings[key]?.length ?
         <div key={key} className="profile-settings__security-row">

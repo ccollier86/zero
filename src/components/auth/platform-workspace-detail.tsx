@@ -1,5 +1,7 @@
 'use client';
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
+
 import * as React from 'react';
 import { ArrowRight, Building2, Users } from 'lucide-react';
 import type { AuthTenantMember } from '../../frontend/client/auth-types';
@@ -40,6 +42,7 @@ export function PlatformWorkspaceDetail(props: {
   peopleTriggerRef?: React.Ref<HTMLButtonElement>;
   onOpenMembers: () => void;
 }) {
+  const timeZone = useUserTimeZone();
   const { workspace } = props;
 
   return (
@@ -54,8 +57,8 @@ export function PlatformWorkspaceDetail(props: {
         <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
           <WorkspaceFact label="Members" value={String(workspace.memberCount)} />
           <WorkspaceFact label="Active members" value={String(workspace.activeMemberCount)} />
-          <WorkspaceFact label="Created" value={formatDate(workspace.createdAt)} />
-          <WorkspaceFact label="Last updated" value={formatDate(workspace.updatedAt)} />
+          <WorkspaceFact label="Created" value={formatDate(workspace.createdAt, timeZone)} />
+          <WorkspaceFact label="Last updated" value={formatDate(workspace.updatedAt, timeZone)} />
         </dl>
       </section>
 
@@ -199,8 +202,8 @@ function memberName(member: AuthTenantMember): string {
     || member.identity.username;
 }
 
-function formatDate(timestamp: number): string {
+function formatDate(timestamp: number, timeZone: string): string {
   const value = new Date(timestamp);
   if (Number.isNaN(value.getTime())) return 'Unknown';
-  return value.toISOString().slice(0, 10);
+  return value.toLocaleDateString(undefined, { timeZone });
 }

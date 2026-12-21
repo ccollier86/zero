@@ -2,6 +2,7 @@
 
 /** Read-only drive placement and version-bound delivery actions. */
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { isStorageStudioMutationError } from '../../frontend/client/storage-studio-client';
 import { parseDelivery } from '../../frontend/client/storage-studio-response';
@@ -80,6 +81,7 @@ function DeliveryActions({ file, placement, delivery, disabled, isPublic, canAdm
   canAdmin: boolean;
   publicAllowed: boolean;
 }) {
+  const viewerTimeZone = useUserTimeZone();
   const publication = placement.delivery === 'public';
   const [status, setStatus] = React.useState<StorageDeliveryResult>();
   const [pending, setPending] = React.useState(publication);
@@ -121,7 +123,7 @@ function DeliveryActions({ file, placement, delivery, disabled, isPublic, canAdm
           () => delivery(target.file, action, options), signal, target.placement,
         );
         if (!signal.aborted) setNotice(result.expiresAt
-          ? `Link copied. Expires at ${new Date(result.expiresAt).toLocaleTimeString()}.`
+          ? `Link copied. Expires at ${new Date(result.expiresAt).toLocaleTimeString(undefined, { timeZone: viewerTimeZone })}.`
           : 'Published URL copied.');
         return;
       }
@@ -146,7 +148,7 @@ function DeliveryActions({ file, placement, delivery, disabled, isPublic, canAdm
         setPending(false);
       }
     }
-  }, [delivery, target]);
+  }, [delivery, target, viewerTimeZone]);
 
   React.useLayoutEffect(() => {
     setStatus(undefined);

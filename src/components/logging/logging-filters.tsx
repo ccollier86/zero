@@ -1,5 +1,7 @@
 'use client';
 /** Closed-AND investigation controls composed from the native morphing controls. */
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
+import { parseWallTime } from '../../time/zone';
 import * as React from 'react';
 import { SlidersHorizontal } from '../animate-ui/icons/sliders-horizontal';
 import { X } from '../animate-ui/icons/x';
@@ -19,10 +21,12 @@ const ALL = '__zero_logging_all__';
 /** All criteria execute on the server; no decorative unsupported operators. */
 export function LoggingFilters({ value, onApply, tables = [], presentation, selectedPerson, onPersonChange }: { value: LoggingQuery; onApply: (query: LoggingQuery) => void;
   tables?: readonly LoggingTableChoice[]; presentation?: LoggingPresentation; selectedPerson?: LoggingPerson | null; onPersonChange?: (person?: LoggingPerson) => void }) {
+  const viewerTimeZone = useUserTimeZone();
   const [draft, setDraft] = React.useState(value), [error, setError] = React.useState<string | null>(null);
+  const [invalidTime, setInvalidTime] = React.useState<{ key: 'since' | 'until'; text: string }>();
   const [draftPerson, setDraftPerson] = React.useState(selectedPerson);
   const id = React.useId();
-  React.useEffect(() => { setDraft(value); setError(null); }, [value]);
+  React.useEffect(() => { setDraft(value); setError(null); setInvalidTime(undefined); }, [value]);
   React.useEffect(() => { setDraftPerson(selectedPerson); }, [value.userId, selectedPerson]);
   const set = (key: LoggingFilterKey, value: unknown) => setDraft(current => {
     const next = { ...current }; if (value === '' || value === undefined) delete next[key]; else Object.assign(next, { [key]: value }); return next;
@@ -57,21 +61,25 @@ export function LoggingFilters({ value, onApply, tables = [], presentation, sele
               <Input className="h-8 text-xs" value={draft[key] ?? ''} maxLength={key === 'action' || key === 'targetType' ? 120 : 200} autoComplete="off" spellCheck={false}
                 placeholder={key === 'action' ? 'e.g. record.read' : key === 'targetType' ? 'e.g. record' : 'Exact ID'} onChange={event => set(key, event.target.value)} /></label>)}
             <Choice label="Severity" value={draft.level} options={LOGGING_LEVELS} onChange={value => set('level', value)} />
-            <div className="border-t border-border pt-3 text-xs font-medium">Source time range <span className="font-normal text-muted-foreground">(your timezone)</span></div>
+            <div className="border-t border-border pt-3 text-xs font-medium">Source time range <span className="font-normal text-muted-foreground">({viewerTimeZone})</span></div>
             {(['since', 'until'] as const).map(key => <label key={key} className="grid gap-1.5 text-xs font-medium">{loggingFilterLabels[key]}
-              <Input className="h-8 text-xs" type="datetime-local" value={loggingLocalDate(draft[key])} onChange={event => set(key, event.target.value ? new Date(event.target.value).getTime() : undefined)} /></label>)}
+              <Input className="h-8 text-xs" type="datetime-local" value={invalidTime?.key === key ? invalidTime.text : loggingLocalDate(draft[key], viewerTimeZone)} onChange={event => {
+                const text = event.target.value;
+                try { set(key, event.target.value ? Date.parse(parseWallTime(event.target.value, viewerTimeZone)) : undefined); if (invalidTime?.key === key) { setInvalidTime(undefined); setError(null); } }
+                catch (cause) { setInvalidTime({ key, text }); setError(cause instanceof Error ? cause.message : 'Invalid local time'); }
+              }} /></label>)}
             <p className="text-xs leading-relaxed text-muted-foreground">Close this panel, then apply. IDs are not names or message contents. The end time is exclusive.</p>
           </PopoverViewport>
         </PopoverContent>
       </Popover>
-      <Button size="sm" type="button" variant={changed ? 'default' : 'secondary'} onClick={() => apply(draft)}>Apply filters</Button>
+      <Button size="sm" type="button" variant={changed ? 'default' : 'secondary'} disabled={Boolean(invalidTime)} onClick={() => apply(draft)}>Apply filters</Button>
       {(keys.length > 0 || changed) && <Button type="button" variant="ghost" size="sm" onClick={() => { const next = clearLoggingFilters(value); setDraft(next); apply(next); }}>Clear filters</Button>}
       {changed && <span className="text-xs text-muted-foreground" role="status">Unapplied changes</span>}
     </div>
     {keys.length > 0 && <div className="flex flex-wrap items-center gap-1.5" aria-label="Applied filters"><span className="mr-1 text-xs text-muted-foreground">Matching all</span>{keys.map(key => <button key={key} type="button"
       aria-label={`Remove ${loggingFilterLabels[key]} filter`} onClick={() => { const next = { ...value }; delete next[key]; setDraft(next); apply(next); }}
       className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-1 text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      <span className="shrink-0 text-muted-foreground">{loggingFilterLabels[key]}</span><span className="truncate">{key === 'since' || key === 'until' ? loggingDate(value[key]!) : key === 'userId' ? selectedPerson && selectedPerson.id === value.userId ? selectedPerson.name : 'Selected user'
+      <span className="shrink-0 text-muted-foreground">{loggingFilterLabels[key]}</span><span className="truncate">{key === 'since' || key === 'until' ? loggingDate(value[key]!, viewerTimeZone) : key === 'userId' ? selectedPerson && selectedPerson.id === value.userId ? selectedPerson.name : 'Selected user'
         : key === 'action' ? loggingActivityCode(value.action!, presentation).label
         : key === 'targetType' ? loggingResourceLabel({ target: { type: value.targetType!, id: '' } }, tables, presentation)
         : key === 'family' ? LOGGING_CATEGORY_LABELS[value.family!] : String(value[key])}</span><X className="size-3 shrink-0" aria-hidden="true" />

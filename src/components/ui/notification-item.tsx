@@ -1,5 +1,6 @@
 'use client';
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import {
   InfoIcon,
@@ -84,7 +85,7 @@ const typeConfig: Record<NotificationItemType, {
 
 // ─── Time Formatting ─────────────────────────────────────────────────────
 
-function formatRelativeTime(timestamp: number): string {
+function formatRelativeTime(timestamp: number, timeZone?: string): string {
   const seconds = Math.floor((Date.now() - timestamp) / 1000);
   if (seconds < 60) return 'just now';
   const minutes = Math.floor(seconds / 60);
@@ -93,7 +94,7 @@ function formatRelativeTime(timestamp: number): string {
   if (hours < 24) return `${hours}h ago`;
   const days = Math.floor(hours / 24);
   if (days < 7) return `${days}d ago`;
-  return new Date(timestamp).toLocaleDateString();
+  return new Date(timestamp).toLocaleDateString(undefined, { timeZone });
 }
 
 // ─── Component ───────────────────────────────────────────────────────────
@@ -118,6 +119,7 @@ const NotificationItem = React.forwardRef<HTMLDivElement, NotificationItemProps>
     },
     ref,
   ) {
+    const timeZone = useUserTimeZone();
     const config = typeConfig[type];
     const Icon = config.icon;
 
@@ -202,7 +204,7 @@ const NotificationItem = React.forwardRef<HTMLDivElement, NotificationItemProps>
             </p>
           )}
           <p className="text-xs text-muted-foreground/70">
-            {formatRelativeTime(timestamp)}
+            {formatRelativeTime(timestamp, timeZone)}
           </p>
         </div>
 

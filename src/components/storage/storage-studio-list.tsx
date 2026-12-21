@@ -2,6 +2,7 @@
 
 /** Dense drive catalog and folder listing for the Storage Studio workspace. */
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { File, Folder, HardDrive, LockKeyhole, Users } from 'lucide-react';
 import { Badge } from '../ui/badge';
@@ -127,6 +128,7 @@ function DriveCatalog({ controller }: { controller: StorageManagementController 
 }
 
 function FileCatalog({ controller }: { controller: StorageManagementController }) {
+  const viewerTimeZone = useUserTimeZone();
   const selectedDrive = controller.selectedDrive;
   if (!selectedDrive) {
     return <StorageListState icon={HardDrive} label="Choose a drive to browse its files." />;
@@ -215,7 +217,7 @@ function FileCatalog({ controller }: { controller: StorageManagementController }
                 {file.type === 'folder' ? '—' : formatStorageBytes(file.sizeBytes)}
               </TableCell>
               <TableCell className="hidden xl:table-cell text-muted-foreground">
-                {formatStorageDate(file.updatedAt)}
+                {formatStorageDate(file.updatedAt, viewerTimeZone)}
               </TableCell>
             </TableRow>
           );
@@ -301,8 +303,8 @@ function selectFileOffset(
   if (next) controller.selectFile(next);
 }
 
-function formatStorageDate(value: number): string {
-  return new Intl.DateTimeFormat(undefined, {
+function formatStorageDate(value: number, viewerTimeZone?: string): string {
+  return new Intl.DateTimeFormat(undefined, { timeZone: viewerTimeZone,
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(new Date(value));

@@ -1,5 +1,6 @@
 'use client';
 /** Scope-owned staff scheduling, live resource management and receipt reconciliation. */
+import { useUserTimeZone } from '../../../frontend/client/user-time-zone';
 import { useEffect, useRef, useState } from 'react';
 import { ControlledModal } from '@zero/framework/modals';
 import type { CalendarAppointmentView, CalendarAppointmentTransitions, CalendarBlockView } from '../../../calendar/contracts';
@@ -43,7 +44,7 @@ interface WorkspaceEditorSession extends CalendarAppointmentEditorSession {
 
 export interface ConnectedCalendarWorkspaceProps {
   /** Explicit display policy, never a guessed scheduling timezone. Resource scheduling zones remain authoritative. */
-  readonly displayTimeZone: string;
+  readonly displayTimeZone?: string;
   readonly initialDate?: Date;
   /** Authored civil selection, useful for all four-digit Gregorian years; exclusive with initialDate. */
   readonly initialDateKey?: string;
@@ -57,7 +58,9 @@ export interface ConnectedCalendarWorkspaceProps {
   readonly onSetupRequested?: () => void;
   readonly className?: string;
 }
-export function ConnectedCalendarWorkspace(props: ConnectedCalendarWorkspaceProps) {
+export function ConnectedCalendarWorkspace(input: ConnectedCalendarWorkspaceProps) {
+  const viewerZone = useUserTimeZone();
+  const props = { ...input, displayTimeZone: input.displayTimeZone ?? viewerZone };
   const client = useClientMaybe(), boundary = useAuthorizationScopeBoundary(client);
   const owner = useRef({ client, revision: 0 });
   if (owner.current.client !== client) owner.current = { client, revision: owner.current.revision + 1 };
@@ -66,9 +69,9 @@ export function ConnectedCalendarWorkspace(props: ConnectedCalendarWorkspaceProp
   if (props.initialDate !== undefined && (!(props.initialDate instanceof Date) || !Number.isFinite(props.initialDate.getTime()))) return <WorkspaceState title="Choose a valid calendar date." />;
   if (props.initialDateKey !== undefined && (!calendarLocalDate(props.initialDateKey) || props.initialDate !== undefined)) return <WorkspaceState title="Choose one valid Gregorian calendar date." />;
   if (!client || !boundary.ready) return <WorkspaceState title="Sign in and select an authorized workspace to use the calendar." />;
-  return <CurrentCalendarWorkspace key={JSON.stringify([boundary.key, owner.current.revision])} {...props} client={client} scopeKey={boundary.key} />;
+  return <CurrentCalendarWorkspace key={JSON.stringify([boundary.key, owner.current.revision, props.displayTimeZone])} {...props} client={client} scopeKey={boundary.key} />;
 }
-function CurrentCalendarWorkspace({ client, scopeKey, ...props }: ConnectedCalendarWorkspaceProps & { client: Client; scopeKey: string }) {
+function CurrentCalendarWorkspace({ client, scopeKey, ...props }: ConnectedCalendarWorkspaceProps & { displayTimeZone: string; client: Client; scopeKey: string }) {
   const capabilities = useCalendarCapabilities();
   const [managing, setManaging] = useState(props.initialPanel === 'management');
   const [geographyOpen, setGeographyOpen] = useState(false);

@@ -2,6 +2,11 @@
 
 All notable Zero Platform changes are tracked here.
 
+## 2.20.2 - 2026-12-21
+
+- Native viewer-facing times, civil day filters and quiet hours follow the authorized Guardian regional preference. Apps can override the display zone, offer a shorter list of profile choices and subscribe to acknowledged profile saves. [Viewer time zones](docs-next/frontend/runtime/time-zone.md)
+- Correct date-only form and table round trips, local midnight grouping and DST handling in instant editors. Durable jobs, calendar recurrence and machine exports keep their existing contracts. No schema migration.
+
 ## 2.20.1 - 2026-12-19
 
 - Preserve an unsent browser refresh while offline. The protected workspace

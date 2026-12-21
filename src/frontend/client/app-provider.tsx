@@ -8,6 +8,7 @@
  * remains inside the SDK client.
  */
 
+import { GuardianTimeZoneProvider, TimeZoneProvider } from './user-time-zone';
 import { createElement, Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type {
@@ -164,6 +165,8 @@ export interface AppProviderProps {
   /** Defaults to the server's Guardian presence policy; false suppresses this browser's tracker/feed. */
   presence?: boolean;
   /** Optional message, mention and general cues. Browsers may require an interaction first. */
+  /** Optional display override for this application. */
+  timeZone?: string;
   notificationSounds?: boolean | NotificationSoundOptions;
   /** Initial URL pathname from SSR. */
   initialPathname?: string;
@@ -220,6 +223,7 @@ export function AppProvider({
   stateSync,
   presence,
   notificationSounds,
+  timeZone,
   initialPathname,
   initialParams,
   publicPaths,
@@ -240,7 +244,7 @@ export function AppProvider({
     const inner = hasRouter
       ? children
       : createElement(RouterProvider, { initialPathname, initialParams, children });
-    return createElement(ErrorBoundary, { fallback: errorFallback }, inner);
+    return createElement(ErrorBoundary, { fallback: errorFallback }, createElement(TimeZoneProvider, { timeZone, children: inner }));
   }
 
   const platformConfig = getBrowserPlatformConfig();
@@ -348,7 +352,8 @@ export function AppProvider({
           client: internal._syncClient,
           stateClient: internal.state,
           ephemeralClient: internal.ephemeral,
-          children: createElement(NotificationFeedbackProvider, { sounds: notificationSounds, children: activityTree }),
+          children: createElement(authEnabled ? GuardianTimeZoneProvider : TimeZoneProvider, { timeZone,
+            children: createElement(NotificationFeedbackProvider, { sounds: notificationSounds, children: activityTree }) }),
         }
       )
     }

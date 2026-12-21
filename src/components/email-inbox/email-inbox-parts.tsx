@@ -1,4 +1,5 @@
 'use client';
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { Archive, ArrowDownToLine, ChevronDown, ChevronLeft, ChevronRight, File, Inbox, Mail, MailOpen, Paperclip, Search,
   Reply, ReplyAll, Forward, Star, Trash2, Folder, FilePenLine, RefreshCw, Check, MoreHorizontal } from 'lucide-react';
@@ -53,6 +54,7 @@ export function EmailFolderNav({ controller, state, onAction }: EmailInboxPartPr
 export function EmailMessageRow({ row, selected, checked, onSelect, onCheck, onStar, animateInsert = false }: {
   row: EmailInboxRow; selected: boolean; checked: boolean; onSelect: () => void; onCheck?: (value: boolean) => void; onStar?: () => void; animateInsert?: boolean;
 }) {
+  const viewerTimeZone = useUserTimeZone();
   const unread = !row.flags.includes('\\Seen') && !row.draftId, starred = row.flags.includes('\\Flagged'), reduced = useReducedMotion();
   const sender = row.draftId ? row.to.map(value => value.name || value.address).join(', ') || 'New message' : row.from.map(value => value.name || value.address).join(', ') || 'Unknown sender';
   return <motion.div layout="position" role="listitem" data-email-row="" data-selected={selected || undefined} data-unread={unread || undefined}
@@ -60,7 +62,7 @@ export function EmailMessageRow({ row, selected, checked, onSelect, onCheck, onS
     transition={reduced ? { duration: 0 } : { type: 'spring', stiffness: 420, damping: 38 }}>
     {row.ref && onCheck && <div className={cn('zero-email-row-check', checked && 'is-checked')}><Checkbox aria-label={`Select ${row.subject || 'message'}`} checked={checked} onCheckedChange={value => onCheck(value === true)} /></div>}
     <button type="button" className="zero-email-row-open" data-email-row-open="" aria-pressed={selected} onClick={onSelect}>
-      <span className="zero-email-row-meta"><span className="zero-email-row-sender">{row.draftId && <span className="mr-1 text-primary">Draft</span>}{sender}</span><time dateTime={row.date} className="zero-email-row-time">{shortDate(row.date)}</time></span>
+      <span className="zero-email-row-meta"><span className="zero-email-row-sender">{row.draftId && <span className="mr-1 text-primary">Draft</span>}{sender}</span><time dateTime={row.date} className="zero-email-row-time">{shortDate(row.date, viewerTimeZone)}</time></span>
       <span className="zero-email-row-subject">{unread && <span className="zero-email-unread-dot" />}{row.subject || '(No subject)'}</span>
       <span className="zero-email-row-preview">{row.preview || (row.draftId ? 'Continue writing your message' : row.to.map(value => value.address).join(', '))}</span>
       {!!row.attachmentCount && <span className="absolute bottom-3 right-9 text-muted-foreground"><Paperclip aria-label="Has attachments" className="size-3" /></span>}
@@ -119,15 +121,16 @@ export function EmailMessageList({ controller, state, onAction }: EmailInboxPart
 }
 
 export function EmailHeaders({ message }: { message: EmailInboxMessage }) {
+  const viewerTimeZone = useUserTimeZone();
   const sender = message.from[0], name = sender?.name || sender?.address || 'Unknown sender';
   return <div className="zero-email-headers"><span className="zero-email-avatar" aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-baseline gap-x-2"><strong className="text-[13px] font-semibold">{name}</strong>{sender?.name && <span className="text-[11px] text-muted-foreground">{sender.address}</span>}</div>
     <Popover><PopoverTrigger asChild><button type="button" className="mt-1 inline-flex max-w-full items-center gap-1 text-[11px] text-muted-foreground"><span className="truncate">to {message.to.map(value => value.name || value.address).join(', ') || 'undisclosed recipients'}</span><ChevronDown className="size-3 shrink-0" /></button></PopoverTrigger>
       <PopoverContent className="w-[min(28rem,calc(100vw-2rem))] p-4"><dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
         {([['From', message.from], ['To', message.to], ['Cc', message.cc], ['Bcc', message.bcc], ['Reply to', message.replyTo]] as const).filter(([, values]) => values.length).map(([label, values]) => <React.Fragment key={label}><dt className="text-muted-foreground">{label}</dt><dd className="break-words">{values.map(value => value.name ? `${value.name} <${value.address}>` : value.address).join(', ')}</dd></React.Fragment>)}
-        <dt className="text-muted-foreground">Date</dt><dd>{longDate(message.date)}</dd>{message.messageId && <><dt className="text-muted-foreground">Message ID</dt><dd className="break-all font-mono text-[10px]">{message.messageId}</dd></>}
+        <dt className="text-muted-foreground">Date</dt><dd>{longDate(message.date, viewerTimeZone)}</dd>{message.messageId && <><dt className="text-muted-foreground">Message ID</dt><dd className="break-all font-mono text-[10px]">{message.messageId}</dd></>}
       </dl></PopoverContent>
     </Popover>
-  </div><time className="self-start whitespace-nowrap text-[11px] text-muted-foreground" dateTime={message.date}>{shortDate(message.date)}</time></div>;
+  </div><time className="self-start whitespace-nowrap text-[11px] text-muted-foreground" dateTime={message.date}>{shortDate(message.date, viewerTimeZone)}</time></div>;
 }
 
 export function EmailAttachments({ files, onDownload }: { files: readonly EmailInboxAttachment[]; onDownload: (file: EmailInboxAttachment) => void }) {
@@ -173,5 +176,5 @@ export function EmailReader({ controller, state, onAction }: EmailInboxPartProps
   </article>;
 }
 function folderIcon(folder: EmailInboxFolder) { return folder.path.toUpperCase() === 'INBOX' ? Inbox : folder.path === EMAIL_DRAFT_FOLDER || folder.specialUse === '\\Drafts' ? FilePenLine : folder.specialUse === '\\Sent' ? Mail : folder.specialUse === '\\Archive' ? Archive : folder.specialUse === '\\Trash' ? Trash2 : Folder; }
-function shortDate(value?: string) { if (!value) return ''; const date = new Date(value); if (!Number.isFinite(date.getTime())) return ''; const now = new Date(); return new Intl.DateTimeFormat(undefined, date.toDateString() === now.toDateString() ? { hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric' }).format(date); }
-function longDate(value?: string) { const date = value ? new Date(value) : null; return date && Number.isFinite(date.getTime()) ? date.toLocaleString() : 'Unknown date'; }
+function shortDate(value?: string, viewerTimeZone?: string) { if (!value) return ''; const date = new Date(value); if (!Number.isFinite(date.getTime())) return ''; const now = new Date(); return new Intl.DateTimeFormat(undefined, date.toLocaleDateString('en-CA', { timeZone: viewerTimeZone }) === now.toLocaleDateString('en-CA', { timeZone: viewerTimeZone }) ? { timeZone: viewerTimeZone, hour: 'numeric', minute: '2-digit' } : { timeZone: viewerTimeZone, month: 'short', day: 'numeric' }).format(date); }
+function longDate(value?: string, viewerTimeZone?: string) { const date = value ? new Date(value) : null; return date && Number.isFinite(date.getTime()) ? date.toLocaleString(undefined, { timeZone: viewerTimeZone }) : 'Unknown date'; }

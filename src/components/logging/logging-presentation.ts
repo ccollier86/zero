@@ -1,4 +1,5 @@
 /** Browser-only labels never upgrade the certainty of a retained event. */
+import { wallTimeDraft } from '../../time/zone';
 import type { LoggingEvidence, LoggingOutcome, LoggingQuery } from '../../logging/logging-contracts';
 
 export const loggingEvidence: Record<LoggingEvidence, { label: string; description: string }> = {
@@ -20,12 +21,13 @@ export function loggingLabel(code: string): string {
   const words = code.replace(/[._:-]+/g, ' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
-export function loggingDate(value: number): string {
-  return Number.isFinite(value) && Math.abs(value) <= 8.64e15 ? new Date(value).toLocaleString() : 'Unavailable';
+export function loggingDate(value: number, viewerTimeZone?: string): string {
+  return Number.isFinite(value) && Math.abs(value) <= 8.64e15 ? new Date(value).toLocaleString(undefined, { timeZone: viewerTimeZone }) : 'Unavailable';
 }
 /** datetime-local uses the investigator's timezone; milliseconds survive until edited. */
-export function loggingLocalDate(value?: number): string {
+export function loggingLocalDate(value?: number, viewerTimeZone?: string): string {
   if (value === undefined || !Number.isFinite(value) || value < 0 || value > 8.64e15) return '';
+  if (viewerTimeZone) return wallTimeDraft(value, viewerTimeZone).slice(0, 16);
   const date = new Date(value), local = new Date(value - date.getTimezoneOffset() * 60000);
   return Number.isNaN(local.getTime()) ? '' : local.toISOString().slice(0, 16);
 }

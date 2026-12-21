@@ -1,4 +1,6 @@
 'use client';
+
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 /** Native retained-work review. Unknown commands retain their request identity in the workspace controller. */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Eye } from '../animate-ui/icons/eye';
@@ -48,6 +50,7 @@ export function WorkspaceReview({ controller, state }: { controller: MessagingWo
     </PopoverViewport></PopoverContent></Popover>;
 }
 function ReviewDetail({ controller, conversationId, jobId }: { controller: MessagingWorkspaceController; conversationId: string; jobId: string }) {
+  const timeZone = useUserTimeZone();
   const boundary = useAuthorizationScopeBoundary(useClientMaybe());
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const [detail, setDetail] = useState<MessagingReviewDetail | null>(null), [error, setError] = useState<string | null>(null), [revision, setRevision] = useState(0), [busy, setBusy] = useState(false);
@@ -73,7 +76,7 @@ function ReviewDetail({ controller, conversationId, jobId }: { controller: Messa
     {detail && <><p>{detail.reason?.replaceAll('_', ' ').toLowerCase() ?? 'Manual review required'}</p>
       <p className="zero-messaging-workspace-hint">{detail.attempts} retained attempt{detail.attempts === 1 ? '' : 's'}. No attempt means no claim that a provider was contacted.</p>
       <ScrollArea style={{ height: Math.min(320, (detail.draftText ? 180 : 0) + detail.history.length * 36 + 32), maxHeight: '40dvh' }}><div className="space-y-3">{detail.draftText && <section><h4>Saved provider draft · not a sent reply</h4><p className="whitespace-pre-wrap break-words">{detail.draftText}</p></section>}
-        <ol>{detail.history.map((attempt, index) => <li key={`${attempt.startedAt}:${index}`}>{new Date(attempt.startedAt).toISOString()} · {attempt.outcome}{attempt.code ? ` · ${attempt.code}` : ''}</li>)}</ol>
+        <ol>{detail.history.map((attempt, index) => <li key={`${attempt.startedAt}:${index}`}>{new Date(attempt.startedAt).toLocaleString(undefined, { timeZone, dateStyle: 'medium', timeStyle: 'long' })} · {attempt.outcome}{attempt.code ? ` · ${attempt.code}` : ''}</li>)}</ol>
         {detail.historyTruncated && <p className="zero-messaging-workspace-hint">Only the latest 25 attempt records are shown.</p>}</div></ScrollArea>
       {detail.resolution ? <p role="status">Resolved: {detail.resolution.action === 'retry' ? 'a new attempt was requested' : 'dismissed'}. The original evidence is retained.</p> : <div className="zero-messaging-workspace-tools"><Button size="sm" variant="outline" disabled={busy || !owner || !!conversation?.archived} onClick={event => { void resolve('dismiss', event.currentTarget); }}>Dismiss</Button>
         {detail.kind === 'assistant' && <Button size="sm" disabled={busy || !owner || !!conversation?.archived} onClick={event => { void resolve('retry', event.currentTarget); }}>Review and retry</Button>}</div>}

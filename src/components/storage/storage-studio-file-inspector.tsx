@@ -2,6 +2,7 @@
 
 /** File/folder-specific inspector tabs and inline metadata presentation. */
 
+import { useUserTimeZone } from '../../frontend/client/user-time-zone';
 import * as React from 'react';
 import { File, Folder, Globe2, Image as ImageIcon, KeyRound, LockKeyhole } from 'lucide-react';
 import {
@@ -92,6 +93,7 @@ function FileDetails({
   controller: StorageManagementController;
   file: FileInfo;
 }) {
+  const viewerTimeZone = useUserTimeZone();
   const metadataEntries = Object.entries(file.metadata ?? {});
   const canEdit = controller.selectedFileAccess?.canWrite === true
     && Boolean(controller.operations.updateFileMetadata);
@@ -103,8 +105,8 @@ function FileDetails({
           ['Type', file.mimeType ?? capitalizeStorageLabel(file.type)],
           ['Size', file.type === 'folder' ? '—' : formatStorageBytes(file.sizeBytes)],
           ['Checksum', file.checksum ? `${file.checksum.slice(0, 20)}…` : 'N/A'],
-          ['Created', formatStorageInspectorDate(file.createdAt)],
-          ['Updated', formatStorageInspectorDate(file.updatedAt)],
+          ['Created', formatStorageInspectorDate(file.createdAt, viewerTimeZone)],
+          ['Updated', formatStorageInspectorDate(file.updatedAt, viewerTimeZone)],
         ]} />
       </StorageInspectorSection>
 

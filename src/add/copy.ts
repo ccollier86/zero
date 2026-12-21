@@ -258,6 +258,8 @@ const AUTH_UI_MODULES = new Set([
 
 function toPublicFrameworkImport(sourcePath: string, sourceRoot: string): string | null {
   const rel = toSourceRel(sourcePath, sourceRoot);
+  if (rel === 'time/zone.ts') return '@zero/framework/time-zone';
+  if (rel === 'frontend/client/user-time-zone.tsx') return '@zero/framework/react/time-zone';
   if (rel === 'frontend/icons.ts') return '@zero/framework/icons';
   if (AUTH_UI_MODULES.has(rel)) return '@zero/framework/react/auth-ui';
   if (rel.startsWith('schema/')) return '@zero/framework/schema';
