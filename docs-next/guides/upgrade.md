@@ -8,7 +8,7 @@ visibility: internal
 system: cross-system
 feature: upgrade
 maturity: supported
-applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1", "2.17.0", "2.18.0", "2.19.0", "2.20.0"]
+applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1", "2.17.0", "2.18.0", "2.19.0", "2.20.0", "2.20.1", "2.20.2", "2.20.3"]
 modes: [single, multi, simple-RBAC, advanced-RBAC, single-topology, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -22,6 +22,19 @@ reviewed_against:
 # Upgrade Code, Data And Contracts Deliberately
 
 [Guides index](./index.md) · [Documentation index](../index.md)
+
+## 2.20.3 sign-in with required Sync
+
+Run `zero-update` and rebuild the browser bundle, including hosted sign-in pages.
+There is no new migration or required configuration change. Keep Sync authentication
+required. Apps that deliberately defer Sync can keep doing so. A workaround that
+disabled auto-connect solely for [social sign-in](../backend/guardian/social-login.md)
+can be removed after the update.
+
+In a signed-out browser, cancel each enabled provider and check for one
+`/auth/social/{provider}/finish` request and the cancellation message. Start a
+fresh sign-in and verify that Sync connects with the resulting session. Start
+over if an earlier client already consumed the return marker.
 
 ## 2.20.2 viewer time zones
 

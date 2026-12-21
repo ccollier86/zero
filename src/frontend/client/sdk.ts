@@ -1144,6 +1144,17 @@ export function createClient(config: ClientConfig): Client {
     stateStore?.send({ type: 'state.reset' } as any);
   }
 
+  function handleGuestHandshakeDenied(): boolean {
+    if (!authClient || authorizationScopeTransition || authClient.sessionTransition.phase !== 'idle'
+      || authClient.isRestoring || authClient.authorizationScopeKey || authClient.isAuthenticated
+      || authClient.activeTenant || currentAuthToken() || authClient.hasRecoverableSession) return false;
+
+    // Drop optimistic state alongside the rejected socket's unsent buffers.
+    // No Guardian authority was established or replaced by this handshake.
+    stateStore?.send({ type: 'state.reset' } as any);
+    return true;
+  }
+
   function handleSyncAuthFailure(error: string): void {
     if (!authClient) {
       onError?.(error);
@@ -1200,6 +1211,7 @@ export function createClient(config: ClientConfig): Client {
       ? { tableSyncPlanes: resolvedTableSyncPlanes }
       : {}),
     getToken: currentAuthToken,
+    onGuestHandshakeDenied: handleGuestHandshakeDenied,
     stateSync,
     autoConnect,
     onError,

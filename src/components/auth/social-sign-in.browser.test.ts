@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildPlatformStyles } from '../../frontend/server/style-bundle';
+import { getBrowserAuthStorageKeys } from '../../frontend/client/auth-browser-coordination';
 import { completionUser } from '../../frontend/client/auth-user-profile-completion.test-fixtures';
 import { acquirePlaywrightTestBrowser, playwrightTestBrowserAvailable, type PlaywrightTestBrowserLease } from '../../test-support/playwright-test-browser';
 
@@ -33,13 +34,47 @@ const registration = { mode: 'public', bootstrapRequired: false, publicRegistrat
 const defaults = { registration, socialRegistration: true, socialProviders: ['google', 'github'] };
 const nativeContinuation = '/auth/oauth/authorize?request_id=' + 'q'.repeat(43);
 
-async function open(path: string, options: { config?: unknown; finish?: unknown; failed?: boolean } = {}) {
+async function open(path: string, options: { config?: unknown; finish?: unknown; finishStatus?: number } = {}) {
   const page = await browser!.browser.newPage({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
   page.setDefaultTimeout(4500);
   const calls: { path: string; data: unknown; bearer: boolean }[] = [];
+  const handshakes: string[] = [];
+  const guestDenied = new URL(path, origin).searchParams.has('sync') ? Promise.withResolvers<void>() : undefined;
   const failures: string[] = [];
   page.on('pageerror', error => failures.push(error.message));
   try {
+    if (guestDenied) {
+      // Hold real credential admission until the guest denial and social return have both arrived.
+      await page.addInitScript(lockName => {
+        void navigator.locks.request(lockName, () => new Promise<void>(resolve => {
+          window.addEventListener('release-login', () => resolve(), { once: true });
+        }));
+      }, getBrowserAuthStorageKeys(origin).lockName);
+      await page.routeWebSocket('wss://social.test/sync', socket => {
+        socket.onMessage(async raw => {
+          const message = JSON.parse(String(raw));
+          if (message.type === 'sync.subscribe') {
+            // Guardian's platform tables need a system baseline even when the app declares no tables.
+            for (const plane of Object.keys(message.cursors)) {
+              const snapshot = plane === 'system' ? message.snapshot : [];
+              const tables = Object.fromEntries(snapshot.map((table: string) => [table, {}]));
+              socket.send(JSON.stringify({ type: 'sync.snapshot', plane, seq: 0, tables,
+                epoch: plane + '-epoch', scope: 'synthetic-scope' }));
+            }
+            return;
+          }
+          if (message.type !== 'sync.auth') return;
+          if (!message.token) {
+            handshakes.push('guest');
+            await socket.close({ code: 4001, reason: 'Auth token required' });
+            guestDenied.resolve();
+          } else if (message.token === session.accessToken) {
+            handshakes.push('signed-in');
+            socket.send(JSON.stringify({ type: 'sync.auth.ready', authenticated: true }));
+          }
+        });
+      });
+    }
     await page.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url());
       const path = url.pathname;
@@ -47,13 +82,16 @@ async function open(path: string, options: { config?: unknown; finish?: unknown;
       if (url.origin !== origin) return route.abort();
       if (path.startsWith('/auth/social/')) {
         calls.push({ path, data: request.postDataJSON(), bearer: request.headers().authorization === 'Bearer synthetic-access' });
-        if (path.endsWith('/finish')) return route.fulfill({ json: options.finish ?? session, status: options.failed ? 409 : 200 });
+        if (path.endsWith('/finish')) return route.fulfill({ json: options.finish ?? session, status: options.finishStatus ?? 200 });
         if (path.endsWith('/start')) return route.fulfill({ json: { url: endpoint + '?state=synthetic' } });
         if (path.endsWith('/links')) return route.fulfill({ json: { providers: ['github'] } });
         if (path.endsWith('/unlink')) return route.fulfill({ json: { unlinked: true } });
         if (path.endsWith('/register')) return route.fulfill({ json: session });
       }
-      if (path === '/auth/config') return route.fulfill({ json: options.config ?? defaults });
+      if (path === '/auth/config') {
+        if (guestDenied) await guestDenied.promise;
+        return route.fulfill({ json: options.config ?? defaults });
+      }
       if (path === '/auth/authorization') return route.fulfill({ json: {
         version: 1, identity: { userId: session.user.userId, platformRole: 'user' },
         profile: { tenancy: 'single', authorization: 'advanced' },
@@ -68,8 +106,34 @@ async function open(path: string, options: { config?: unknown; finish?: unknown;
       return route.fulfill({ status: 503, json: {} });
     });
     await page.goto(origin + path);
-    return { page, calls, failures };
+    return { page, calls, failures, handshakes };
   } catch (error) { await page.close(); throw error; }
+}
+
+for (const provider of ['google', 'github']) {
+  for (const cancelled of [true, false]) {
+    browserTest(`guest Sync denial preserves one ${provider} return through ${cancelled ? 'cancellation' : 'sign-in'}`, async () => {
+      const { page, calls, failures, handshakes } = await open('/login?sync=1&zero_social=' + provider + '.' + attemptId, {
+        finishStatus: cancelled ? 400 : 200, finish: cancelled ? { code: 'SOCIAL_CANCELLED' } : session,
+      });
+      try {
+        await page.waitForURL(origin + '/login?sync=1');
+        await page.waitForFunction(async name => (await navigator.locks.query()).pending?.some(lock => lock.name === name),
+          getBrowserAuthStorageKeys(origin).lockName);
+        expect(calls).toEqual([]);
+        await page.evaluate(() => window.dispatchEvent(new Event('release-login')));
+        const expected = page.getByText(cancelled ? 'You cancelled the request. You can try again.' : 'Signed in', { exact: true });
+        await expected.or(page.getByText(/We couldn’t confirm this request/)).waitFor();
+        expect(calls).toEqual([{ path: '/auth/social/' + provider + '/finish', data: { attemptId }, bearer: false }]);
+        expect(await expected.isVisible()).toBe(true);
+        if (cancelled) expect(await page.getByRole('button', { name: 'Sign in', exact: true }).isEnabled()).toBe(true);
+        else await page.locator('body[data-successes="1"]').waitFor();
+        expect(await page.locator('body').getAttribute('data-successes')).toBe(cancelled ? null : '1');
+        expect(handshakes).toEqual(cancelled ? ['guest'] : ['guest', 'signed-in']);
+        expect(failures).toEqual([]);
+      } finally { await page.close(); }
+    }, 20_000);
+  }
 }
 
 browserTest('native web sign-in preserves the path and posts to the same origin before navigation', async () => {
@@ -140,7 +204,7 @@ browserTest('explicit overrides, older servers, bootstrap and sign-in-only regis
 
 browserTest('account conflicts guide the user to explicit linking without exposing server details', async () => {
   const { page, calls } = await open('/login?zero_social=google.' + attemptId, {
-    finish: { code: 'SOCIAL_LINK_REQUIRED', error: 'PRIVATE_RECEIPT' }, failed: true,
+    finish: { code: 'SOCIAL_LINK_REQUIRED', error: 'PRIVATE_RECEIPT' }, finishStatus: 409,
   });
   try {
     await page.getByText(/Sign in with your password first/).waitFor();
@@ -212,7 +276,7 @@ browserTest('ambiguous callback markers are stripped without submitting a provid
 
 browserTest('an existing account awaiting local email verification gets actionable guidance', async () => {
   const { page } = await open('/login?zero_social=google.' + attemptId, {
-    finish: { code: 'EMAIL_VERIFICATION_REQUIRED', error: 'PRIVATE_RECEIPT' }, failed: true,
+    finish: { code: 'EMAIL_VERIFICATION_REQUIRED', error: 'PRIVATE_RECEIPT' }, finishStatus: 409,
   });
   try {
     await page.getByText(/Verify your email with the link/).waitFor();

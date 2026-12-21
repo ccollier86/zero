@@ -9,7 +9,8 @@ import { AuthLayout } from './auth-layout';
 import { LoginForm } from './login-form';
 import { RegisterForm } from './register-form';
 
-const client = createClient({ url: location.origin, tables: {}, auth: true, autoConnect: false });
+const client = createClient({ url: location.origin, tables: {}, auth: true,
+  autoConnect: new URLSearchParams(location.search).has('sync') });
 const profile = location.pathname === '/profile';
 let successes = 0;
 function success() { document.body.dataset.successes = String(++successes); }

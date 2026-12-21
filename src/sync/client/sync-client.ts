@@ -6,6 +6,7 @@ import type {
   SyncSnapshotMessage,
 } from '../types';
 import { SYNC_TERMINAL_DATA_CLOSE_CODE } from '../types';
+import { SYNC_AUTH_TOKEN_REQUIRED } from '../sync-auth-message';
 import {
   createSyncStore,
   getSyncPlaneCursor,
@@ -21,7 +22,7 @@ import {
   type SyncMutationReceiptDropCode,
 } from './sync-mutation-receipts';
 import { SyncReconnectScheduler } from './sync-reconnect-scheduler';
-import { SyncSocketAuthClient } from './sync-socket-auth-client';
+import { authFailure, SyncSocketAuthClient } from './sync-socket-auth-client';
 import { SyncSocketConnection } from './sync-socket-connection';
 import { finishSyncSocketHandshake } from './sync-socket-handshake';
 import { routeSyncSocketEvent } from './sync-socket-message-router';
@@ -67,6 +68,7 @@ export function createSyncClient(config: SyncClientConfig): SyncClient {
   const snapshots = new SyncSnapshotAssembler(tableDefs, topology.tablePlanes);
   let disposed = false;
   let authorizationScopeTransition = false;
+  let handshakeAdmitted = false;
   let isFirstConnect = true;
   let baselineReady = false;
   const synchronizedPlanes = new Set<SyncDataPlaneName>();
@@ -161,6 +163,7 @@ export function createSyncClient(config: SyncClientConfig): SyncClient {
     authenticated: boolean,
   ): void {
     if (!connection.authenticate(socket)) return;
+    handshakeAdmitted = true;
     reconnectScheduler.succeeded();
     synchronizedPlanes.clear();
     finishSyncSocketHandshake({
@@ -219,6 +222,17 @@ export function createSyncClient(config: SyncClientConfig): SyncClient {
     store.send({ type: 'sync.disconnected' });
     if (disposed) return;
     if (event.code === 4001) {
+      // Required Sync can reject the initial guest socket while Guardian is
+      // finishing a one-use sign-in. Retire speculative writes locally. A
+      // refresh with no credential would queue behind the same browser lock
+      // and could cancel that sign-in when its empty result finally arrives.
+      if (!currentToken && !handshakeAdmitted && event.reason === SYNC_AUTH_TOKEN_REQUIRED
+        && config.onGuestHandshakeDenied?.()) {
+        clearSyncState(SYNC_MUTATION_ERROR_CODES.clientReset);
+        reconnectScheduler.reset();
+        onError?.(authFailure(event));
+        return;
+      }
       if (requiresSyncCachePurge(event)) {
         purgeLocalState(SYNC_MUTATION_ERROR_CODES.authorizationScopeReplaced);
       }
@@ -327,9 +341,14 @@ export function createSyncClient(config: SyncClientConfig): SyncClient {
     } catch {
       // Cache observers cannot prevent the mandatory Sync data purge.
     }
+    clearSyncState(reason);
+  }
+
+  function clearSyncState(reason: SyncMutationReceiptDropCode): void {
     sendBuffer.length = 0;
     mutations.clear(reason);
     synchronizedPlanes.clear();
+    handshakeAdmitted = false;
     isFirstConnect = true;
     store.send({ type: 'sync.reset' });
   }

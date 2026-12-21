@@ -7,6 +7,7 @@
  */
 
 import type { SyncAuthConfig, SyncAuthContext } from './types';
+import { SYNC_AUTH_TOKEN_REQUIRED } from './sync-auth-message';
 
 /**
  * Result of resolving a sync WebSocket token.
@@ -43,7 +44,7 @@ export async function resolveSyncAuthContext(
       return {
         ok: false,
         closeCode: 4001,
-        reason: 'Auth token required',
+        reason: SYNC_AUTH_TOKEN_REQUIRED,
       };
     }
 

@@ -2,6 +2,10 @@
 
 All notable Zero Platform changes are tracked here.
 
+## 2.20.3 - 2026-12-21
+
+- Fix an intermittent [Google and GitHub sign-in](docs-next/backend/guardian/social-login.md) failure when required Sync rejects the initial signed-out connection. The browser finishes the provider return once and shows the specific cancellation message if the user cancelled. Rebuild browser assets after updating. No new migration.
+
 ## 2.20.2 - 2026-12-21
 
 - Native viewer-facing times, civil day filters and quiet hours follow the authorized Guardian regional preference. Apps can override the display zone, offer a shorter list of profile choices and subscribe to acknowledged profile saves. [Viewer time zones](docs-next/frontend/runtime/time-zone.md)

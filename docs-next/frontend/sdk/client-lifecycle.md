@@ -8,7 +8,7 @@ visibility: internal
 system: frontend-sdk
 feature: client-lifecycle
 maturity: supported
-applies_to: ["2.1.1 source; package qualification pending"]
+applies_to: ["2.1.1 source; package qualification pending", "2.20.3"]
 modes: [browser, standalone client]
 reviewed_against:
   package: "@zero/framework"
@@ -90,6 +90,14 @@ identity/scope while refreshing transports. Relevant pending work is cancelled
 or rejected rather than allowing an old tenant's result into the new client state.
 AppProvider additionally protects SSR loader data; a standalone client consumer
 must compose the appropriate [boundary](../runtime/authorization-scope-boundary.md).
+
+Since 2.20.3, when required Sync rejects the initial guest handshake for a
+missing token, an idle, signed-out Guardian client with no recoverable session
+drops queued writes and optimistic state, reports the socket error and waits for
+sign-in. A [provider return](../../backend/guardian/social-login.md) can finish
+once without a competing credential refresh. An admitted connection, recoverable
+session, logout, revocation or change of tenant keeps its normal recovery and
+scope protections.
 
 Connection callbacks do not imply durable writes succeeded. Use exact receipts
 or policy-aware HTTP operations for accepted mutations. A network connection can

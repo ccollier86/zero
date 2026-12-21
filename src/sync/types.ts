@@ -1062,6 +1062,8 @@ export interface SyncClientConfig {
   onError?: (error: string) => void;
   /** Callback when the socket is closed for auth failure. */
   onAuthFailure?: (error: string) => void;
+  /** @internal Return true if the SDK handled a denied guest handshake and will reconnect on sign-in. */
+  onGuestHandshakeDenied?: () => boolean;
   /** Callback after successful reconnect */
   onReconnect?: () => void;
   /**

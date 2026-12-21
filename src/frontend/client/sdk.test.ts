@@ -27,6 +27,7 @@ class MockWebSocket {
   static CLOSED = 3;
   static instances: MockWebSocket[] = [];
   static stateEntries: Record<string, unknown> = {};
+  static admitGuests = true;
 
   readyState = MockWebSocket.CONNECTING;
   sent: string[] = [];
@@ -57,6 +58,7 @@ class MockWebSocket {
         cursors?: Record<string, unknown>;
       };
       if (message.type === 'sync.auth') {
+        if (!message.token && !MockWebSocket.admitGuests) return;
         this.onmessage?.(new MessageEvent('message', {
           data: JSON.stringify({
             type: 'sync.auth.ready',
@@ -99,6 +101,7 @@ class MockWebSocket {
   static reset(): void {
     MockWebSocket.instances = [];
     MockWebSocket.stateEntries = {};
+    MockWebSocket.admitGuests = true;
   }
 
   static latest(): MockWebSocket {
@@ -343,6 +346,47 @@ describe('createClient auth configuration', () => {
         autoConnect: false,
       }),
     ).toThrow('[client] stateSync requires auth: true');
+  });
+
+  test('a denied initial guest drops unsent Sync and state writes without retiring sign-in', async () => {
+    MockWebSocket.admitGuests = false;
+    mockAuthFetch();
+    const errors: string[] = [];
+    const client = createClient({ url: 'http://localhost:3000', tables, auth: true, stateSync: true,
+      onError: error => errors.push(error) }) as InternalClient;
+    await flushMicrotasks();
+    const guest = MockWebSocket.latest();
+    expect(guest.sent.map(message => JSON.parse(message))).toEqual([{ type: 'sync.auth' }]);
+    const write = client._syncClient.insertAsync('todos', { id: 'draft', title: 'Anonymous' });
+    client.state!.set('draft', true);
+    guest.close(4001, 'Auth token required');
+    await expect(write).rejects.toMatchObject({ code: 'SYNC_MUTATION_CLIENT_RESET' });
+    expect(client.state!.get('draft')).toBeUndefined();
+    expect(client.collection('todos').getAll()).toEqual({});
+    expect(client._authorizationDataBoundary.revision).toBe(0);
+    expect(errors).toEqual(['Auth failed (code 4001): Auth token required']);
+    expect(MockWebSocket.instances).toHaveLength(1);
+
+    await client.login('alice', 'password');
+    expect(MockWebSocket.instances).toHaveLength(2);
+    expect(MockWebSocket.latest().sent.map(message => JSON.parse(message).type)).toEqual([
+      'sync.auth', 'sync.subscribe', 'state.subscribe',
+    ]);
+    expect(client._authorizationDataBoundary.revision).toBeGreaterThan(0);
+    expect(client.state!.get('draft')).toBeUndefined();
+  });
+
+  test('a rejected guest reconnect after an admitted public baseline still invalidates authority', async () => {
+    const client = createClient({ url: 'http://localhost:3000', tables, auth: true }) as InternalClient;
+    await flushMicrotasks();
+    expect(client.connected).toBe(true);
+    client.collection('todos').load([{ id: 'public', title: 'Previously visible' }]);
+    MockWebSocket.admitGuests = false;
+    client._syncClient.reconnect();
+    await flushMicrotasks();
+    MockWebSocket.latest().close(4001, 'Auth token required');
+    await waitForSdk(() => client._authorizationDataBoundary.revision > 0);
+    expect(client.collection('todos').getAll()).toEqual({});
   });
 
   test('login reconnects sync with the fresh token and logout clears local rows', async () => {

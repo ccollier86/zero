@@ -1,6 +1,7 @@
 import type { SyncAuthMessage, SyncAuthReadyMessage } from './types';
 
 const MAX_SYNC_AUTH_TOKEN_LENGTH = 16_384;
+export const SYNC_AUTH_TOKEN_REQUIRED = 'Auth token required';
 
 export type ParsedSyncAuthMessage =
   | { matched: false }

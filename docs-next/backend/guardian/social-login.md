@@ -8,7 +8,7 @@ visibility: internal
 system: guardian
 feature: social-login
 maturity: supported
-applies_to: ["2.20.0"]
+applies_to: ["2.20.0", "2.20.3"]
 modes: [single-simple, single-advanced, multi-simple, multi-advanced]
 reviewed_against:
   package: "@zero/framework"
@@ -97,6 +97,12 @@ The browser SDK, `Client` and `useAuth()` expose the following operations. The h
 | `listSocialLinks()` | Returns connected, enabled provider IDs for the signed-in web user. |
 | `startSocialLink(provider, returnTo, password)` and `finishSocialLink(provider, attemptId)` | Navigate to the returned URL and complete on the same signed-in security page. |
 | `unlinkSocialProvider(provider, password)` | Disconnect and clear the acknowledged session. |
+
+With required Sync, use the [2.20.3 browser client or later](../../guides/upgrade.md#2203-sign-in-with-required-sync).
+Earlier clients could interrupt a return after removing the marker if the server
+rejected a signed-out socket. Keep normal auto-connect enabled for live apps.
+Cancellation shows a specific message and leaves the form ready for a fresh attempt.
+Never replay a consumed marker.
 
 For custom forms, read exactly one `zero_social` query parameter. Split its `provider.attemptId` value at the dot. Accept only `google` or `github` and a 43-character base64url attempt ID. Strip the marker with `history.replaceState` before any asynchronous work. Keep the returned enrollment ID on the form that displayed that email. A later tab can replace the provider cookie, in which case the stale form must restart. This public ID alone confers no authority.
 

@@ -90,7 +90,7 @@ export class SyncSocketAuthClient {
   }
 }
 
-function authFailure(event: Pick<CloseEvent, 'code' | 'reason'>): string {
+export function authFailure(event: Pick<CloseEvent, 'code' | 'reason'>): string {
   return `Auth failed (code ${event.code}): ${event.reason}`;
 }
 
