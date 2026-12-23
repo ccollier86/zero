@@ -115,7 +115,7 @@ The exact Administration Organization contract is documented in
 
 ## Native client SDKs
 
-Use [native SDK setup](docs-next/cli/tooling/dispatch.md#native-sdks) for independent, revision-pinned SwiftPM and Rust clients. Run `zero-sdk list` with the workstation tools from this checkout.
+Use [native SDK setup](docs-next/cli/tooling/dispatch.md#native-sdks) for independent, revision-pinned SwiftPM, Rust and Kotlin Android clients. Run `zero-sdk list` with the workstation tools from this checkout.
 
 ## Create A Local App
 

@@ -97,8 +97,9 @@ test('saved packages exclude feature/uncommitted files; installed tools and main
     const { rename } = await import('node:fs/promises');
     await rename(repo, `${repo}-offline`);
     const listing = JSON.parse(await command([join(root, 'bin/zero-sdk'), 'list', '--json'], root));
-    expect(Object.keys(listing)).toEqual(['swift', 'rust']);
+    expect(Object.keys(listing)).toEqual(['swift', 'rust', 'android']);
     expect(await command([join(root, 'bin/zero-sdk'), '--help'], root)).toContain('zero sdk install');
+    expect(await command([join(root, 'bin/zero-sdk'), 'setup', 'android'], root)).toContain(listing.android.revision);
     expect(await command([join(root, 'bin/zero-sdk'), 'setup', 'swift'], root)).toContain(listing.swift.revision);
     expect(await readStableRelease(config)).toEqual(release);
     await command([join(root, 'bin/zero-new'), join(root, 'offline-app'), '--skip-install'], root);

@@ -16,20 +16,38 @@ const catalog = {
     revision: 'f4deea485b536c44385840ef1cd4f8400521a535',
     version: '0.1.0-dev.1', requires: 'Rust 1.88, Rust 1.92 for the optional Tauri plugin',
   },
+  android: {
+    repository: 'https://github.com/ccollier86/zero-android.git',
+    revision: '6015ce744cf9d83384afc973c365057d640fb62d',
+    version: '0.1.0-dev.1', requires: 'Kotlin 2.2.20, Android API 26+, compile SDK 36, Gradle 8.14.3, JDK 17+',
+  },
 } as const;
 type Language = keyof typeof catalog;
 type Pin = { repository: string; revision: string };
 const usage = [
   'zero sdk list [--json]',
-  'zero sdk setup <swift|rust>',
-  'zero sdk install <swift|rust> <new-directory>',
-  'zero sdk verify <swift|rust> <checkout>',
+  'zero sdk setup <swift|rust|android>',
+  'zero sdk install <swift|rust|android> <new-directory>',
+  'zero sdk verify <swift|rust|android> <checkout>',
   'Use zero-sdk for the same commands outside a Zero app.',
   'Private GitHub access is required for download. Existing projects and server versions stay unchanged.',
 ].join('\n');
 
 function setup(language: Language): string {
   const { repository, revision, requires } = catalog[language];
+  if (language === 'android') {
+    return [
+      requires, repository, `Git revision ${revision}`,
+      'From the Android project root',
+      'zero-sdk install android ../zero-android',
+      'zero-sdk verify android ../zero-android',
+      'settings.gradle.kts',
+      'includeBuild("../zero-android")',
+      'app/build.gradle.kts · dependencies',
+      `implementation("dev.zero:zero-android:${catalog.android.version}")`,
+      'Use google() and mavenCentral(). See example/ for browser registration and lifecycle.',
+    ].join('\n');
+  }
   const source = `git = "${repository}", rev = "${revision}"`;
   const lines = language === 'swift' ? [
     'Package.swift · add to package dependencies',
@@ -105,7 +123,8 @@ export async function installSdk(pin: Pin, destination: string): Promise<void> {
 }
 
 export async function nativeSdk(args: string[]): Promise<string> {
-  const [action, language, directory] = args;
+  const [action, requested, directory] = args;
+  const language = requested === 'kotlin' ? 'android' : requested;
   if (!args.length || (args.length === 1 && (action === '--help' || action === '-h'))) return usage;
   if (action === 'list' || action === '--list') {
     if (args.length === 2 && language === '--json') return JSON.stringify(catalog, null, 2);
@@ -113,7 +132,7 @@ export async function nativeSdk(args: string[]): Promise<string> {
     return [...Object.entries(catalog).map(([name, sdk]) =>
       `${name} ${sdk.version} · ${sdk.requires}\n  ${sdk.repository}\n  ${sdk.revision}`), '', usage].join('\n');
   }
-  if (language !== 'swift' && language !== 'rust') throw new Error(usage);
+  if (language !== 'swift' && language !== 'rust' && language !== 'android') throw new Error(usage);
   if (action === 'setup' && args.length === 2) return setup(language);
   if (!directory?.trim() || directory.startsWith('-') || args.length !== 3) throw new Error(usage);
   const pin = catalog[language];

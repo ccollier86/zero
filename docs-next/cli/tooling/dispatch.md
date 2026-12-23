@@ -40,19 +40,22 @@ An unknown command prints an error/usage and exits one.
 
 ## Native SDKs
 
-The independent [ZeroSwift](https://github.com/ccollier86/zero-swift) and [Zero Rust](https://github.com/ccollier86/zero-rust) repositories are private. The CLI contains reviewed commit IDs. The server package and updater leave client dependencies alone. The workstation command `zero-sdk` accepts the same arguments as `zero sdk`. Older Zero installations including 2.20.3 predate this command.
+The independent [ZeroSwift](https://github.com/ccollier86/zero-swift), [Zero Android](https://github.com/ccollier86/zero-android) and [Zero Rust](https://github.com/ccollier86/zero-rust) repositories are private. The CLI contains reviewed commit IDs. The server package and updater leave client dependencies alone. The workstation command `zero-sdk` accepts the same arguments as `zero sdk`. Older Zero installations including 2.20.3 predate this command.
 
 ```sh
 zero sdk list --json
 zero sdk setup swift
 zero sdk setup rust
+zero sdk setup android
+zero sdk install android ../zero-android
+zero sdk verify android ../zero-android
 zero sdk install swift ../zero-swift
 zero sdk verify swift ../zero-swift
 zero sdk install rust ../zero-rust
 zero sdk verify rust ../zero-rust
 ```
 
-- `list` prints the repository, preview version, minimum toolchain and Git revision for each SDK. `setup` prints SwiftPM or Cargo dependency snippets pinned to full commits. Neither needs a network connection or modifies a manifest. Keep reviewed pins in the app's lockfile.
+- `list` prints the repository, preview version, minimum toolchain and Git revision for each SDK. `setup` prints SwiftPM, Cargo or Android Gradle instructions with full commits. For Kotlin use the Android checkout as a Gradle included build. The CLI accepts both `android` and `kotlin`. The Gradle module requires that checkout at the reviewed revision. Neither needs a network connection or modifies a manifest. Keep reviewed pins in the app's lockfile.
 - `install` needs Git access to the selected private repository over HTTPS and an existing parent directory. Configure the workstation's Git credential helper before running. Do not put credentials into arguments. The command stages an independent Git clone in the parent directory, checks out the exact commit in detached mode, verifies it, then moves it to a new destination. A previously created directory or symlink is rejected. To upgrade without disturbing a working tree, use a new destination.
 - `verify` checks the local Git root, HEAD and working-tree status at the pinned commit, including untracked files visible to Git. Ignored output is outside that check. It makes no server configuration changes and does not contact GitHub or attest to the state of a deployed app.
 - The package command uses the catalog installed in the app. The workstation command ships its own copy with the launchers. Reinstall the launchers after reviewing newer SDK pins. `zero-release` alone leaves the copied catalog unchanged. Check the commit from `list --json` when switching machines.

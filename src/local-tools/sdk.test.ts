@@ -9,8 +9,8 @@ import { command } from './stable-release';
 
 test('private SDK setup emits exact, matching SwiftPM and Cargo revisions', async () => {
   const pins = JSON.parse(await nativeSdk(['list', '--json']));
-  expect(Object.keys(pins)).toEqual(['swift', 'rust']);
-  for (const name of ['swift', 'rust']) {
+  expect(Object.keys(pins)).toEqual(['swift', 'rust', 'android']);
+  for (const name of ['swift', 'rust', 'android']) {
     const { repository, revision } = pins[name];
     expect(repository).toBe(`https://github.com/ccollier86/zero-${name}.git`);
     expect(revision).toMatch(/^[0-9a-f]{40}$/);
@@ -18,7 +18,11 @@ test('private SDK setup emits exact, matching SwiftPM and Cargo revisions', asyn
     expect(setup).toContain(repository);
     expect(setup).toContain(revision);
     if (name === 'swift') expect(setup).toContain('.product(name: "ZeroSwift", package: "zero-swift")');
-    else {
+    else if (name === 'android') {
+      expect(setup).toContain('includeBuild("../zero-android")');
+      expect(setup).toContain(`implementation("dev.zero:zero-android:${pins.android.version}")`);
+      expect(await nativeSdk(['setup', 'kotlin'])).toEqual(setup);
+    } else {
       expect(setup.match(/rev = "/g)).toHaveLength(3);
       expect(setup).not.toContain('features = ["fixture"]');
     }

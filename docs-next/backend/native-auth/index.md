@@ -40,13 +40,14 @@ runtime that should own credentials.
 
 ## Standalone native clients
 
-Use [ZeroSwift](https://github.com/ccollier86/zero-swift) for Apple SwiftPM or [Zero Rust](https://github.com/ccollier86/zero-rust) for a Rust host with optional desktop and Tauri adapters. These private repositories have independent source pins. See [native SDK setup](../../cli/tooling/dispatch.md#native-sdks) for the Zero CLI commands. The historical `zero-native-auth` preview below has its own API and lifecycle.
+Use [ZeroSwift](https://github.com/ccollier86/zero-swift) for Apple SwiftPM, [Zero Android](https://github.com/ccollier86/zero-android) for Kotlin with Gradle or [Zero Rust](https://github.com/ccollier86/zero-rust) for a Rust host with optional desktop and Tauri adapters. These private repositories have independent source pins. See [native SDK setup](../../cli/tooling/dispatch.md#native-sdks) for the Zero CLI commands. The historical `zero-native-auth` preview below has its own API and lifecycle.
 
 ## Choose The Owner
 
 | Client | Credential owner | Distribution status |
 | --- | --- | --- |
 | Framework TypeScript `@zero/framework/native` | Host-supplied secure vault/browser/callback runtime. | Framework public source surface. |
+| Kotlin `dev.zero:zero-android` | One client per account, Android Keystore and browser callbacks | Private Gradle included build for API 26+ |
 | Swift `ZeroSwift` | One verified actor per account and protected Apple storage | Private SwiftPM preview |
 | Rust `zero-sdk` | One verified client per account, host-owned executor and optional desktop vault | Private Cargo preview with optional Tauri plugin |
 | Rust `zero-native-auth` + Tauri plugin | One Rust controller; UI receives safe command results. | Independent private 0.0.0 preview; host OS adapters not bundled. |
