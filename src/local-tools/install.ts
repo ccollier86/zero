@@ -39,7 +39,7 @@ export async function installTools(repo: string): Promise<void> {
     releases: resolve(Bun.env.ZERO_RELEASE_DIR ?? (drive ? join(drive, 'artifacts/zero-platform/release') : join(repo, '.zero/releases'))),
     scratch: resolve(Bun.env.ZERO_TOOLS_SCRATCH_DIR ?? (drive ? join(drive, 'tmp/scratch/zero-platform') : join(repo, '.zero/scratch'))),
   };
-  const commands = { 'zero-new': 'new', 'zero-update': 'update', 'zero-doctor': 'doctor', 'zero-release': 'release' };
+  const commands = { 'zero-sdk': 'sdk', 'zero-new': 'new', 'zero-update': 'update', 'zero-doctor': 'doctor', 'zero-release': 'release' };
   const legacyBin = Bun.env.ZERO_LOCAL_BIN_DIR ? undefined : join(homedir(), '.bin');
   for (const name of Object.keys(commands)) {
     for (const path of [join(bin, name), ...(legacyBin && legacyBin !== bin ? [join(legacyBin, name)] : [])]) {
@@ -51,7 +51,7 @@ export async function installTools(repo: string): Promise<void> {
   await mkdir(library, { recursive: true });
   await mkdir(bin, { recursive: true });
   const runtime = await mkdtemp(join(library, 'runtime-'));
-  for (const name of ['run.ts', 'stable-release.ts']) await copyFile(join(import.meta.dir, name), join(runtime, name));
+  for (const name of ['run.ts', 'stable-release.ts', 'sdk.ts']) await copyFile(join(import.meta.dir, name), join(runtime, name));
   await writeJsonAtomic(join(runtime, 'config.json'), config);
   const diagnostics = join(dirname(config.releases), 'diagnostics');
   await mkdir(diagnostics, { recursive: true });

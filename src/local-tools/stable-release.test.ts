@@ -96,6 +96,11 @@ test('saved packages exclude feature/uncommitted files; installed tools and main
     // The installed command works even when the source repository is unavailable.
     const { rename } = await import('node:fs/promises');
     await rename(repo, `${repo}-offline`);
+    const listing = JSON.parse(await command([join(root, 'bin/zero-sdk'), 'list', '--json'], root));
+    expect(Object.keys(listing)).toEqual(['swift', 'rust']);
+    expect(await command([join(root, 'bin/zero-sdk'), '--help'], root)).toContain('zero sdk install');
+    expect(await command([join(root, 'bin/zero-sdk'), 'setup', 'swift'], root)).toContain(listing.swift.revision);
+    expect(await readStableRelease(config)).toEqual(release);
     await command([join(root, 'bin/zero-new'), join(root, 'offline-app'), '--skip-install'], root);
     await rename(`${repo}-offline`, repo);
 

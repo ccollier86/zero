@@ -5,7 +5,7 @@ usage() {
   cat <<'USAGE'
 Usage: bash cli-tools/install-macos.sh [--no-path]
 
-Install zero-new, zero-update, zero-doctor and zero-release from this checkout.
+Install zero-new, zero-update, zero-doctor, zero-sdk and zero-release from this checkout.
 By default, add the commands and Bun to the current user's zsh PATH.
 Use --no-path to manage your shell configuration yourself.
 
@@ -108,7 +108,7 @@ if [[ "$WRITE_PATH" == true ]]; then
   '
 fi
 
-for ZERO_SETUP_COMMAND in zero-new zero-update zero-doctor zero-release; do
+for ZERO_SETUP_COMMAND in zero-new zero-update zero-doctor zero-sdk zero-release; do
   "$ZERO_LOCAL_BIN_DIR/$ZERO_SETUP_COMMAND" --help
 done
 "$ZERO_LOCAL_BIN_DIR/zero-release" --status

@@ -24,7 +24,8 @@ reviewed_against:
 [Tooling index](./index.md) · [Documentation index](../../index.md)
 
 From an inspected framework checkout, `bun run install:local-tools` installs
-`zero-new`, `zero-update`, `zero-doctor` and `zero-release`.
+`zero-new`, `zero-update`, `zero-doctor`, `zero-sdk` and `zero-release`.
+The [SDK launcher](./dispatch.md#native-sdks) uses the installed catalog even when the Zero source checkout is unavailable.
 This is a **workstation/repository mutation**, not an application startup step.
 
 Installer first packages committed main. If packaging fails, existing launchers

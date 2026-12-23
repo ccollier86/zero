@@ -36,6 +36,7 @@ function help(action: string): void {
 }
 
 export async function runStableTool(config: ToolsConfig, action: string, args: string[]): Promise<number> {
+  if (action === 'sdk') return (await import('./sdk')).runNativeSdk(args);
   if (args.includes('--help') || args.includes('-h')) { help(action); return 0; }
   if (action === 'auto-release') {
     if (args.length) throw new Error('auto-release does not accept arguments');
