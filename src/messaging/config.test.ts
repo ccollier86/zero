@@ -109,3 +109,10 @@ test('public support entries require a fixed secure origin, explicit tenant owne
   let invoked = false; const accessor = Object.defineProperty({}, 'website', { enumerable: true, get() { invoked = true; return {}; } });
   expect(() => resolve(accessor)).toThrow(); expect(invoked).toBe(false);
 });
+
+test('native peer photos require explicit boolean opt-in', () => {
+  const resolve = (value: unknown) => resolveMessagingConfig(value as never, '/synthetic', resolveAuthBehaviorConfig());
+  expect(resolve(true)).toMatchObject({ nativePeerAvatars: false });
+  expect(resolve({ nativePeerAvatars: true })).toMatchObject({ nativePeerAvatars: true });
+  for (const v of [null, 1, 'true', {}]) expect(() => resolve({ nativePeerAvatars: v })).toThrow();
+});

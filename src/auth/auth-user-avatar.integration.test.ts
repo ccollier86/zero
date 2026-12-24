@@ -89,7 +89,7 @@ describe('explicit public Guardian avatars', () => {
 });
 afterEach(async () => { for (const operation of cleanup.splice(0).reverse()) await operation(); });
 async function fixture(allowed = true, mode: 'single' | 'multi' = 'single', publicAccess = false,
-  reads: { policy?: AuthUserAvatarReadPolicy; context?: boolean } = {}) {
+  reads: { policy?: AuthUserAvatarReadPolicy; context?: boolean; nativePeerAudience?: import('./auth-user-avatar-service').AuthUserAvatarDependencies['nativePeerAudience'] } = {}) {
   const db = createReactiveDB({ mode: 'memory' }), owner = new ZeroAppRuntime();
   db.exec('PRAGMA temp_store=MEMORY');
   const events = new MemoryEventStore({ maxEvents: 100 });
@@ -122,7 +122,7 @@ async function fixture(allowed = true, mode: 'single' | 'multi' = 'single', publ
     userAvatarReadPolicy: reads.policy,
     nativeIssuer: 'http://localhost/auth', nativeAudience: 'http://localhost',
     nativeApps: { clients: [{ clientId: 'avatar-native', name: 'Avatar Native',
-      redirectUris: ['com.example.avatar:/callback'], scopes: ['openid', 'profile', 'profile:write'] }] },
+      redirectUris: ['com.example.avatar:/callback'], scopes: ['openid', 'profile', 'profile:write', 'messaging:read'] }] },
     userProfile: { avatars: { enabled: true, publicAccess } }, onRuntimeCreated: created => { auth = created; } }));
   cleanup.push(async () => { try { if (app.server) await app.stop(); else await owner.dispose(); } finally { db.dispose(); } });
   await auth.start();
@@ -134,7 +134,7 @@ async function fixture(allowed = true, mode: 'single' | 'multi' = 'single', publ
       avatars = new AuthUserAvatarService({ db, storage, users: auth.getStore()!, tokens: auth.getTokenService()!,
         audit: auth.getAuditService()!,
         tenancy: auth.getTenancyService(),
-        readPolicy: reads.policy,
+        readPolicy: reads.policy, nativePeerAudience: reads.nativePeerAudience,
         ...(reads.policy && reads.context !== false ? { readPolicyContext: (viewer: AuthContext, subjectId: string, guard: () => void) => {
           guard(); const scope = serviceDataScopeFromIdentity(viewer, mode);
           if (!scope) throw new Error('Missing synthetic viewer scope');
@@ -392,6 +392,46 @@ describe('viewer-scoped private Guardian photos', () => {
   } });
   const relationships = (f: Awaited<ReturnType<typeof fixture>>) => f.db.defineTable('avatar_peer_reads', {
     id: 'text primary key', viewer_id: 'text', subject_id: 'text', scope_id: 'text', active: 'integer',
+  });
+
+test('native peer delivery fences policy, tenant, scopes and asynchronous membership changes without opening the directory', async () => {
+    let member = true, allow = true;
+    const f = await fixture(true, 'multi', false, {
+      policy: { id: 'synthetic-peer-policy', version: '1', authorize: () => allow },
+      nativePeerAudience: () => ({ current() {}, async verify() { if (!member) throw new Error('withdrawn'); } }),
+    });
+    const reader = await f.register('reader-photo'), target = await f.register('peer-photo');
+    const id = target.user.userId, photo = await prepare(f, target.accessToken, 1);
+    const tokens = f.auth.getTokenService()!;
+    const native = async (grants: string) => (await tokens.resolveAuthContext(await f.nativeToken(reader.accessToken, grants)))!;
+    const actor = await native('openid profile messaging:read');
+    const request = new Request('http://localhost/');
+    const read = (who = actor) => f.avatars.messagingPeer(who, request, 'room', id);
+    const image = (req = request) => f.avatars.downloadMessagingPeer(actor, req, 'room', id, photo.revision, photo.asset.id);
+    await expect(read()).rejects.toThrow();
+    f.auth.getTenancyService()!.addMembership({ tenantId: reader.tenant.tenantId, userId: id,
+      roleKey: 'owner', createdBy: reader.user.userId });
+    expect((await read()).asset?.id).toBe(photo.asset.id);
+    await expect(read(await native('openid profile'))).rejects.toThrow();
+    await expect(read(await native('openid messaging:read'))).rejects.toThrow();
+    await expect(read((await tokens.resolveAuthContext(reader.accessToken))!)).rejects.toThrow();
+    expect(() => f.avatars.directory(actor, id)).toThrow();
+    await expect(f.avatars.download(actor, photo.asset.id)).rejects.toThrow();
+    allow = false;
+    await expect(read()).rejects.toThrow();
+    await expect(image()).rejects.toThrow();
+    allow = true;
+    const gate = f.blockRead(), pending = image();
+    try { await gate.started; member = false; } finally { gate.release(); }
+    await expect(pending).rejects.toThrow('withdrawn');
+    member = true;
+    const abort = new AbortController(), blocked = f.blockChunk();
+    const cancelled = image(new Request(request, { signal: abort.signal }));
+    try { await blocked.started; abort.abort(); } finally { blocked.release(); }
+    await expect(cancelled).rejects.toThrow();
+    const transfer = f.blockChunk(), stale = image();
+    try { await transfer.started; await prepare(f, target.accessToken, photo.revision); } finally { transfer.release(); }
+    await expect(stale).rejects.toThrow();
   });
 
   test('live relationship union admits minimal metadata and private bytes, but the last ended relationship defeats the same URL', async () => {

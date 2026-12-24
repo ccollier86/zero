@@ -176,6 +176,10 @@ other organizations are not a global address book. Single-mode web callers see
 active account identities. Native directory access is self-only and respects
 profile/read/write scopes. API keys cannot use private avatar reads or edits.
 
+A separate [native app peer photo preview](../messaging/configuration.md#native-app-peer-photos)
+can explicitly enable private conversation-bound reads for native grants.
+The directory and generic private asset routes remain self-only for those grants.
+
 ### Viewer-To-Subject Private Read Policy
 
 Add `userAvatarReadPolicy` to the server's runtime `auth` configuration alongside

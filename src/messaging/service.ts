@@ -30,6 +30,7 @@ import { assertInboxActor, captureInboxIds, type InboxProjection } from './inbox
 import { captureDirectReuse } from './matching-direct';
 import { captureMessagingMentions } from './message-mentions';
 import { mentionLabel } from './mention-boundaries';
+import { captureNativeAvatarAudience } from './native-avatar';
 import type { MessagingRoster } from './mention-roster';
 
 export interface MessagingAuthority { readonly access: RequestAuthorizationAccess; readonly scope: ServiceDataScope; assertCurrentAuthoritySync(): void }
@@ -53,6 +54,7 @@ export interface MessagingDirectory {
 }
 export interface MessagingDependencies { readonly runtime: MessagingRuntime; readonly config: ResolvedMessagingConfig; readonly directory: MessagingDirectory; readonly attachments: MessagingAttachmentService; readonly logging?: LoggingRuntime; readonly jobs?: { wake(scope: ServiceDataScope): void }; readonly groups?: { ensure(scope: ServiceDataScope): Promise<void> }; readonly getEphemeral?: () => import('../sync/ephemeral-channel').EphemeralChannel | null; readonly relationships?: MessagingRelationshipReader;
   /** Optional Guardian composition, evaluated only after ordinary messaging identity admission. */
+  readonly nativeAvatarsReady?: () => boolean;
   readonly privateAvatar?: (auth: AuthContext, subjectId: string) => UserAvatarPresentation | null }
 export const ZERO_MESSAGING = createZeroRuntimeServiceKey<MessagingService>('Managed messaging service');
 /** Request-local closures retain no ambient mutable user, selected organization or native upload grants. */
@@ -60,6 +62,10 @@ export class MessagingService {
   readonly visitors: MessagingVisitors;
   constructor(private readonly deps: MessagingDependencies) { this.visitors = new MessagingVisitors(deps); }
   get runtime(): MessagingRuntime { return this.deps.runtime; }
+  /** @internal Guardian requests this fence separately for every descriptor and image. */
+  nativeAvatarAudience(authority: MessagingAuthority, id: string, peer: string, signal: AbortSignal) {
+    return captureNativeAvatarAudience(this.deps, authority, id, peer, signal);
+  }
   /** @internal Reserved Sync typing uses current canonical membership, never a delayed RoomService shadow. */
   async typingMember(authority: MessagingAuthority, id: string, staffOnly: boolean, write: boolean): Promise<boolean> {
     const resolve = createMessagingActorResolver(authority, this.deps.config, this.deps.relationships), captured = resolve(write);
@@ -241,6 +247,8 @@ export class MessagingService {
         const captured = actor();
         return { enabled: true, directory: this.deps.config.directory, canSupport: captured.staff, maxMessageLength: this.deps.config.maxMessageLength, maxParticipants: this.deps.config.maxParticipants, maxUploadBytes: this.deps.config.maxUploadBytes,
           ...(!captured.portal && captured.kind === 'user' ? { readSharing: true, sharedItems: true, floatingInbox: true } : {}),
+          ...(!captured.portal && this.deps.config.nativePeerAvatars && identity.sessionKind === 'native'
+            && identity.scope?.includes('profile') && this.deps.nativeAvatarsReady?.() ? { nativePeerAvatars: true } : {}),
           ...(!captured.portal && captured.kind === 'user' && mentionScope ? { mentions: true } : {}),
           ...(!captured.portal && captured.kind === 'user' && writeScope ? { reuseMatchingDirect: true } : {}),
           ...(!captured.portal && captured.directEpochs === undefined ? { historyPeriods: true } : {}),

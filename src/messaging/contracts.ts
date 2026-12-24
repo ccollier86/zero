@@ -95,6 +95,8 @@ export interface MessagingInboxSummary {
 export interface MessagingSupportQueueQuery { readonly after?: string; readonly limit?: number; readonly owner?: ConversationOwner; readonly inboxId?: string }
 export interface MessagingSupportQueueItem { readonly id: string; readonly owner: ConversationOwner; readonly ownerEpoch: number; readonly createdAt: number; readonly inboxId?: string | null }
 export interface MessagingCapabilities { readonly enabled: boolean; readonly directory: 'everyone' | 'contacts'; readonly canSupport: boolean; readonly maxMessageLength: number; readonly maxParticipants: number; readonly maxUploadBytes: number;
+  /** Optional native, conversation-bound private images. Descriptors are never a grant. */
+  readonly nativePeerAvatars?: boolean;
   /** Participant discovery is scoped to conversations.people. Send-time checks remain authoritative. */
   readonly mentions?: boolean;
   /** Discovery only. Direct participants must independently consent for each conversation. */
