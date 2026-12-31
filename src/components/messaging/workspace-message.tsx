@@ -7,7 +7,7 @@ import type { MessagingParticipant, NativeMessagingAttachmentDisplay } from '../
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import { NativeMessageBubble } from './message-bubble';
 import { Button } from '../ui/button';
-import { MessageReadTime } from './workspace-read-times';
+import { MessageReadTime, ReadTimeLabel } from './workspace-read-times';
 import { WorkspaceMessageActions } from './workspace-message-actions';
 import { VoicePlayer } from './voice-player';
 import { WorkspaceMedia, workspaceMediaKind } from './workspace-media';
@@ -73,15 +73,21 @@ export function WorkspaceMessage({ message, controller, participant, timeline, a
     const kind = workspaceMediaKind(file);
     return kind ? <WorkspaceMedia file={file} kind={kind} source={source} onDownload={onDownload} /> : null;
   }
+  const own = message.authorId === controller.userId;
+  const direct = own && conversation?.kind === 'direct' && conversation.id === selection
+    && selection === message.conversationId && snapshot.live === 'connected' && message.visibility === 'conversation'
+    && message.authorKind === 'user' && message.editedAt === null && !message.deleted;
+  const required = snapshot.capabilities?.directReadReceipts === 'required';
+  const readAt = direct && required && typeof message.readAt === 'number' && Number.isSafeInteger(message.readAt)
+    && message.revision === 1 && message.readAt >= message.createdAt && Number.isFinite(new Date(message.readAt).getTime()) ? message.readAt : null;
   return <div className="zero-messaging-workspace-message" data-visibility={message.visibility} data-message-entry={animateEntry || undefined}>
     {message.visibility === 'staff' && <small className="zero-messaging-private-note">Private team note</small>}
-    <NativeMessageBubble sequence={message.sequence} own={message.authorId === controller.userId} timeline={timeline} avatarActions={avatarActions}
+    <NativeMessageBubble sequence={message.sequence} own={own} timeline={timeline} avatarActions={avatarActions}
       mentions={message.deleted ? undefined : message.mentions}
       message={{ id: message.id, author: participant, text: message.deleted ? 'Message removed' : message.text,
       createdAt: message.createdAt, edited: !!message.editedAt, attachments: message.deleted ? [] : files, reactions: message.deleted ? [] : message.reactions,
-      delivery: message.authorId === controller.userId ? 'accepted' : undefined }} onAttachment={file => { void download(file); }}
-      detailsContent={snapshot.capabilities?.readSharing && conversation?.kind === 'direct' && snapshot.live === 'connected'
-        && message.authorId === controller.userId && !message.editedAt && !message.deleted
+      delivery: readAt !== null ? 'read' : own ? 'accepted' : undefined }} onAttachment={file => { void download(file); }}
+      detailsContent={readAt !== null ? <ReadTimeLabel readAt={readAt} /> : direct && !required && snapshot.capabilities?.readSharing
         ? <MessageReadTime key={conversation.revision} conversationId={conversation.id} messageId={message.id}
           revision={conversation.revision} controller={controller} /> : undefined}
       renderAttachment={attachment}

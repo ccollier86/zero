@@ -97,7 +97,7 @@ export function markMessagingRead(context: DatabaseWriteCommandContext, input: u
     const r = messagingRecord(input, ['actor', 'id', 'requestId', 'throughSequence']), actor = captureMessagingActor(r.actor), { conversation, member } = conversationMember(context, actor, r.id);
     const through = messagingInteger(r.throughSequence, 0, staffTimeline(conversation, member) ? conversation.internal_sequence : conversation.public_sequence);
     return messagingIntent(context, actor, r.requestId, ['read', conversation.id, through], () => {
-      recordMessagingRead(context, conversation, member, through);
+      recordMessagingRead(context, actor, conversation, member, through);
       const next = Math.max(through, member.read_sequence); context.db.update('messaging_members', member.id, { read_sequence: next }); return { throughSequence: next };
     });
   });

@@ -304,3 +304,76 @@ test('switching chats cancels a waiting first read and a concurrent denial still
     expect(owner.getSnapshot().error).toContain('access');
   } finally { owner.dispose(); }
 });
+
+test('peer read evidence refreshes at the same revision and expires outside the current live coverage', async () => {
+  const f = workspaceFixture(52), controller = new MessagingWorkspaceController(f.source, 'me');
+  f.mutable.capabilities = async () => ({ enabled: true, directory: 'everyone', canSupport: false, maxParticipants: 100,
+    maxMessageLength: 20000, maxUploadBytes: 1000, readSharing: false, directReadReceipts: 'required' });
+  const own = (sequence: number, readAt?: number | null) => ({ ...workspaceMessage(sequence), authorId: 'me', readAt });
+  const receipt = (sequence: number) => controller.getSnapshot().messages.find(row => row.sequence === sequence)?.readAt;
+  f.messages[0] = own(1, 8);
+  f.messages[51] = own(52, null);
+  try {
+    await controller.start(); await controller.select('one'); await flush();
+    const head = [...f.watchers][0]!;
+    head.options.onConnection?.('connected');
+    expect(receipt(52)).toBeNull();
+    f.messages[51] = own(52, 100); f.emit();
+    expect(receipt(52)).toBe(100);
+    expect(controller.getSnapshot().messages.at(-1)?.revision).toBe(1);
+    f.messages[51] = own(52, null); f.emit();
+    expect(receipt(52)).toBeNull();
+    f.messages[51] = own(52, 111); f.emit();
+    f.messages[51] = own(52); f.emit();
+    expect(receipt(52)).toBeUndefined();
+    f.messages[51] = own(52, 117); f.emit();
+    head.options.onConnection?.('unavailable');
+    head.options.onConnection?.('connected');
+    expect(receipt(52) == null).toBe(true);
+    head.listener(f.page('one'));
+    expect(receipt(52)).toBe(117);
+
+    await controller.older(); await flush();
+    const history = [...f.watchers].find(watch => watch !== head)!;
+    expect(receipt(1)).toBe(8);
+    f.messages[0] = own(1, null); f.emit();
+    expect(receipt(1)).toBeNull();
+    f.messages[0] = own(1, 9); f.emit();
+    expect(receipt(1)).toBe(9);
+    controller.observeVisible(52);
+    await Bun.sleep(200);
+    expect(f.watchers.size).toBe(1);
+    expect(receipt(1) == null).toBe(true);
+    history.listener(f.page('one', history.options.query));
+    expect(receipt(1) == null).toBe(true);
+    head.options.onError?.(new MessagingLiveError('MESSAGING_LIVE_INVALIDATED', false));
+    head.listener(f.page('one'));
+    expect(controller.getSnapshot().messages).toEqual([]);
+  } finally { controller.dispose(); }
+});
+
+test('visible-end marks coalesce to the newest presented sequence only within their selection', async () => {
+  const f = workspaceFixture(5), controller = new MessagingWorkspaceController(f.source, 'me');
+  let resume!: () => void;
+  f.mutable.conversations.markRead = async (id, sequence) => {
+    expect(id).toBe('one');
+    f.reads.push(sequence);
+    if (sequence === 1 || sequence === 4) await new Promise<void>(resolve => { resume = resolve; });
+    return { throughSequence: sequence, unreadCount: 0 };
+  };
+  try {
+    await controller.start(); await controller.select('one');
+    const first = controller.markPresented(1);
+    const newer = controller.markPresented(3);
+    const stale = controller.markPresented(2);
+    expect(f.reads).toEqual([1]);
+    resume(); await Promise.all([first, newer, stale]);
+    expect(f.reads).toEqual([1, 3]);
+    const pending = controller.markPresented(4);
+    const newerAgain = controller.markPresented(5);
+    await controller.select('two'); resume();
+    await Promise.all([pending, newerAgain]);
+    expect(f.reads).toEqual([1, 3, 4]);
+    expect(controller.getSnapshot().conversation?.unreadCount).toBe(3);
+  } finally { controller.dispose(); }
+});

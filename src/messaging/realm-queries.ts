@@ -3,6 +3,7 @@ import type { DatabaseReadQueryConnection, DatabaseReadQueryContext } from '../d
 import type { ConversationRecord, DurableMessage, MessagingContact } from './contracts';
 import type { Row } from '../sync/types';
 import { assertMessagingMember, canReviewMessagingConversation, captureMessagingActor, memberKey, projectMessage, staffTimeline, type ConversationRow, type MemberRow, type MessageRow, type MessagingActor } from './realm-model';
+import { directMessageProjector } from './read-evidence';
 import { messagingReviewAudience } from './review-model';
 import { messagingSupportStaffFilter } from './support-admission';
 import { admittedInbox, assertInboxActor, readInboxSummary, UNREAD_CHAT } from './inbox-queries';
@@ -22,7 +23,8 @@ export function projectMessagingConversation(database: DatabaseReadQueryConnecti
   const participants = database.query<MemberRow>('SELECT * FROM messaging_members WHERE conversation_id=? AND scope_id=? AND active=1 ORDER BY joined_at,participant_id LIMIT 100').all(conversation.id, actor.scopeId);
   const last = database.query<MessageRow>(`SELECT * FROM messaging_messages WHERE conversation_id=? AND ${sequence}>=?${visible} ORDER BY ${sequence} DESC LIMIT 1`).get(conversation.id, member.history_from);
   const unread = database.query<{ count: number }>(`SELECT count(*) AS count FROM messaging_messages WHERE conversation_id=? AND ${sequence}>? AND ${sequence}>=? AND author_id!=? AND deleted=0${visible}`).get(conversation.id, member.read_sequence, member.history_from, actor.id)!.count;
-  const original = last ? projectMessage({ ...last, mentions_json: null }, staff) : null;
+  const original = last ? directMessageProjector(database, actor, conversation, member)(
+    projectMessage({ ...last, mentions_json: null }, staff)) : null;
   // A summary is an explicitly bounded preview; full text comes only from paged history.
   const summary = original ? { ...original, text: original.text.length > 240 ? original.text.slice(0, 240) + '…' : original.text, truncated: original.text.length > 240 } : null;
   const job = conversation.owner === 'assistant' && !conversation.archived ? database.query<{ id: string; state: string }>("SELECT id,state FROM messaging_jobs WHERE conversation_id=? AND kind='assistant' AND owner_epoch=? AND context_revision=? AND message_id=? AND state IN ('pending','claimed','calling','received') ORDER BY created_at DESC,id DESC LIMIT 1")
@@ -55,7 +57,7 @@ export function readMessagingMessage({ database }: DatabaseReadQueryContext, inp
   const { conversation, member } = readMessagingMembership(database, actor, messagingId(r.conversationId)), staff = staffTimeline(conversation, member);
   const row = database.query<MessageRow>('SELECT * FROM messaging_messages WHERE id=? AND scope_id=? AND conversation_id=?').get(messagingId(r.id), actor.scopeId, conversation.id);
   if (!row || row.visibility === 'staff' && !staff || (staff ? row.sequence : row.public_sequence!) < member.history_from) messagingFail('MESSAGING_NOT_FOUND', 404);
-  return projectMessage(row, staff, reactions(database, actor, row));
+  return directMessageProjector(database, actor, conversation, member)(projectMessage(row, staff, reactions(database, actor, row)));
 }
 /** Small canonical admission query for typing; does not materialize transcript, unread counts or contact details. */
 export function readMessagingTypingMembership({ database }: DatabaseReadQueryContext, input: unknown): unknown {
@@ -131,9 +133,10 @@ export function listMessagingMessages({ database }: DatabaseReadQueryContext, in
     const index = staff ? 'messaging_staff_search' : 'messaging_public_search'; join = ` JOIN ${index} ON ${index}.rowid=m.rowid`; where.push(`${index} MATCH ?`); values.push(expression);
   }
   const rows = database.query<MessageRow>(`SELECT m.* FROM messaging_messages m${join} WHERE ${where.join(' AND ')} ORDER BY m.${sequence} ${q.after === undefined ? 'DESC' : 'ASC'} LIMIT ?`).all(...values, limit + 1);
+  const project = directMessageProjector(database, actor, conversation, member);
   const items: DurableMessage[] = []; let bytes = 0;
   for (const row of rows.slice(0, limit)) {
-    const item = projectMessage(row, staff, reactions(database, actor, row)), size = new TextEncoder().encode(JSON.stringify(item)).byteLength;
+    const item = project(projectMessage(row, staff, reactions(database, actor, row))), size = new TextEncoder().encode(JSON.stringify(item)).byteLength;
     if (bytes + size > 384 * 1024) break; bytes += size; items.push(item);
   }
   const hasMore = rows.length > items.length;

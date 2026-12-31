@@ -306,7 +306,41 @@ never adds a former member to the current group's recipient list.
 
 ### Direct read times
 
-Read sharing starts off for both people. Read your own `enabled` flag,
+The installation default is `directReadReceipts: 'mutual'`. A server and
+matching actor build containing the required-receipt change can opt in for
+internal one-to-one conversations. Check the source revision and capabilities
+before using this option. The original 2.21.0 archive predates it.
+
+```ts
+const messaging = { directReadReceipts: 'required' } as const
+```
+
+Under this policy each participant can see server acknowledgments for their
+own outgoing messages, including when either previously opted out. Inform
+users of the installation policy. The per-user switch disappears and the
+server denies preference writes with HTTP 403. Saved choices survive a return
+to mutual mode. A policy change never timestamps a historical cursor.
+A previously unread message becomes eligible on an actual advance that
+covers it. Required-only evidence stays private after a return to mutual.
+Existing voluntary evidence still depends on both original and current grants.
+
+Read `capabilities().directReadReceipts` before presenting controls. Missing
+means the older mutual policy. In required mode `readSharing` is false in
+capabilities because preferences cannot be edited. The read-sharing query
+returns effective flags and `policy: 'required'`. The message page, live
+replacement, point result and sender's conversation preview can carry
+`readAt` in Unix milliseconds. Replace this field even at the same message
+revision. Clear it on missing/null values, disconnection or lost authority.
+Only an admitted sender can see the other user's evidence. Groups, support,
+portal, assistant, staff notes, edits and removals have no inline read time.
+Blocks in either direction prevent new evidence and suppress disclosure.
+Do not infer a read from delivery, presence, selection or a notification.
+Use one active history stream per page. Send `markRead` only after genuine
+presentation. The server records a client acknowledgment, not proof of attention.
+
+#### Mutual sharing and read details
+
+In mutual mode, sharing starts off for both people. Read your own `enabled` flag,
 `revision` and the current `mutual` state with
 `messaging.conversations.readSharing(id)`. Use
 `setReadSharing(id, enabled, revision, { requestId })` on that same client
@@ -316,7 +350,7 @@ preference before changing it again.
 `conversations.readTime(id, messageId)` returns `{ readAt }` in epoch
 milliseconds for the sender's eligible direct message. The time comes
 from the first advancing read acknowledgment that covers the message.
-Both people must have opted in before the message was sent and still
+Under mutual policy both people must have opted in before the message was sent and still
 share at lookup. Withdrawing and opting in again starts a new interval.
 Missing evidence, edited or deleted content and messages outside the
 shared interval yield `null`. The service retains up to 1,024 acknowledgment

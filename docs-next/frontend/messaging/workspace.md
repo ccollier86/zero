@@ -401,7 +401,14 @@ popover nor the timeline stores an additional identity or permission record.
 
 ### Sharing read times
 
-Each person can enable **Conversation options → Share read times** in a
+With the [required direct receipt policy](../../backend/messaging/configuration.md#direct-read-times),
+the workspace hides the preference. A single check means accepted. A double
+check appears on your own eligible message while a current authorized page
+contains the recipient's acknowledgment. Open details for its local time.
+The visible-end and manual cursor policies still control when to acknowledge.
+Both full and floating chat use the same rules.
+
+By default, each person can enable **Conversation options → Share read times** in a
 direct chat. Both switches start off. When both people opt in, open the
 time on one of your new messages to see when the server acknowledged the
 recipient's read position. The workspace uses the existing visible-end

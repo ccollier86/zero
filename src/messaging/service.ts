@@ -8,6 +8,7 @@ import { runWithLoggingAttribution } from '../logging/logging-attribution';
 import type { ResolvedMessagingConfig } from './config';
 import type { MessagingRuntime } from './runtime';
 import { createZeroRuntimeServiceKey } from '../runtime/zero-app-runtime';
+import type { ReceiptProjection } from './read-evidence';
 import type { MessagingActor } from './realm-model';
 import { messagingIntentTransportKey } from './realm';
 import { createMessagingActorResolver, sameMessagingAdmission } from './authority';
@@ -161,25 +162,46 @@ export class MessagingService {
       }
       return labels;
     };
-    const decorate = (rows: readonly ConversationRecord[]) => directMessagingDisplay(rows, people).map(row => {
-      const assistant = row.assistantId ? this.deps.config.assistants[row.assistantId] : undefined;
-      const inbox = row.inboxId ? this.deps.config.supportInboxes?.[row.inboxId] : undefined;
-      return { ...row, ...(assistant ? { assistantName: assistant.name } : {}), ...(inbox ? { inboxTitle: inbox.title } : {}) };
-    });
+    const required = this.deps.config.directReadReceipts === 'required';
+    const eligiblePeer = (peerId: string) => this.deps.directory.notificationRecipient(scope, messagingId(peerId), false, 'direct');
+    // Never let a private actor key escape the facade. Check each distinct Guardian
+    // recipient once per result, never cache eligibility across live snapshots.
+    const releaseMessages = () => {
+      const eligibility = new Map<string, boolean>();
+      return <T extends DurableMessage>(item: T): T => {
+        if (!('receiptPeerId' in item) && item.readAt === undefined) return item;
+        const { receiptPeerId, ...message } = item as ReceiptProjection;
+        if (required && receiptPeerId && item.authorId === identity.userId && item.readAt != null) {
+          if (!eligibility.has(receiptPeerId)) eligibility.set(receiptPeerId, eligiblePeer(receiptPeerId));
+          if (eligibility.get(receiptPeerId)) return message as T;
+        }
+        return { ...message, readAt: null } as T;
+      };
+    };
+    const decorate = (rows: readonly ConversationRecord[]) => {
+      const release = releaseMessages();
+      return directMessagingDisplay(rows, people).map(row => {
+        const assistant = row.assistantId ? this.deps.config.assistants[row.assistantId] : undefined;
+        const inbox = row.inboxId ? this.deps.config.supportInboxes?.[row.inboxId] : undefined;
+        return { ...row, ...(row.lastMessage ? { lastMessage: release(row.lastMessage) } : {}),
+          ...(assistant ? { assistantName: assistant.name } : {}), ...(inbox ? { inboxTitle: inbox.title } : {}) };
+      });
+    };
     const conversation = async (id: string, signal?: AbortSignal, directPeer?: string) => {
       const captured = actor(), check = final(captured, !!directPeer, directPeer ? [directPeer] : []);
       const row = await read<ConversationRecord>('messaging.conversation', { id: messagingId(id),
         ...(directPeer ? { directPeer, contactsOnly: this.deps.config.directory === 'contacts' } : {}) }, signal);
       check(); const result = decorate([row])[0]!; check(); return result;
     };
-    const message = (conversationId: string, id: string, signal?: AbortSignal) => read<DurableMessage>('messaging.message', { conversationId: messagingId(conversationId), id: messagingId(id) }, signal);
-    /** Match the current Guardian account and tenant, including support-only portal restrictions. */
-    const eligiblePeer = (peerId: string) => this.deps.directory.notificationRecipient(scope, messagingId(peerId), false, 'direct');
+    const message = async (conversationId: string, id: string, signal?: AbortSignal) => {
+      const item = await read<DurableMessage>('messaging.message', { conversationId: messagingId(conversationId), id: messagingId(id) }, signal);
+      return releaseMessages()(item);
+    };
     /** Never expose a peer key or a unilateral choice in the browser-facing preference. */
     const readSharing = async (id: string, signal?: AbortSignal): Promise<MessagingReadSharing> => {
       const { peerId, enabled, mutual, revision } = await read<MessagingReadSharing & { peerId: string }>(
         'messaging.conversation.read-sharing', { id }, signal);
-      return { enabled, revision, mutual: mutual && eligiblePeer(peerId) };
+      return { enabled, revision, mutual: mutual && eligiblePeer(peerId), ...(required ? { policy: 'required' as const } : {}) };
     };
     const changeConversation = (id: string, expectedRevision: number, action: string, value: unknown, options: MessagingMutationOptions) => {
       const target = messagingId(id), revision = messagingInteger(expectedRevision);
@@ -240,7 +262,9 @@ export class MessagingService {
       capabilities: async () => {
         const captured = actor();
         return { enabled: true, directory: this.deps.config.directory, canSupport: captured.staff, maxMessageLength: this.deps.config.maxMessageLength, maxParticipants: this.deps.config.maxParticipants, maxUploadBytes: this.deps.config.maxUploadBytes,
-          ...(!captured.portal && captured.kind === 'user' ? { readSharing: true, sharedItems: true, floatingInbox: true } : {}),
+          ...(!captured.portal && captured.kind === 'user' ? {
+            directReadReceipts: required ? 'required' as const : 'mutual' as const,
+            readSharing: !required, sharedItems: true, floatingInbox: true } : {}),
           ...(!captured.portal && captured.kind === 'user' && mentionScope ? { mentions: true } : {}),
           ...(!captured.portal && captured.kind === 'user' && writeScope ? { reuseMatchingDirect: true } : {}),
           ...(!captured.portal && captured.directEpochs === undefined ? { historyPeriods: true } : {}),
@@ -327,6 +351,8 @@ export class MessagingService {
         }),
         readSharing: (id, opts) => audit('read.sharing', messagingId(id), () => readSharing(id, opts?.signal)),
         setReadSharing: async (id, enabled, expectedRevision, options) => {
+          // Reject even a cached, previously successful opt-out transport key.
+          if (required) { actor(true); messagingFail('MESSAGING_FORBIDDEN', 403); }
           if (typeof enabled !== 'boolean') messagingFail('MESSAGING_INPUT_INVALID', 422);
           const opts = mutation(options), input = { id: messagingId(id), enabled, expectedRevision: messagingInteger(expectedRevision, 0) };
           // Positive consent needs a current peer at commit. A member can still turn off an old preference.
@@ -344,7 +370,10 @@ export class MessagingService {
       },
       messages: {
         get: (conversationId, id, opts) => audit('history', messagingId(conversationId), () => message(conversationId, id, opts?.signal)),
-        list: (conversationId, query = {}, opts) => audit('history', messagingId(conversationId), () => read('messaging.messages', { conversationId: messagingId(conversationId), query }, opts?.signal)),
+        list: (conversationId, query = {}, opts) => audit('history', messagingId(conversationId), async () => {
+          const page = await read<MessagingPage<DurableMessage>>('messaging.messages', { conversationId: messagingId(conversationId), query }, opts?.signal);
+          return required ? { ...page, items: page.items.map(releaseMessages()) } : page;
+        }),
         send: (conversationId, input, options) => {
           const r = cloneDatabaseSerializableValue(messagingRecord(input, ['text', 'mentions', 'attachmentIds', 'visibility', 'expectedOwnerEpoch'])) as Readonly<Record<string, unknown>>, opts = mutation(options);
           const text = r.mentions === undefined ? '' : messagingText(r.text, this.deps.config.maxMessageLength, true);

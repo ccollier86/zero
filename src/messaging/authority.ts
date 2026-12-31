@@ -62,12 +62,14 @@ export function createMessagingActorResolver(authority: MessagingAuthority, conf
       }
     }
     return { scopeId, id, kind: 'user', staff, portal: config.portal === true && !staff, assistantPolicies, groupPolicies, supportPolicies, inboxPolicies, inboxStaffPolicies,
+      ...(config.directReadReceipts === 'required' && (!config.portal || staff) ? { requiredDirectReads: true as const } : {}),
       ...(graph ? { directEpochs, relationshipEpochs } : {}) };
   };
 }
 /** Every release/commit and typing recheck uses the same current server-owned admission projection. */
 export function sameMessagingAdmission(first: MessagingActor, second: MessagingActor): boolean {
   return first.id === second.id && first.scopeId === second.scopeId && first.kind === second.kind && first.staff === second.staff
+    && first.requiredDirectReads === second.requiredDirectReads
     && Boolean(first.portal) === Boolean(second.portal)
     && (['assistantPolicies', 'groupPolicies', 'supportPolicies', 'inboxPolicies', 'inboxStaffPolicies'] as const).every(key =>
       messagingHash(first[key] ?? {}) === messagingHash(second[key] ?? {}))

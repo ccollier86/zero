@@ -12,6 +12,7 @@ import { resolveMessagingAssistants, type MessagingAssistantConfig, type Resolve
 import { resolveMessagingGroups, type MessagingGroupConfig, type ResolvedMessagingGroup } from './group-config';
 import { resolveMessagingSupportEntries, type MessagingSupportEntryConfig, type ResolvedMessagingSupportEntry } from './support-entry-config';
 import { resolveMessagingSupportInboxes, type MessagingSupportInboxConfig, type ResolvedMessagingSupportInbox } from './support-inbox-config';
+import type { DirectReadReceiptPolicy } from './contracts';
 import type { MessagingRelationshipPolicy } from './relationship-policy';
 import type { ServiceDataScope } from '../auth/service-data-scope';
 export type { MessagingSupportEntryConfig } from './support-entry-config';
@@ -27,6 +28,8 @@ export type MessagingNoticeAccepted = (
 export interface MessagingConfig {
   /** Ordinary members use private routed support only; authorized support staff retain their existing backend workspace. */
   portal?: boolean;
+  /** Internal direct chats only. Defaults to mutual per-conversation consent. */
+  directReadReceipts?: DirectReadReceiptPolicy;
   directory?: 'everyone' | 'contacts';
   history?: 'all' | 'since-join';
   rootDirectory?: string;
@@ -50,6 +53,7 @@ export interface MessagingConfig {
 }
 export interface ResolvedMessagingConfig {
   readonly portal: boolean;
+  readonly directReadReceipts: DirectReadReceiptPolicy;
   readonly directory: 'everyone' | 'contacts'; readonly history: 'all' | 'since-join'; readonly rootDirectory: string;
   readonly createExecutor: SubprocessDatabaseExecutorFactory; readonly defaultActorEntrypoint: string | null;
   readonly maxMessageLength: number; readonly maxParticipants: number; readonly maxActiveDatabases: number; readonly maxDatabaseFiles: number; readonly maxUploadBytes: number;
@@ -68,7 +72,7 @@ export interface ResolvedMessagingConfig {
 export function resolveMessagingConfig(input: boolean | MessagingConfig | undefined, projectRoot: string, auth: NormalizedAuthBehaviorConfig | null): ResolvedMessagingConfig | false {
   if (input === false || input === undefined) return false;
   if (!auth) throw new Error('[messaging] Guardian must be enabled.');
-  const r = input === true ? {} : messagingRecord(input, ['portal', 'directory', 'history', 'rootDirectory', 'actors', 'maxMessageLength', 'maxParticipants', 'maxActiveDatabases', 'maxDatabaseFiles', 'maxUploadBytes', 'support', 'assistant', 'assistants', 'groups', 'relationships', 'notifications', 'jobs']);
+  const r = input === true ? {} : messagingRecord(input, ['portal', 'directReadReceipts', 'directory', 'history', 'rootDirectory', 'actors', 'maxMessageLength', 'maxParticipants', 'maxActiveDatabases', 'maxDatabaseFiles', 'maxUploadBytes', 'support', 'assistant', 'assistants', 'groups', 'relationships', 'notifications', 'jobs']);
   if (r.portal !== undefined && typeof r.portal !== 'boolean') throw new Error('[messaging] portal must be boolean.');
   if (r.portal === true && r.support === false) throw new Error('[messaging] Portal messaging requires support admission.');
   if (r.rootDirectory !== undefined && (typeof r.rootDirectory !== 'string' || !r.rootDirectory.trim() || r.rootDirectory.includes('\0'))) throw new Error('[messaging] Invalid private messaging root.');
@@ -102,7 +106,8 @@ export function resolveMessagingConfig(input: boolean | MessagingConfig | undefi
   const notificationPath = messagingNotificationPath(notice === false ? '/messages' : notice.path ?? '/messages');
   const jobs = r.jobs === undefined ? {} : messagingRecord(r.jobs, ['concurrency']);
   const jobConcurrency = jobs.concurrency === undefined || jobs.concurrency === 'max' ? 100 : messagingInteger(jobs.concurrency, 1, 100);
-  return Object.freeze({ portal: r.portal === true, directory: messagingChoice(r.directory ?? 'everyone', ['everyone', 'contacts']), history: messagingChoice(r.history ?? 'all', ['all', 'since-join']),
+  const directReadReceipts = r.directReadReceipts === undefined ? 'mutual' : messagingChoice(r.directReadReceipts, ['mutual', 'required']);
+  return Object.freeze({ portal: r.portal === true, directReadReceipts, directory: messagingChoice(r.directory ?? 'everyone', ['everyone', 'contacts']), history: messagingChoice(r.history ?? 'all', ['all', 'since-join']),
     rootDirectory: resolve(projectRoot, r.rootDirectory as string ?? 'data/zero.messaging'),
     createExecutor: createSubprocessDatabaseExecutorFactory({ ...actors, actorFlag: MESSAGING_ACTOR_FLAG } as unknown as SubprocessDatabaseExecutorFactoryOptions), defaultActorEntrypoint: entry,
     maxMessageLength: messagingInteger(r.maxMessageLength ?? 20000, 1, 20000), maxParticipants: messagingInteger(r.maxParticipants ?? 100, 2, 100), maxActiveDatabases, maxDatabaseFiles,

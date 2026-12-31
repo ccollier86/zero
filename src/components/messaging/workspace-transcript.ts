@@ -4,13 +4,44 @@ import type { MessagingClient, MessagingWatchOptions } from '../../messaging/cli
 export class MessagingWorkspaceTranscript {
   private latest: MessagingPage<DurableMessage> | null = null; private historyFrom = 1; private historyRevision = 0; private historyVisibility: 'conversation' | 'staff' | null = null;
   private stopRange: (() => void) | undefined; private startingRange = false; private rangeEpoch = 0; private rangeStart = 0; private rangeEnd = 0;
+  // Evidence belongs to current authorized projections. A cached row or a
+  // delayed send acknowledgment cannot grant (or revoke) a peer read.
+  private readonly headReads = new Map<string, Pick<DurableMessage, 'revision' | 'readAt'>>();
+  private readonly olderReads = new Map<string, Pick<DurableMessage, 'revision' | 'readAt'>>();
   private visible: number | undefined; private timer: ReturnType<typeof setTimeout> | undefined;
   constructor(private readonly source: MessagingClient, private readonly id: string,
     private readonly current: () => boolean, private readonly options: MessagingWatchOptions<unknown>,
-    private readonly read: () => readonly DurableMessage[], private readonly accept: (rows: readonly DurableMessage[], hasOlder?: boolean, hasNewer?: boolean) => void,
-    private readonly following: () => boolean, private readonly maximum: number) {}
-  receive(page: MessagingPage<DurableMessage>): void {
+    private readonly read: () => readonly DurableMessage[], private readonly update: (rows: readonly DurableMessage[], hasOlder?: boolean, hasNewer?: boolean) => void,
+    private readonly following: () => boolean, private readonly maximum: number,
+    private readonly readOwner?: string) {}
+  private replaceReads(target: typeof this.headReads, rows: readonly DurableMessage[]) {
+    target.clear();
+    for (const row of rows) {
+      if (row.authorId !== this.readOwner || row.conversationId !== this.id || row.authorKind !== 'user'
+        || row.visibility !== 'conversation' || row.deleted || row.editedAt !== null) continue;
+      target.set(row.id, { revision: row.revision, readAt: row.readAt });
+    }
+  }
+  private accept(rows: readonly DurableMessage[], hasOlder?: boolean, hasNewer?: boolean) {
+    if (!this.readOwner) { this.update(rows, hasOlder, hasNewer); return; }
+    this.update(rows.map(row => {
+      // Overlap is owned by the head, including an explicit null or omission.
+      const source = this.headReads.get(row.id) ?? this.olderReads.get(row.id);
+      const readAt = source?.revision === row.revision ? source.readAt : undefined;
+      if (row.readAt === readAt) return row;
+      return { ...row, readAt };
+    }), hasOlder, hasNewer);
+  }
+  /** An unavailable projection cannot continue to display its private evidence. */
+  clearReads(olderOnly = false): void {
+    if (!this.olderReads.size && (olderOnly || !this.headReads.size)) return;
+    if (!olderOnly) this.headReads.clear();
+    this.olderReads.clear();
+    if (this.current()) this.accept(this.read());
+  }
+  receive(page: MessagingPage<DurableMessage>, live = false): void {
     if (!this.current() || !this.admit(page)) return; this.latest = page;
+    if (this.readOwner && live) this.replaceReads(this.headReads, page.items);
     const incoming = this.merge([], page.items), old = this.read();
     if (old.length && incoming.length && incoming[0]!.sequence > old.at(-1)!.sequence + 1) {
       if (!this.following()) { this.accept(old, undefined, true); return; }
@@ -66,26 +97,28 @@ export class MessagingWorkspaceTranscript {
     this.rangeStart = anchor.sequence; this.rangeEnd = anchor.sequence + 49;
     this.startingRange = true;
     try { const stop = this.source.watchMessages(this.id, page => {
-      if (!this.current() || epoch !== this.rangeEpoch || !this.admit(page)) return;
+      if (!this.current() || epoch !== this.rangeEpoch || !this.admit(page) || epoch !== this.rangeEpoch) return;
+      if (this.readOwner) this.replaceReads(this.olderReads, page.items);
       this.rangeEnd = Math.max(this.rangeStart, ...page.items.map(row => row.sequence));
       const retained = new Set(this.read().map(row => row.id));
       this.accept(this.merge(this.read(), page.items.filter(row => retained.has(row.id))));
       // The byte budget can return fewer than the nominal 50 rows.
       this.watchOlder();
-    }, { ...this.options, query: { after: anchor.sequence - 1, limit: 50 } });
+    }, { ...this.options, query: { after: anchor.sequence - 1, limit: 50 },
+      onConnection: state => { if (epoch === this.rangeEpoch && state !== 'connected') this.clearReads(true); } });
       if (epoch === this.rangeEpoch) this.stopRange = stop; else stop();
     } catch { this.options.onError?.(new Error('Historical message updates are unavailable.')); }
     finally { if (epoch === this.rangeEpoch) this.startingRange = false; }
   }
-  close(): void { clearTimeout(this.timer); this.stopHistorical(); this.latest = null; }
-  private stopHistorical(): void { ++this.rangeEpoch; this.stopRange?.(); this.stopRange = undefined; this.startingRange = false; this.rangeStart = this.rangeEnd = 0; }
+  close(): void { clearTimeout(this.timer); this.stopHistorical(); this.headReads.clear(); this.latest = null; }
+  private stopHistorical(): void { ++this.rangeEpoch; this.stopRange?.(); this.stopRange = undefined; this.startingRange = false; this.rangeStart = this.rangeEnd = 0; this.clearReads(true); }
   private admit(page: MessagingPage<DurableMessage>): boolean {
     const grant = page.history; if (!grant) return this.historyRevision === 0;
     if (!Number.isSafeInteger(grant.from) || grant.from < 1 || !Number.isSafeInteger(grant.revision) || grant.revision < this.historyRevision) return false;
     if (grant.revision === this.historyRevision && (grant.from !== this.historyFrom || grant.visibility !== this.historyVisibility)) return false;
     const changed = grant.from !== this.historyFrom || this.historyVisibility !== null && grant.visibility !== this.historyVisibility;
     this.historyFrom = grant.from; this.historyRevision = grant.revision; this.historyVisibility = grant.visibility;
-    if (changed) { this.stopHistorical(); this.latest = null; this.accept([]); }
+    if (changed) { this.headReads.clear(); this.olderReads.clear(); this.stopHistorical(); this.latest = null; this.accept([]); }
     return true;
   }
 }

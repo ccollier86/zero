@@ -12,6 +12,12 @@ export function assertMessagingMessage(value: unknown): asserts value is Durable
   const r = record(value); for (const key of ['id', 'conversationId', 'authorId']) text(r[key]);
   text(r.text, 20000); for (const key of ['sequence', 'revision', 'createdAt']) integer(r[key]);
   if (r.editedAt !== null) integer(r.editedAt);
+  if ('receiptPeerId' in r) bad();
+  if (r.readAt !== undefined) {
+    assertMessagingReadTime({ readAt: r.readAt });
+    if (r.visibility !== 'conversation' || r.authorKind !== 'user' || r.deleted || r.editedAt !== null
+      || r.revision !== 1 || r.readAt !== null && r.readAt < r.createdAt) bad();
+  }
   if (!['user', 'external', 'assistant'].includes(r.authorKind) || !['conversation', 'staff'].includes(r.visibility) || typeof r.deleted !== 'boolean' || !Array.isArray(r.attachmentIds) || r.attachmentIds.length > 10 || !Array.isArray(r.reactions) || r.reactions.length > 8) bad();
   r.attachmentIds.forEach((id: unknown) => text(id)); r.reactions.forEach((item: unknown) => { const reaction = record(item); text(reaction.emoji, 32); integer(reaction.count); if (typeof reaction.selected !== 'boolean') bad(); });
   if (r.mentions !== undefined) {
@@ -83,6 +89,7 @@ export function assertMessagingCapabilities(value: unknown): asserts value is Me
   const r = record(value);
   if (typeof r.enabled !== 'boolean' || !['everyone', 'contacts'].includes(r.directory) || typeof r.canSupport !== 'boolean') bad();
   for (const key of ['assistant', 'notifications', 'support', 'supportAssistant', 'portal', 'supportInboxes', 'historyPeriods', 'readSharing', 'reuseMatchingGroup', 'reuseMatchingDirect', 'sharedItems', 'mentions', 'floatingInbox']) if (r[key] !== undefined && typeof r[key] !== 'boolean') bad();
+  if (r.directReadReceipts !== undefined && (!['mutual', 'required'].includes(r.directReadReceipts) || r.portal === true)) bad();
   if (r.historyPeriods === true && (r.portal === true || r.directOnly === true)) bad();
   if ((r.readSharing === true || r.mentions === true || r.reuseMatchingDirect === true || r.sharedItems === true || r.floatingInbox === true) && r.portal === true) bad();
   if (r.portal === true && (r.support !== true || r.canSupport !== false) || r.supportInboxes === true && r.support !== true) bad();
@@ -156,7 +163,8 @@ export function assertMessagingReadPosition(value: unknown): void { const r = re
 /** Reject malformed consent states and unexpected peer preferences. */
 export function assertMessagingReadSharing(value: unknown): void {
   const r = record(value);
-  if (Object.keys(r).length !== 3 || typeof r.enabled !== 'boolean' || typeof r.mutual !== 'boolean' || r.mutual && !r.enabled) bad();
+  if (r.policy !== undefined && (!['mutual', 'required'].includes(r.policy) || r.policy === 'required' && !r.enabled)) bad();
+  if (Object.keys(r).length !== (r.policy === undefined ? 3 : 4) || typeof r.enabled !== 'boolean' || typeof r.mutual !== 'boolean' || r.mutual && !r.enabled) bad();
   integer(r.revision);
 }
 /** Accept only a nullable server instant that is representable by the browser's Date. */

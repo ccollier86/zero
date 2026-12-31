@@ -39,7 +39,7 @@ afterAll(async () => {
   browserAssets.clear();
   if (scratch) await rm(scratch, { recursive: true });
 }, 30000);
-async function fixture(support: boolean | 'website' | 'review' | 'notice-review' | 'notices' | 'portal' = false, maxParticipants = 100, stateSync = false, managed = false) {
+async function fixture(support: boolean | 'website' | 'review' | 'notice-review' | 'notices' | 'portal' = false, maxParticipants = 100, stateSync = false, managed = false, directReadReceipts?: 'required') {
   const root = await mkdtemp(join(scratch, 'messaging-workspace-native-')); await mkdir(join(root, 'app'));
   const reservation = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('Synthetic port reservation') });
   const port = reservation.port!; await reservation.stop(true); const base = 'http://127.0.0.1:' + port;
@@ -53,7 +53,7 @@ async function fixture(support: boolean | 'website' | 'review' | 'notice-review'
   const app = await createApp({ projectRoot: root, appDir: join(root, 'app'), outDir: join(root, 'out'), generatedDir: join(root, 'generated'), storageDir: join(root, 'storage'),
     app: { publicUrl: base },
     db: { mode: 'file', path: join(root, 'app.db') }, systemDb: { mode: 'file', path: join(root, 'system.db') }, tables: {},
-    auth: { bootstrap: 'public', presence: { enabled: true } }, messaging: { maxParticipants, ...(managed ? { groups: { team: { name: 'Administrators' } } } : {}), ...(support === 'portal' ? { portal: true } : {}),
+    auth: { bootstrap: 'public', presence: { enabled: true } }, messaging: { maxParticipants, ...(directReadReceipts ? { directReadReceipts } : {}), ...(managed ? { groups: { team: { name: 'Administrators' } } } : {}), ...(support === 'portal' ? { portal: true } : {}),
       support: support === 'website' ? { entries: { website: { origin: base, assistant: false } } } : support === 'portal' ? { inboxes: { frontdesk: { title: 'Front desk' }, billing: { title: 'Billing' } }, defaultInbox: 'frontdesk' } : hasSupport ? {} : false,
       ...(provider ? { assistant: { model: 'synthetic/chat' } } : {}), ...(noticeReview || notices ? { notifications: true } : {}) }, logging: false,
     ai: provider ? { autoDetect: false, providers: { synthetic: { type: 'openai-compatible', apiKey: 'synthetic-test-key', baseURL: 'http://127.0.0.1:' + provider.port + '/v1' } } } : false,
@@ -1406,6 +1406,79 @@ browserTest('phone jump counts incoming rows, yields to touch and preserves the 
     expect(errors).toEqual([]);
   } finally { await page.close(); await f.close(); }
 }, 90_000);
+
+browserTest('required direct receipts follow both real reader cursors on phone and desktop and disappear on block', async () => {
+  const f = await fixture(false, 100, false, false, 'required');
+  const admin = await lease!.browser.newPage();
+  const peer = await lease!.browser.newPage({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true });
+  const errors: string[] = [], sharingRequests: string[] = [];
+  for (const page of [admin, peer]) {
+    page.setDefaultTimeout(12000);
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => { if (request.url().endsWith('/read-sharing')) sharingRequests.push(request.method()); });
+  }
+  const direct = '[data-conversation-id="' + f.conversation.id + '"]';
+  const bubble = (page: typeof admin, text: string) =>
+    page.locator('.zero-messaging-transcript [data-message-id]').filter({ hasText: text });
+  const check = (row: Locator, state: 'accepted' | 'read') => row.locator('[data-slot=message-delivery][data-state=' + state + ']').waitFor();
+  const confirmed = (page: typeof admin, sequence: number) => page.waitForResponse(response =>
+    response.url().endsWith('/read') && response.request().method() === 'POST' && response.request().postDataJSON()?.throughSequence === sequence);
+  const settings = async (page: typeof admin) => {
+    await page.getByRole('button', { name: 'Conversation options', exact: true }).click();
+    await page.getByRole('button', { name: 'Search messages' }).waitFor();
+    expect(await page.getByText('Share read times', { exact: true }).count()).toBe(0);
+    await page.keyboard.press('Escape');
+  };
+  try {
+    await Promise.all([admin.goto(f.base + '/workspace'), peer.goto(f.base + '/workspace?user=peer')]);
+    await admin.locator(direct).waitFor();
+    await peer.locator(direct).tap();
+    const first = bubble(peer, 'Synthetic native history 55');
+    await check(first, 'accepted');
+    await settings(peer);
+    // An inbox preview supplies no read evidence. Opening and focusing the visible end does.
+    await admin.bringToFront();
+    const firstRead = confirmed(admin, 55);
+    await admin.locator(direct).click();
+    expect((await firstRead).ok()).toBe(true);
+    await check(first, 'read');
+    expect(await bubble(admin, 'Synthetic native history 55').locator('[data-slot=message-delivery]').count()).toBe(0);
+    await settings(admin);
+
+    await peer.getByRole('button', { name: 'Back to conversations' }).tap();
+    await peer.locator(direct).waitFor();
+    await admin.bringToFront();
+    const input = admin.getByRole('textbox', { name: 'Message', exact: true });
+    const text = 'Reply requiring a newly presented cursor';
+    await input.fill(text); await input.press('Enter');
+    const reply = bubble(admin, text);
+    await check(reply, 'accepted');
+    await peer.locator(direct).filter({ hasText: text }).waitFor();
+    await peer.bringToFront();
+    const secondRead = confirmed(peer, 56);
+    await peer.locator(direct).tap();
+    expect((await secondRead).ok()).toBe(true);
+    await check(reply, 'read');
+    await admin.bringToFront();
+    await reply.getByRole('button', { name: /Message info/ }).click();
+    const time = admin.locator('[data-read-time] time');
+    await time.waitFor();
+    const id = await reply.getAttribute('data-message-id');
+    const exact = await f.call('GET', '/api/messaging/conversations/' + f.conversation.id + '/messages/' + id + '/read-time',
+      undefined, f.admin.accessToken);
+    expect(await time.getAttribute('datetime')).toBe(new Date(exact.readAt).toISOString());
+    const contact = '/api/messaging/contacts/' + f.admin.user.userId;
+    await f.call('POST', contact + '/block', {}, f.peer.accessToken, crypto.randomUUID());
+    await check(reply, 'accepted');
+    await check(first, 'accepted');
+    await time.waitFor({ state: 'detached' });
+    await f.call('POST', contact + '/unblock', {}, f.peer.accessToken, crypto.randomUUID());
+    await check(reply, 'read');
+    await check(first, 'read');
+    expect(sharingRequests).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await admin.close(); await peer.close(); await f.close(); }
+}, 90000);
 
 browserTest('direct read times require two opt-ins, an acknowledged read and continuing consent in the open panel', async () => {
   const f = await fixture();

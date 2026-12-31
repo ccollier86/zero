@@ -110,7 +110,8 @@ export function WorkspaceManage({ controller, state, shape, peerLabel, connected
         {peer && <Button type="button" className="zero-messaging-new-group" variant="secondary" disabled={busy} onClick={() => setPanel('group')}>
           <Users aria-hidden="true" /><span>Start a group</span>
         </Button>}
-        {open && conversation.kind === 'direct' && state.live === 'connected' && state.capabilities?.readSharing &&
+        {open && conversation.kind === 'direct' && state.live === 'connected' && state.capabilities?.readSharing
+          && state.capabilities.directReadReceipts !== 'required' &&
           <WorkspaceReadSharing key={conversation.revision} controller={controller} conversationId={conversation.id} revision={conversation.revision} />}
         {configured && <p className="zero-messaging-workspace-hint">Membership and name are managed by organization policy.</p>}
         {owner && !configured && <>

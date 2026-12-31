@@ -1,7 +1,7 @@
 /** Public wire-shape validation only; capabilities are not proof of current authority or worker health. */
 import { expect, test } from 'bun:test';
 import { createMessagingClient } from './messaging-client';
-import { assertMessagingInboxSummary, assertMessagingCapabilities, assertMessagingContact, assertMessagingConversation, assertMessagingDirectoryEntry, assertMessagingPage, assertMessagingSupportInbox, assertMessagingSupportQueueItem } from './messaging-response';
+import { assertMessagingMessage, assertMessagingReadSharing, assertMessagingInboxSummary, assertMessagingCapabilities, assertMessagingContact, assertMessagingConversation, assertMessagingDirectoryEntry, assertMessagingPage, assertMessagingSupportInbox, assertMessagingSupportQueueItem } from './messaging-response';
 
 const legacy = { enabled: true, directory: 'everyone', canSupport: false,
   maxMessageLength: 20000, maxParticipants: 100, maxUploadBytes: 16 * 1024 * 1024 };
@@ -103,4 +103,23 @@ test('inbox summary is a strict ordered subset of requested shortcuts and cannot
   expect((await response).heads).toEqual([direct]);
   expect(paths).toEqual(['/api/messaging/inbox-summary?ids=first%2Cunavailable%2Clast']);
   await expect(client.inboxSummary!([])).rejects.toThrow();
+});
+
+test('required receipts preserve old pages and reject malformed timestamps, disclosures and policies', () => {
+  const message = { id: 'outbound', conversationId: 'direct', authorId: 'a', text: 'hello', revision: 1,
+    visibility: 'conversation', authorKind: 'user', createdAt: 100, sequence: 1,
+    editedAt: null, deleted: false, attachmentIds: [], reactions: [] };
+  for (const extra of [{}, { readAt: null }, { readAt: 101 }]) {
+    expect(() => assertMessagingMessage({ ...message, ...extra })).not.toThrow();
+  }
+  for (const extra of [{ readAt: 99 }, { readAt: '101' }, { readAt: NaN }, { readAt: 8_640_000_000_000_001 },
+    { receiptPeerId: 'b' }, { deleted: true }, { revision: 2 }, { editedAt: 101 }, { visibility: 'staff' }, { authorKind: 'assistant' }]) {
+    expect(() => assertMessagingMessage({ ...message, readAt: 101, ...extra })).toThrow();
+  }
+  for (const policy of ['required', 'mutual']) {
+    assertMessagingCapabilities({ ...legacy, directReadReceipts: policy });
+    assertMessagingReadSharing({ policy, revision: 0, enabled: true, mutual: false });
+  }
+  expect(() => assertMessagingCapabilities({ ...legacy, directReadReceipts: 'yes' })).toThrow();
+  expect(() => assertMessagingReadSharing({ policy: 'required', enabled: false, mutual: false, revision: 0 })).toThrow();
 });

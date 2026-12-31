@@ -6,6 +6,8 @@ import { messagingArray, messagingChoice, messagingFail, messagingHash, messagin
 import { canHandleMessagingSupport } from './support-admission';
 import { captureMessagingMentions } from './message-mentions';
 export interface MessagingActor { scopeId: string; id: string; kind: 'user' | 'external' | 'assistant'; staff: boolean; portal?: boolean; assistantPolicies?: Readonly<Record<string, string>>; groupPolicies?: Readonly<Record<string, string>>; supportPolicies?: Readonly<Record<string, string>>; inboxPolicies?: Readonly<Record<string, string>>; inboxStaffPolicies?: Readonly<Record<string, string>>;
+  /** Internal Guardian projection only. Never a request field. */
+  requiredDirectReads?: true;
   directEpochs?: Readonly<Record<string, string>>; relationshipEpochs?: Readonly<Record<string, string>>;
   visitor?: { readonly sessionId: string; readonly tokenHash: string; readonly entryId: string; readonly policyHash: string; readonly conversationId: string } }
 export type ConversationRow = Row & { id: string; scope_id: string; kind: ConversationKind; title: string; revision: number; created_at: number; updated_at: number; public_updated_at: number; archived: number;
@@ -15,10 +17,11 @@ export type MessageRow = Row & { id: string; scope_id: string; conversation_id: 
 
 /** Minted by the service, not forwarded from an HTTP body. Actor validation repeats inside the worker. */
 export function captureMessagingActor(input: unknown): MessagingActor {
-  const r = messagingRecord(input, ['scopeId', 'id', 'kind', 'staff', 'portal', 'assistantPolicies', 'groupPolicies', 'supportPolicies', 'inboxPolicies', 'inboxStaffPolicies', 'directEpochs', 'relationshipEpochs', 'visitor']);
+  const r = messagingRecord(input, ['scopeId', 'id', 'kind', 'staff', 'portal', 'requiredDirectReads', 'assistantPolicies', 'groupPolicies', 'supportPolicies', 'inboxPolicies', 'inboxStaffPolicies', 'directEpochs', 'relationshipEpochs', 'visitor']);
   const scopeId = messagingText(r.scopeId, 263), tenantId = scopeId.startsWith('tenant:') ? scopeId.slice(7) : '';
   if (scopeId !== 'application' && (!tenantId || tenantId.length > 256 || tenantId.trim() !== tenantId || /\p{Cc}/u.test(tenantId)) || typeof r.staff !== 'boolean') messagingFail('MESSAGING_FORBIDDEN', 403);
   if (r.portal !== undefined && (typeof r.portal !== 'boolean' || r.portal && (r.kind !== 'user' || r.staff))) messagingFail('MESSAGING_FORBIDDEN', 403);
+  if (r.requiredDirectReads !== undefined && (r.requiredDirectReads !== true || r.kind !== 'user' || r.portal)) messagingFail('MESSAGING_FORBIDDEN', 403);
   const policies = (input: unknown) => {
     const result: Record<string, string> = Object.create(null);
     for (const [id, hash] of Object.entries(messagingRegistry(input, 32))) {
@@ -33,6 +36,7 @@ export function captureMessagingActor(input: unknown): MessagingActor {
   const visitor = r.visitor === undefined ? undefined : messagingRecord(r.visitor, ['sessionId', 'tokenHash', 'entryId', 'policyHash', 'conversationId']);
   if (visitor && (r.kind !== 'external' || r.staff || !/^[a-f0-9]{64}$/.test(String(visitor.tokenHash)) || !/^[a-f0-9]{64}$/.test(String(visitor.policyHash)))) messagingFail('MESSAGING_FORBIDDEN', 403);
   return { scopeId, id: messagingId(r.id), kind: messagingChoice(r.kind, ['user', 'external', 'assistant']), staff: r.staff,
+    ...(r.requiredDirectReads === true ? { requiredDirectReads: true as const } : {}),
     ...(r.portal === undefined ? {} : { portal: r.portal as boolean }),
     ...(r.assistantPolicies === undefined ? {} : { assistantPolicies: policies(r.assistantPolicies) }), ...(r.groupPolicies === undefined ? {} : { groupPolicies: policies(r.groupPolicies) }),
     ...(r.supportPolicies === undefined ? {} : { supportPolicies: policies(r.supportPolicies) }),

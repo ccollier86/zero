@@ -37,7 +37,7 @@ export function WorkspaceReadSharing(scope: Scope) {
   /** Compare the caller's revision and display only server-confirmed consent. */
   async function change(enabled: boolean) {
     const abort = active.current;
-    if (!choice || !abort || !current(scope) || phase !== 'ready' || enabled === choice.enabled) return;
+    if (!choice || choice.policy === 'required' || !abort || !current(scope) || phase !== 'ready' || enabled === choice.enabled) return;
     setPhase('saving');
     try {
       const updated = await controller.source.conversations.setReadSharing(conversationId, enabled, choice.revision,
@@ -48,13 +48,15 @@ export function WorkspaceReadSharing(scope: Scope) {
     }
   }
 
+  // The server may have changed policy since this client loaded capabilities.
+  if (choice?.policy === 'required' || phase === 'checking') return null;
   return <div className="zero-messaging-read-sharing">
     <label htmlFor={id}><Clock aria-hidden="true" /><span>Share read times</span>
       {choice && <Switch id={id} checked={choice.enabled} aria-describedby={description}
         disabled={phase !== 'ready'} onCheckedChange={value => { void change(value); }} />}
     </label>
     <p id={description} role="status">
-      {phase === 'checking' ? 'Checking preference…' : phase === 'saving' ? 'Saving…'
+      {phase === 'saving' ? 'Saving…'
         : phase === 'unknown' ? 'Change unconfirmed. Check the saved preference.'
         : phase === 'unavailable' ? 'Read sharing is currently unavailable.'
         : choice?.mutual ? 'Both of you share read times for new messages. Either person can turn this off.'
@@ -67,7 +69,6 @@ export function WorkspaceReadSharing(scope: Scope) {
 
 /** Fetch only for an open, own-message detail. Never derive a time from delivery or an unread count. */
 export function MessageReadTime({ messageId, ...scope }: Scope & { messageId: string }) {
-  const timeZone = useUserTimeZone();
   const { controller, conversationId, revision } = scope;
   const [readAt, setReadAt] = useState<number | null>(null);
   useEffect(() => {
@@ -94,7 +95,12 @@ export function MessageReadTime({ messageId, ...scope }: Scope & { messageId: st
     refresh();
     return () => { document.removeEventListener('visibilitychange', refresh); abort?.abort(); stop?.(); };
   }, [controller, conversationId, messageId, revision]);
-  if (readAt === null || !current(scope)) return null;
+  return readAt !== null && current(scope) ? <ReadTimeLabel readAt={readAt} /> : null;
+}
+
+/** One accessible, localized read time for mutual watches and required page projections. */
+export function ReadTimeLabel({ readAt }: { readAt: number }) {
+  const timeZone = useUserTimeZone();
   const date = new Date(readAt);
   return Number.isFinite(date.getTime()) ? <div data-read-time="">Read <time dateTime={date.toISOString()}>
     {new Intl.DateTimeFormat(undefined, { timeZone, dateStyle: 'full', timeStyle: 'long' }).format(date)}

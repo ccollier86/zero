@@ -53,7 +53,7 @@ export class MessagingWorkspaceController {
   private readonly inbox: WorkspaceInbox;
   private readonly sends: MessagingWorkspaceSends; private readonly uploads: MessagingWorkspaceUploads;
   private readonly commands: MessagingWorkspaceCommands;
-  private reading: Promise<void> | null = null; private readonly readPositions = new Map<string, number>();
+  private reading: { through: number; task: Promise<void> } | null = null; private readonly readPositions = new Map<string, number>();
   private refreshing: { epoch: number; task: Promise<void>; again: boolean } | null = null;
   private deferredRefresh: number | null = null;
   readonly continuity?: WorkspaceContinuity;
@@ -133,7 +133,7 @@ export class MessagingWorkspaceController {
       if (!current()) return;
       this.deniedSelections.delete(id);
       this.set({ conversation }); this.receivePeople(people.items);
-      const onError = (error: unknown) => { if (!current()) return; if (error instanceof MessagingLiveError && !error.retryable) this.denySelection(); else this.set({ live: 'unavailable' }); };
+      const onError = (error: unknown) => { if (!current()) return; if (error instanceof MessagingLiveError && !error.retryable) this.denySelection(); else { this.transcript?.clearReads(); this.set({ live: 'unavailable' }); } };
       this.stopPeople = this.source.watchPeople?.(id, page => {
         if (!current()) return; ++this.peopleGeneration;
         // An authoritative full snapshot replaces old optional photo fields,
@@ -142,14 +142,19 @@ export class MessagingWorkspaceController {
       }, { signal, onError });
       if (!current()) { this.stopPeople?.(); return; }
       this.transcript = new MessagingWorkspaceTranscript(this.source, id, current, { signal, onError }, () => this.state.messages,
-        (messages, hasOlder, hasNewer) => { if (current()) this.set({ messages, ...(hasOlder === undefined ? {} : { hasOlder }), ...(hasNewer === undefined ? {} : { hasNewer }) }); }, () => this.following, this.maximum);
+        (messages, hasOlder, hasNewer) => { if (current()) this.set({ messages, ...(hasOlder === undefined ? {} : { hasOlder }), ...(hasNewer === undefined ? {} : { hasNewer }) }); }, () => this.following, this.maximum,
+        conversation.kind === 'direct' && this.state.capabilities?.directReadReceipts === 'required' ? this.userId : undefined);
       if (anchor) { this.following = false; this.transcript.receive(anchor); }
       this.transcript.receive(page);
       this.stopHead = this.source.watchMessages(id, value => { if (!current()) return;
-        this.transcript?.receive(value);
+        this.transcript?.receive(value, true);
         // A consent or membership change can reach the head before the inbox, including an off-page selection.
         if (this.deferredRefresh === epoch || value.history && value.history.revision > (this.state.conversation?.revision ?? 0)) void this.refreshSelected(epoch);
-      }, { signal, query: { limit: 50 }, onError, onConnection: live => { if (current()) this.set({ live }); } });
+      }, { signal, query: { limit: 50 }, onError, onConnection: live => {
+        if (!current()) return;
+        if (live !== 'connected') this.transcript?.clearReads();
+        this.set({ live });
+      } });
       if (current()) this.set({ loading: false });
     } catch { if (current()) this.denySelection(); }
   }
@@ -203,17 +208,35 @@ export class MessagingWorkspaceController {
     if (!this.current() || epoch !== this.selection) throw new DOMException('Messaging selection changed.', 'AbortError'); return file;
   }
   markPresented(sequence: number, expectedId = this.state.selectedId): Promise<void> {
-    const id = this.state.selectedId; if (!id || id !== expectedId || !this.current() || !this.state.messages.some(row => row.sequence === sequence) || sequence <= (this.readPositions.get(id) ?? 0)) return Promise.resolve();
-    if (this.reading) return this.reading;
-    const epoch = this.selection, requestId = crypto.randomUUID();
-    let work!: Promise<void>; work = (async () => { try {
-      const result = await this.source.conversations.markRead(id, sequence, { requestId, signal: this.selectedAbort?.signal });
-      if (this.current() && epoch === this.selection) { if (!this.readPositions.has(id) && this.readPositions.size >= 256) this.readPositions.delete(this.readPositions.keys().next().value!);
-        this.readPositions.set(id, result.throughSequence); this.set({ readError: null,
-        conversations: this.state.conversations.map(row => row.id === id ? { ...row, unreadCount: result.unreadCount } : row),
-        conversation: this.state.conversation ? { ...this.state.conversation, unreadCount: result.unreadCount } : null }); }
-    } catch { if (this.current() && epoch === this.selection) this.set({ readError: 'Read position was not confirmed. New-message counts have not been cleared locally.' }); }
-    finally { if (this.reading === work) this.reading = null; } })(); this.reading = work; return work;
+    const id = this.state.selectedId, signal = this.selectedAbort?.signal;
+    if (!id || id !== expectedId || !this.current() || !signal || signal.aborted
+      || !this.state.messages.some(row => row.sequence === sequence) || sequence <= (this.readPositions.get(id) ?? 0)) return Promise.resolve();
+    // A later visible-end dwell may complete while the prior request is in
+    // flight. Coalesce only those presented ordinals, never the latest head.
+    if (this.reading) {
+      this.reading.through = Math.max(this.reading.through, sequence);
+      return this.reading.task;
+    }
+    const owner = this.reading = { through: sequence, task: Promise.resolve() };
+    const current = () => this.current() && !signal.aborted && this.reading === owner;
+    owner.task = (async () => {
+      try {
+        while (current()) {
+          const through = owner.through;
+          const result = await this.source.conversations.markRead(id, through, { requestId: crypto.randomUUID(), signal });
+          if (!current()) return;
+          if (!this.readPositions.has(id) && this.readPositions.size >= 256) this.readPositions.delete(this.readPositions.keys().next().value!);
+          this.readPositions.set(id, result.throughSequence);
+          this.set({ readError: null,
+            conversations: this.state.conversations.map(row => row.id === id ? { ...row, unreadCount: result.unreadCount } : row),
+            conversation: this.state.conversation ? { ...this.state.conversation, unreadCount: result.unreadCount } : null });
+          if (owner.through <= Math.max(through, result.throughSequence)) return;
+        }
+      } catch {
+        if (current()) this.set({ readError: 'Read position was not confirmed. New-message counts have not been cleared locally.' });
+      } finally { if (this.reading === owner) this.reading = null; }
+    })();
+    return owner.task;
   }
   async retry(): Promise<void> {
     if (!this.current() || this.state.status === 'loading' && this.started) return;

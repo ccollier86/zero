@@ -109,3 +109,15 @@ test('public support entries require a fixed secure origin, explicit tenant owne
   let invoked = false; const accessor = Object.defineProperty({}, 'website', { enumerable: true, get() { invoked = true; return {}; } });
   expect(() => resolve(accessor)).toThrow(); expect(invoked).toBe(false);
 });
+
+test('direct receipt policy defaults to mutual and requires an exact explicit installation opt-in', () => {
+  const auth = resolveAuthBehaviorConfig();
+  const resolve = (input: unknown) => resolveMessagingConfig(input as never, '/synthetic', auth);
+  for (const config of [true, {}, { directReadReceipts: 'mutual' }]) {
+    expect(resolve(config)).toMatchObject({ directReadReceipts: 'mutual' });
+  }
+  expect(resolve({ directReadReceipts: 'required' })).toMatchObject({ directReadReceipts: 'required' });
+  for (const directReadReceipts of [null, true, false, 1, 'always', ' required ', ['required']]) {
+    expect(() => resolve({ directReadReceipts })).toThrow();
+  }
+});

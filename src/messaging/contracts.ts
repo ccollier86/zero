@@ -4,8 +4,9 @@ import type { MessagingAttachmentsApi } from './attachment-contracts';
 import type { UserAvatarPresentation } from '../auth/auth-user-avatar-types';
 export interface MessagingMutationOptions { readonly requestId: string; readonly signal?: AbortSignal }
 export interface MessagingReadOptions { readonly signal?: AbortSignal }
+export type DirectReadReceiptPolicy = 'mutual' | 'required';
 /** A private per-direct-conversation preference. Revision belongs to the requesting member only. */
-export interface MessagingReadSharing { readonly enabled: boolean; readonly mutual: boolean; readonly revision: number }
+export interface MessagingReadSharing { readonly policy?: DirectReadReceiptPolicy; readonly enabled: boolean; readonly mutual: boolean; readonly revision: number }
 /** Server time of the first retained peer acknowledgment, or null when no evidence may be shown. */
 export interface MessagingReadTime { readonly readAt: number | null }
 export type ConversationKind = 'direct' | 'group' | 'support' | 'assistant';
@@ -44,6 +45,8 @@ export interface DurableMessage {
   readonly id: string; readonly conversationId: string; readonly sequence: number; readonly revision: number;
   readonly authorId: string; readonly authorKind: 'user' | 'external' | 'assistant';
   readonly visibility: 'conversation' | 'staff'; readonly text: string; readonly createdAt: number;
+  /** Sender-only, server-confirmed direct receipt in milliseconds. Absence or null conveys no evidence. */
+  readonly readAt?: number | null;
   readonly mentions?: readonly MessagingMention[];
   readonly editedAt: number | null; readonly deleted: boolean; readonly attachmentIds: readonly string[];
   readonly reactions: readonly { readonly emoji: string; readonly count: number; readonly selected: boolean }[];
@@ -97,7 +100,9 @@ export interface MessagingSupportQueueItem { readonly id: string; readonly owner
 export interface MessagingCapabilities { readonly enabled: boolean; readonly directory: 'everyone' | 'contacts'; readonly canSupport: boolean; readonly maxMessageLength: number; readonly maxParticipants: number; readonly maxUploadBytes: number;
   /** Participant discovery is scoped to conversations.people. Send-time checks remain authoritative. */
   readonly mentions?: boolean;
-  /** Discovery only. Direct participants must independently consent for each conversation. */
+  /** An omitted policy uses the original mutual consent rules. */
+  readonly directReadReceipts?: DirectReadReceiptPolicy;
+  /** Discovery of direct read-time support. Only mutual installations allow preference changes. */
   readonly readSharing?: boolean;
   /** Discovery only. Each past membership is authorized independently on the server. */
   readonly historyPeriods?: boolean;
