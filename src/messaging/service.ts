@@ -171,7 +171,7 @@ export class MessagingService {
       return <T extends DurableMessage>(item: T): T => {
         if (!('receiptPeerId' in item) && item.readAt === undefined) return item;
         const { receiptPeerId, ...message } = item as ReceiptProjection;
-        if (required && receiptPeerId && item.authorId === identity.userId && item.readAt != null) {
+        if (required && receiptPeerId && (item.authorId === identity.userId || item.authorId === receiptPeerId) && item.readAt != null) {
           if (!eligibility.has(receiptPeerId)) eligibility.set(receiptPeerId, eligiblePeer(receiptPeerId));
           if (eligibility.get(receiptPeerId)) return message as T;
         }

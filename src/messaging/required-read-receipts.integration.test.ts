@@ -138,14 +138,14 @@ test('required SDK and live projections acknowledge only the reader, direction a
     const proof = await a.conversations.readTime(id, first.id);
     expect(proof.readAt).toBeGreaterThanOrEqual(start);
     expect(proof.readAt).toBeLessThanOrEqual(end);
-    await until(() => seenByAlice(first)?.readAt === proof.readAt && detail === proof.readAt);
+    await until(() => seenByAlice(first)?.readAt === proof.readAt && seenByBob(first)?.readAt === proof.readAt && detail === proof.readAt);
     expect(seenByAlice(first)).not.toHaveProperty('receiptPeerId');
     expect(seenByAlice(second)?.readAt ?? null).toBeNull();
-    expect(seenByBob(first)?.readAt ?? null).toBeNull();
-    expect(await b.conversations.readTime(id, first.id)).toEqual({ readAt: null });
+    expect(seenByBob(first)?.readAt).toEqual(proof.readAt);
+    expect(await b.conversations.readTime(id, first.id)).toEqual(proof);
     expect((await a.messages.list(id, { search: 'First' })).items[0]?.readAt).toEqual(proof.readAt);
     expect((await a.messages.get(id, first.id)).readAt).toEqual(proof.readAt);
-    expect((await b.messages.get(id, first.id)).readAt ?? null).toBeNull();
+    expect((await b.messages.get(id, first.id)).readAt).toEqual(proof.readAt);
 
     await b.conversations.markRead(id, first.sequence, { requestId: 'read-first' });
     await b.conversations.markRead(id, 0, { requestId: 'older' });
@@ -155,13 +155,14 @@ test('required SDK and live projections acknowledge only the reader, direction a
     await a.conversations.markRead(id, reply.sequence, { requestId: 'read-reply' });
     const reverse = await b.conversations.readTime(id, reply.id);
     expect(reverse.readAt).toBeNumber();
-    await until(() => seenByBob(reply)?.readAt === reverse.readAt && preview?.readAt === reverse.readAt);
+    await until(() => seenByBob(reply)?.readAt === reverse.readAt && seenByAlice(reply)?.readAt === reverse.readAt && preview?.readAt === reverse.readAt);
     expect(preview).not.toHaveProperty('receiptPeerId');
     expect((await b.conversations.get(id)).lastMessage?.readAt).toEqual(reverse.readAt);
-    expect((await a.conversations.get(id)).lastMessage?.readAt ?? null).toBeNull();
-    expect(seenByAlice(reply)?.readAt ?? null).toBeNull();
+    expect((await a.conversations.get(id)).lastMessage?.readAt).toEqual(reverse.readAt);
+    expect(seenByAlice(reply)?.readAt).toEqual(reverse.readAt);
     await b.contacts.block(alice.id, { requestId: 'block' });
-    await until(() => detail === null && seenByAlice(first)?.readAt == null && seenByBob(reply)?.readAt == null && preview?.readAt == null);
+    await until(() => detail === null && seenByAlice(first)?.readAt == null && seenByBob(first)?.readAt == null
+      && seenByAlice(reply)?.readAt == null && seenByBob(reply)?.readAt == null && preview?.readAt == null);
     expect((await a.messages.get(id, first.id)).readAt ?? null).toBeNull();
     expect(await b.conversations.readTime(id, reply.id)).toEqual({ readAt: null });
     await b.conversations.markRead(id, second.sequence, { requestId: 'blocked-read' });
@@ -298,7 +299,8 @@ test('public native PKCE grants need messaging write scope to acknowledge a read
     expect((await reader.call(thread + '/read', 'read-only', mark)).status).toBe(403);
     expect(await alice.messaging.conversations.readTime(id, sent.id)).toEqual({ readAt: null });
     expect((await writer.call(thread + '/read', 'native-read', mark)).status).toBe(200);
-    expect((await alice.messaging.messages.get(id, sent.id)).readAt).toBeNumber();
+    const ownRead = (await alice.messaging.messages.get(id, sent.id)).readAt;
+    expect(ownRead).toBeNumber();
     const response = await writer.call(thread + '/messages', 'native-sent', { text: 'Mobile' });
     expect(response.status).toBe(200);
     const reply = await response.json() as DurableMessage;
@@ -314,7 +316,8 @@ test('public native PKCE grants need messaging write scope to acknowledge a read
     const page = await (await reader.call(thread + '/messages?limit=50')).json() as { items: DurableMessage[] };
     expect(page.items.every(item => !('receiptPeerId' in item))).toBe(true);
     expect(page.items.find(item => item.id === reply.id)?.readAt).toEqual(readAt);
-    expect(page.items.find(item => item.id === sent.id)?.readAt ?? null).toBeNull();
+    expect(page.items.find(item => item.id === sent.id)?.readAt).toEqual(ownRead);
+    expect(await (await reader.call(thread + '/messages/' + sent.id + '/read-time')).json()).toEqual({ readAt: ownRead });
     expect((await reader.revoke()).status).toBe(200);
     expect((await reader.call(point)).status).toBe(401);
     expect((await writer.call(point)).status).toBe(200);

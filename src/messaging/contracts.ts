@@ -45,7 +45,7 @@ export interface DurableMessage {
   readonly id: string; readonly conversationId: string; readonly sequence: number; readonly revision: number;
   readonly authorId: string; readonly authorKind: 'user' | 'external' | 'assistant';
   readonly visibility: 'conversation' | 'staff'; readonly text: string; readonly createdAt: number;
-  /** Sender-only, server-confirmed direct receipt in milliseconds. Absence or null conveys no evidence. */
+  /** Recipient acknowledgement in epoch milliseconds for either direct participant under required policy. Absence or null conveys no evidence. */
   readonly readAt?: number | null;
   readonly mentions?: readonly MessagingMention[];
   readonly editedAt: number | null; readonly deleted: boolean; readonly attachmentIds: readonly string[];

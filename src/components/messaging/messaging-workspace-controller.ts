@@ -143,7 +143,7 @@ export class MessagingWorkspaceController {
       if (!current()) { this.stopPeople?.(); return; }
       this.transcript = new MessagingWorkspaceTranscript(this.source, id, current, { signal, onError }, () => this.state.messages,
         (messages, hasOlder, hasNewer) => { if (current()) this.set({ messages, ...(hasOlder === undefined ? {} : { hasOlder }), ...(hasNewer === undefined ? {} : { hasNewer }) }); }, () => this.following, this.maximum,
-        conversation.kind === 'direct' && this.state.capabilities?.directReadReceipts === 'required' ? this.userId : undefined);
+        conversation.kind === 'direct' && this.state.capabilities?.directReadReceipts === 'required');
       if (anchor) { this.following = false; this.transcript.receive(anchor); }
       this.transcript.receive(page);
       this.stopHead = this.source.watchMessages(id, value => { if (!current()) return;

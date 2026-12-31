@@ -403,8 +403,10 @@ popover nor the timeline stores an additional identity or permission record.
 
 With the [required direct receipt policy](../../backend/messaging/configuration.md#direct-read-times),
 the workspace hides the preference. A single check means accepted. A double
-check appears on your own eligible message while a current authorized page
-contains the recipient's acknowledgment. Open details for its local time.
+check appears on both copies of the same eligible message while a current
+authorized page contains the recipient's acknowledgment. On incoming messages
+the label is **Read by you**. Open details for its local time. An edit has
+no revision-specific acknowledgment, so the double check clears.
 The visible-end and manual cursor policies still control when to acknowledge.
 Both full and floating chat use the same rules.
 

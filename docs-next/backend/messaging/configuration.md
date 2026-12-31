@@ -315,8 +315,8 @@ before using this option. The original 2.21.0 archive predates it.
 const messaging = { directReadReceipts: 'required' } as const
 ```
 
-Under this policy each participant can see server acknowledgments for their
-own outgoing messages, including when either previously opted out. Inform
+Under this policy both participants see the same server acknowledgment for
+each eligible direct message, including when either previously opted out. Inform
 users of the installation policy. The per-user switch disappears and the
 server denies preference writes with HTTP 403. Saved choices survive a return
 to mutual mode. A policy change never timestamps a historical cursor.
@@ -328,11 +328,15 @@ Read `capabilities().directReadReceipts` before presenting controls. Missing
 means the older mutual policy. In required mode `readSharing` is false in
 capabilities because preferences cannot be edited. The read-sharing query
 returns effective flags and `policy: 'required'`. The message page, live
-replacement, point result and sender's conversation preview can carry
+replacement, point result and either party’s conversation preview can carry
 `readAt` in Unix milliseconds. Replace this field even at the same message
 revision. Clear it on missing/null values, disconnection or lost authority.
-Only an admitted sender can see the other user's evidence. Groups, support,
-portal, assistant, staff notes, edits and removals have no inline read time.
+The recipient sees their own acknowledgment. The sender sees that same time.
+Groups, support, portal, assistant, staff notes and removals have no inline
+read time. Edits keep the original sequence. Its cursor has no revision
+information, so the original acknowledgment stays in the bounded ledger but
+is never applied to revised text, even after a later cursor advance. Send a
+new message to obtain a distinct acknowledgment.
 Blocks in either direction prevent new evidence and suppress disclosure.
 Do not infer a read from delivery, presence, selection or a notification.
 Use one active history stream per page. Send `markRead` only after genuine
@@ -348,7 +352,8 @@ to save a deliberate choice. After an uncertain response, reload the
 preference before changing it again.
 
 `conversations.readTime(id, messageId)` returns `{ readAt }` in epoch
-milliseconds for the sender's eligible direct message. The time comes
+milliseconds for an eligible direct message. In mutual mode only the sender
+can query it. In required mode both participants can. The time comes
 from the first advancing read acknowledgment that covers the message.
 Under mutual policy both people must have opted in before the message was sent and still
 share at lookup. Withdrawing and opting in again starts a new interval.
@@ -358,7 +363,7 @@ ranges per reader per conversation. A missing time says nothing about
 whether the recipient saw the message.
 
 The browser SDK also exposes `messaging.watchReadTime(id, messageId,
-listener, { signal })` for a visible sender detail. The same authorization
+listener, { signal })` for an authorized message detail. The same authorization
 and consent checks apply to every snapshot. Replace the prior timestamp
 when `readAt` becomes null, clear it on disconnection, and unsubscribe
 when the detail closes. Custom clients without this watch can use the

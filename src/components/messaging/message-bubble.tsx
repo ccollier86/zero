@@ -23,11 +23,11 @@ import './messaging.css';
 import './composer-mentions.css';
 
 const DELIVERY_LABELS: Record<MessageDeliveryState, string> = { queued: 'Queued', sending: 'Sending', accepted: 'Saved by server', delivered: 'Delivered', read: 'Read', failed: 'Failed', unknown: 'Delivery not confirmed' };
-export interface MessageDeliveryIndicatorProps { state: MessageDeliveryState }
+export interface MessageDeliveryIndicatorProps { state: MessageDeliveryState; readByYou?: boolean }
 /** Describe only the delivery state supplied by the caller. */
-export function MessageDeliveryIndicator({ state }: MessageDeliveryIndicatorProps) {
+export function MessageDeliveryIndicator({ state, readByYou }: MessageDeliveryIndicatorProps) {
   const Icon = state === 'read' || state === 'delivered' ? CheckCheck : state === 'accepted' ? Check : state === 'sending' ? Loader : state === 'failed' || state === 'unknown' ? CircleAlert : Clock;
-  return <span data-slot="message-delivery" data-state={state} className="zero-messaging-delivery"><Icon aria-hidden="true" className="size-3" /><span>{DELIVERY_LABELS[state]}</span></span>;
+  return <span data-slot="message-delivery" data-state={state} className="zero-messaging-delivery"><Icon aria-hidden="true" className="size-3" /><span>{state === 'read' && readByYou ? 'Read by you' : DELIVERY_LABELS[state]}</span></span>;
 }
 interface MessageBubbleDisplayProps<Attachment extends MessagingAttachmentDisplay> {
   message: MessagingMessageDisplay<Attachment>; own?: boolean; onAttachment?: (attachment: Attachment) => void;
@@ -53,16 +53,20 @@ interface MessageBubbleDisplayProps<Attachment extends MessagingAttachmentDispla
 /** Existing generic-Storage bubble contract remains source/type compatible. */
 export interface MessageBubbleProps extends MessageBubbleDisplayProps<MessagingAttachment> {}
 /** Native private attachments use the conversation facade, not generic Storage coordinates. */
-export interface NativeMessageBubbleProps extends MessageBubbleDisplayProps<NativeMessagingAttachmentDisplay> {}
+export interface NativeMessageBubbleProps extends MessageBubbleDisplayProps<NativeMessagingAttachmentDisplay> {
+  /** Show the same server-confirmed receipt on the recipient's copy of a required direct message. */
+  incomingReceipt?: boolean;
+}
 export function MessageBubble(props: MessageBubbleProps) { return <MessageBubbleDisplay {...props} />; }
 export function NativeMessageBubble(props: NativeMessageBubbleProps) { return <MessageBubbleDisplay {...props} />; }
 /** Preserve one observable article per message even when adjacent authors are grouped. */
-function MessageBubbleDisplay<Attachment extends MessagingAttachmentDisplay>({ message, mentions, own = false, onAttachment, renderAttachment, onReaction, actions, avatarActions, detailsContent, timeline, sequence, formatTime, className }: MessageBubbleDisplayProps<Attachment>) {
+function MessageBubbleDisplay<Attachment extends MessagingAttachmentDisplay>({ message, mentions, own = false, incomingReceipt, onAttachment, renderAttachment, onReaction, actions, avatarActions, detailsContent, timeline, sequence, formatTime, className }: MessageBubbleDisplayProps<Attachment> & { incomingReceipt?: boolean }) {
   const placement = useChatPopover();
   const timeZone = useUserTimeZone();
   const date = new Date(message.createdAt), validDate = Number.isFinite(date.getTime());
   const [details, setDetails] = React.useState(false);
   const hold = useMessageHold(() => setDetails(true), !!timeline && validDate);
+  const delivery = (own || incomingReceipt) && message.delivery && <MessageDeliveryIndicator state={message.delivery} readByYou={!own} />;
   const author = <span>{own ? 'You' : message.author.label}{message.author.kind === 'assistant' && <span className="zero-messaging-assistant-tag">AI</span>}</span>;
   const timestamp = validDate && <time dateTime={date.toISOString()} title={timeline?.sent ?? date.toLocaleString(undefined, { timeZone, dateStyle: 'full', timeStyle: 'long' })}>
     {formatTime ? formatTime(message.createdAt) : timeline?.time ?? date.toLocaleTimeString(undefined, { timeZone, timeStyle: 'short' })}
@@ -88,10 +92,10 @@ function MessageBubbleDisplay<Attachment extends MessagingAttachmentDisplay>({ m
             <strong>{author}</strong>
             <div>Sent <time dateTime={date.toISOString()}>{timeline.sent}</time></div>
             {details && detailsContent}
-            {own && message.delivery && <MessageDeliveryIndicator state={message.delivery} />}
+            {delivery}
           </PopoverContent>
         </Popover>}
-        {message.edited && <span>Edited</span>}{own && message.delivery && <MessageDeliveryIndicator state={message.delivery} />}{actions}
+        {message.edited && <span>Edited</span>}{delivery}{actions}
       </div>
     </div>
   </article>;

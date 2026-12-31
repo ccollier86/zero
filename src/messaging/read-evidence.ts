@@ -1,4 +1,4 @@
-/** Indexed read evidence for the current sender. No event may grant access to a conversation. */
+/** Indexed read evidence for admitted direct participants. No event may grant access to a conversation. */
 import type { DatabaseReadQueryConnection } from '../databases/database-realm';
 import type { Row } from '../sync/types';
 import type { DurableMessage } from './contracts';
@@ -50,11 +50,13 @@ export function directEvidence(database: DatabaseReadQueryConnection, actor: Mes
       || found.read_at < createdAt || found.read_at > 8_640_000_000_000_000) return null;
     return found.read_at;
   }
-  function readAt(sequence: number, createdAt: number) {
-    if (!mutual || sequence < firstVisible || sequence > peer.read_sequence) return null;
+  function readAt(sequence: number, createdAt: number, authorId: string) {
+    // Only required mode discloses the viewer's own acknowledgement on incoming messages.
+    const reader = authorId === actor.id ? peer : required && authorId === peer.participant_id ? member : null;
+    if (!reader || !mutual || sequence < firstVisible || sequence > reader.read_sequence) return null;
     // Retained voluntary receipts still require both original, current grants.
-    return (required ? lookup(requiredReaderKey(peer.id), sequence, createdAt) : null)
-      ?? (sequence >= firstShared ? lookup(peer.id, sequence, createdAt) : null);
+    return (required ? lookup(requiredReaderKey(reader.id), sequence, createdAt) : null)
+      ?? (sequence >= firstShared ? lookup(reader.id, sequence, createdAt) : null);
   }
   return { peerId: peer.participant_id, state, readAt };
 }
@@ -66,11 +68,11 @@ export function directMessageProjector(database: DatabaseReadQueryConnection, ac
   conversation: ConversationRow, member: MemberRow) {
   let disclosure: ReturnType<typeof directEvidence> | undefined;
   return (message: DurableMessage): ReceiptProjection => {
-    if (!actor.requiredDirectReads || conversation.kind !== 'direct' || message.authorId !== actor.id
+    if (!actor.requiredDirectReads || conversation.kind !== 'direct'
       || message.authorKind !== 'user' || message.visibility !== 'conversation' || message.deleted
       || message.editedAt !== null || message.revision !== 1) return message;
     disclosure ??= directEvidence(database, actor, conversation, member);
-    const readAt = disclosure.readAt(message.sequence, message.createdAt);
+    const readAt = disclosure.readAt(message.sequence, message.createdAt, message.authorId);
     return readAt === null ? { ...message, readAt } : { ...message, readAt, receiptPeerId: disclosure.peerId };
   };
 }

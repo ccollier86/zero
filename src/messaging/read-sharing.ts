@@ -75,16 +75,16 @@ export function readMessagingReadSharing({ database }: DatabaseReadQueryContext,
   return { ...state, peerId };
 }
 
-/** Look up the first covering acknowledgment for one current, own message. Missing ranges remain unknown. */
+/** Look up the first covering acknowledgment for one eligible direct message. Missing ranges remain unknown. */
 export function readMessagingReadTime({ database }: DatabaseReadQueryContext, input: unknown): MessagingReadTime & { peerId?: string } {
   const r = messagingRecord(input, ['actor', 'id', 'messageId']), messageId = messagingId(r.messageId), actor = captureMessagingActor(r.actor);
   const { conversation, member } = readMessagingMembership(database, actor, messagingId(r.id));
   const disclosure = directEvidence(database, actor, conversation, member);
   if (!disclosure.state.mutual) return { readAt: null };
-  const row = database.query<{ public_sequence: number; created_at: number }>(`SELECT public_sequence,created_at FROM messaging_messages
-    WHERE id=? AND scope_id=? AND conversation_id=? AND author_id=? AND author_kind='user'
+  const row = database.query<{ public_sequence: number; created_at: number; author_id: string }>(`SELECT public_sequence,created_at,author_id FROM messaging_messages
+    WHERE id=? AND scope_id=? AND conversation_id=? AND author_kind='user'
       AND visibility='conversation' AND deleted=0 AND edited_at IS NULL AND revision=1`)
-    .get(messageId, actor.scopeId, conversation.id, actor.id);
-  const readAt = row ? disclosure.readAt(row.public_sequence, row.created_at) : null;
+    .get(messageId, actor.scopeId, conversation.id);
+  const readAt = row ? disclosure.readAt(row.public_sequence, row.created_at, row.author_id) : null;
   return readAt === null ? { readAt } : { peerId: disclosure.peerId, readAt };
 }

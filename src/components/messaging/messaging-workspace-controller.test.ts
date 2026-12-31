@@ -305,28 +305,28 @@ test('switching chats cancels a waiting first read and a concurrent denial still
   } finally { owner.dispose(); }
 });
 
-test('peer read evidence refreshes at the same revision and expires outside the current live coverage', async () => {
+test.each(['me', 'peer'])('%s authored read evidence refreshes at the same revision and expires outside the current live coverage', async authorId => {
   const f = workspaceFixture(52), controller = new MessagingWorkspaceController(f.source, 'me');
   f.mutable.capabilities = async () => ({ enabled: true, directory: 'everyone', canSupport: false, maxParticipants: 100,
     maxMessageLength: 20000, maxUploadBytes: 1000, readSharing: false, directReadReceipts: 'required' });
-  const own = (sequence: number, readAt?: number | null) => ({ ...workspaceMessage(sequence), authorId: 'me', readAt });
+  const message = (sequence: number, readAt?: number | null) => ({ ...workspaceMessage(sequence), authorId, readAt });
   const receipt = (sequence: number) => controller.getSnapshot().messages.find(row => row.sequence === sequence)?.readAt;
-  f.messages[0] = own(1, 8);
-  f.messages[51] = own(52, null);
+  f.messages[0] = message(1, 8);
+  f.messages[51] = message(52, null);
   try {
     await controller.start(); await controller.select('one'); await flush();
     const head = [...f.watchers][0]!;
     head.options.onConnection?.('connected');
     expect(receipt(52)).toBeNull();
-    f.messages[51] = own(52, 100); f.emit();
+    f.messages[51] = message(52, 100); f.emit();
     expect(receipt(52)).toBe(100);
     expect(controller.getSnapshot().messages.at(-1)?.revision).toBe(1);
-    f.messages[51] = own(52, null); f.emit();
+    f.messages[51] = message(52, null); f.emit();
     expect(receipt(52)).toBeNull();
-    f.messages[51] = own(52, 111); f.emit();
-    f.messages[51] = own(52); f.emit();
+    f.messages[51] = message(52, 111); f.emit();
+    f.messages[51] = message(52); f.emit();
     expect(receipt(52)).toBeUndefined();
-    f.messages[51] = own(52, 117); f.emit();
+    f.messages[51] = message(52, 117); f.emit();
     head.options.onConnection?.('unavailable');
     head.options.onConnection?.('connected');
     expect(receipt(52) == null).toBe(true);
@@ -336,9 +336,9 @@ test('peer read evidence refreshes at the same revision and expires outside the 
     await controller.older(); await flush();
     const history = [...f.watchers].find(watch => watch !== head)!;
     expect(receipt(1)).toBe(8);
-    f.messages[0] = own(1, null); f.emit();
+    f.messages[0] = message(1, null); f.emit();
     expect(receipt(1)).toBeNull();
-    f.messages[0] = own(1, 9); f.emit();
+    f.messages[0] = message(1, 9); f.emit();
     expect(receipt(1)).toBe(9);
     controller.observeVisible(52);
     await Bun.sleep(200);

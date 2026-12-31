@@ -1420,7 +1420,13 @@ browserTest('required direct receipts follow both real reader cursors on phone a
   const direct = '[data-conversation-id="' + f.conversation.id + '"]';
   const bubble = (page: typeof admin, text: string) =>
     page.locator('.zero-messaging-transcript [data-message-id]').filter({ hasText: text });
-  const check = (row: Locator, state: 'accepted' | 'read') => row.locator('[data-slot=message-delivery][data-state=' + state + ']').waitFor();
+  const check = async (row: Locator, state: 'accepted' | 'read') => {
+    const status = row.locator('[data-slot=message-delivery][data-state=' + state + ']');
+    await status.waitFor();
+    const own = await row.getAttribute('data-own');
+    expect(await status.textContent()).toBe(state === 'accepted' ? 'Saved by server' : own ? 'Read' : 'Read by you');
+  };
+  const adminGate = Promise.withResolvers<void>(), peerGate = Promise.withResolvers<void>();
   const confirmed = (page: typeof admin, sequence: number) => page.waitForResponse(response =>
     response.url().endsWith('/read') && response.request().method() === 'POST' && response.request().postDataJSON()?.throughSequence === sequence);
   const settings = async (page: typeof admin) => {
@@ -1430,6 +1436,14 @@ browserTest('required direct receipts follow both real reader cursors on phone a
     await page.keyboard.press('Escape');
   };
   try {
+    // Delay the two actual visible-end cursor writes so both copies can be observed before either acknowledgment.
+    for (const [page, sequence, gate] of [[admin, 55, adminGate], [peer, 56, peerGate]] as const) {
+      await page.route('**/read', async route => {
+        const request = route.request();
+        if (request.method() === 'POST' && request.postDataJSON()?.throughSequence === sequence) await gate.promise;
+        await route.continue();
+      });
+    }
     await Promise.all([admin.goto(f.base + '/workspace'), peer.goto(f.base + '/workspace?user=peer')]);
     await admin.locator(direct).waitFor();
     await peer.locator(direct).tap();
@@ -1440,9 +1454,13 @@ browserTest('required direct receipts follow both real reader cursors on phone a
     await admin.bringToFront();
     const firstRead = confirmed(admin, 55);
     await admin.locator(direct).click();
+    const receivedFirst = bubble(admin, 'Synthetic native history 55');
+    await check(receivedFirst, 'accepted');
+    await check(first, 'accepted');
+    adminGate.resolve();
     expect((await firstRead).ok()).toBe(true);
     await check(first, 'read');
-    expect(await bubble(admin, 'Synthetic native history 55').locator('[data-slot=message-delivery]').count()).toBe(0);
+    await check(receivedFirst, 'read');
     await settings(admin);
 
     await peer.getByRole('button', { name: 'Back to conversations' }).tap();
@@ -1457,8 +1475,16 @@ browserTest('required direct receipts follow both real reader cursors on phone a
     await peer.bringToFront();
     const secondRead = confirmed(peer, 56);
     await peer.locator(direct).tap();
+    const receivedReply = bubble(peer, text);
+    await check(receivedReply, 'accepted');
+    await check(reply, 'accepted');
+    peerGate.resolve();
     expect((await secondRead).ok()).toBe(true);
     await check(reply, 'read');
+    await check(receivedReply, 'read');
+    await receivedReply.getByRole('button', { name: /Message info/ }).tap();
+    const peerTime = peer.locator('[data-read-time] time');
+    await peerTime.waitFor();
     await admin.bringToFront();
     await reply.getByRole('button', { name: /Message info/ }).click();
     const time = admin.locator('[data-read-time] time');
@@ -1467,17 +1493,41 @@ browserTest('required direct receipts follow both real reader cursors on phone a
     const exact = await f.call('GET', '/api/messaging/conversations/' + f.conversation.id + '/messages/' + id + '/read-time',
       undefined, f.admin.accessToken);
     expect(await time.getAttribute('datetime')).toBe(new Date(exact.readAt).toISOString());
+    expect(await peerTime.getAttribute('datetime')).toBe(new Date(exact.readAt).toISOString());
     const contact = '/api/messaging/contacts/' + f.admin.user.userId;
     await f.call('POST', contact + '/block', {}, f.peer.accessToken, crypto.randomUUID());
     await check(reply, 'accepted');
     await check(first, 'accepted');
+    await check(receivedFirst, 'accepted');
+    await check(receivedReply, 'accepted');
+    await peerTime.waitFor({ state: 'detached' });
     await time.waitFor({ state: 'detached' });
     await f.call('POST', contact + '/unblock', {}, f.peer.accessToken, crypto.randomUUID());
     await check(reply, 'read');
     await check(first, 'read');
+    await check(receivedFirst, 'read');
+    await check(receivedReply, 'read');
+    await f.call('PUT', '/api/messaging/conversations/' + f.conversation.id + '/messages/' + id,
+      { text: 'Changed after reading', expectedRevision: 1 }, f.admin.accessToken, crypto.randomUUID());
+    await check(bubble(admin, 'Changed after reading'), 'accepted');
+    const edited = bubble(peer, 'Changed after reading');
+    await edited.waitFor();
+    expect(await edited.locator('[data-slot=message-delivery]').count()).toBe(0);
+    await time.waitFor({ state: 'detached' });
+    await peerTime.waitFor({ state: 'detached' });
+    await admin.keyboard.press('Escape');
+    const group = await f.call('POST', '/api/messaging/conversations', {
+      kind: 'group', title: 'Unrelated group', userIds: [f.peer.user.userId, f.other.user.userId],
+    }, f.admin.accessToken, crypto.randomUUID());
+    await f.call('POST', '/api/messaging/conversations/' + group.id + '/messages',
+      { text: 'Incoming group message' }, f.peer.accessToken, crypto.randomUUID());
+    await admin.locator('[data-conversation-id="' + group.id + '"]').click();
+    const incoming = bubble(admin, 'Incoming group message');
+    await incoming.waitFor();
+    expect(await incoming.locator('[data-slot=message-delivery]').count()).toBe(0);
     expect(sharingRequests).toEqual([]);
     expect(errors).toEqual([]);
-  } finally { await admin.close(); await peer.close(); await f.close(); }
+  } finally { adminGate.resolve(); peerGate.resolve(); await admin.close(); await peer.close(); await f.close(); }
 }, 90000);
 
 browserTest('direct read times require two opt-ins, an acknowledged read and continuing consent in the open panel', async () => {
@@ -1518,6 +1568,9 @@ browserTest('direct read times require two opt-ins, an acknowledged read and con
     await peer.bringToFront();
     expect((await confirmed).ok()).toBe(true);
     await admin.bringToFront();
+    const incoming = peer.locator('.zero-messaging-transcript [data-message-id]').filter({ hasText: 'After both opted in' });
+    await incoming.waitFor();
+    expect(await incoming.locator('[data-slot=message-delivery]').count()).toBe(0);
     const info = (text: string) => transcript.locator('[data-message-id]').filter({ hasText: text }).getByRole('button', { name: /Message info/ });
     const earlier = admin.waitForResponse(r => r.url().endsWith('/read-time/live'));
     await info('Before both opted in').click();
