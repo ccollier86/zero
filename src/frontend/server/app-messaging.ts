@@ -11,6 +11,7 @@ import { MessagingRuntime } from '../../messaging/runtime';
 import { ManagedMessagingDirectory } from '../../messaging/directory';
 import { installMessagingLogging } from '../../messaging/logging-source';
 import { MessagingService, ZERO_MESSAGING } from '../../messaging/service';
+import { currentMessagingRequest } from '../../messaging/http-authority';
 import { createMessagingPlugin } from '../../messaging/plugin';
 import { MessagingAttachmentService } from '../../messaging/attachment-service';
 import { MessagingJobs, ZERO_MESSAGING_JOBS } from '../../messaging/jobs';
@@ -24,6 +25,16 @@ import { ZERO_SYNC_EPHEMERAL_CHANNEL } from '../../runtime/service-keys';
 import { ZERO_SYNC_DB } from '../../runtime/service-keys';
 import { readMessagingRelationships, relationshipNoticeRecipients } from '../../messaging/relationship-policy';
 import { observeMessagingPresentationCommits, observeMessagingSystemPresentation } from '../../messaging/presentation-invalidation';
+/** Use the same authenticated, application-selected authority for both photo GETs as for the roster. */
+export function nativePeerAudience(runtime: ZeroAppRuntime, authorization: AuthMiddlewareAuthorizationOptions) {
+  return (auth: import('../../auth/types').AuthContext, request: Request, id: string, userId: string) => {
+    const { service, authority } = currentMessagingRequest({
+      getService: () => runtime.get(ZERO_MESSAGING) ?? null, getTokenService: () => runtime.get(ZERO_AUTH_TOKEN_SERVICE) ?? null,
+      authorization, getLoggingRuntime: () => runtime.get(ZERO_LOGGING_RUNTIME) ?? null,
+    }, auth, request);
+    return service.nativeAvatarAudience(authority, id, userId, request.signal);
+  };
+}
 export async function mountManagedMessaging(input: { app: Elysia; runtime: ZeroAppRuntime; systemDB: ReactiveDB; config: ResolvedConfig; authorization: AuthMiddlewareAuthorizationOptions; startAuth(): Promise<void> }): Promise<void> {
   const { app, runtime, systemDB, config, authorization } = input;
   if (!config.messaging || config.auth === false) return;
@@ -83,6 +94,7 @@ export async function mountManagedMessaging(input: { app: Elysia; runtime: ZeroA
     dispatchFailed: () => { try { emitPlatformCodeTo(runtime.require(ZERO_OBSERVABILITY_RUNTIME), OBS_CODES.MESSAGING_JOB_DISPATCH_RETRY); } catch { /* Durable work retains its original identity. */ } } }) : null;
   if (jobs) { runtime.set(ZERO_MESSAGING_JOBS, jobs); runtime.addCleanup(async () => { runtime.clear(ZERO_MESSAGING_JOBS, jobs); await jobs.close(); }); }
   const service = new MessagingService({ runtime: content, config: config.messaging, directory, attachments, groups, getEphemeral: () => runtime.get(ZERO_SYNC_EPHEMERAL_CHANNEL) ?? null,
+    nativeAvatarsReady: () => runtime.get(ZERO_GUARDIAN_AVATARS)?.capabilities().state === 'ready',
     privateAvatar: (auth, id) => {
       const avatars = runtime.get(ZERO_GUARDIAN_AVATARS);
       if (avatars?.capabilities().state !== 'ready') return null;
@@ -92,5 +104,7 @@ export async function mountManagedMessaging(input: { app: Elysia; runtime: ZeroA
     ...(relationships ? { relationships } : {}), ...(logging ? { logging } : {}), ...(jobs ? { jobs } : {}) });
   runtime.set(ZERO_MESSAGING, service); runtime.addCleanup(() => { runtime.clear(ZERO_MESSAGING, service); });
   app.use(createMessagingVisitorRoutes(() => runtime.get(ZERO_MESSAGING) ?? null));
-  app.use(createMessagingPlugin({ getService: () => runtime.get(ZERO_MESSAGING) ?? null, getTokenService: () => runtime.get(ZERO_AUTH_TOKEN_SERVICE) ?? null, authorization, getLoggingRuntime: () => runtime.get(ZERO_LOGGING_RUNTIME) ?? null }));
+  app.use(createMessagingPlugin({
+    ...(config.messaging.nativePeerAvatars ? { getNativeAvatars: () => runtime.get(ZERO_GUARDIAN_AVATARS) ?? null } : {}),
+    getService: () => runtime.get(ZERO_MESSAGING) ?? null, getTokenService: () => runtime.get(ZERO_AUTH_TOKEN_SERVICE) ?? null, authorization, getLoggingRuntime: () => runtime.get(ZERO_LOGGING_RUNTIME) ?? null }));
 }

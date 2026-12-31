@@ -54,7 +54,7 @@ import { ManagedPresencePublisher } from '../../presence/presence-managed-publis
 import { createPresencePlugin } from '../../presence/presence.plugin';
 import { composeManagedUserAvatars } from './app-user-avatars';
 import { mountManagedBlog } from './app-blog';
-import { mountManagedMessaging } from './app-messaging';
+import { mountManagedMessaging, nativePeerAudience } from './app-messaging';
 import { mountManagedJobs, type ManagedJobsBinding } from './app-jobs';
 import type { WorkflowService } from '../../workflows/workflow-service';
 import { mountManagedCalendar } from './app-calendar';
@@ -267,7 +267,7 @@ export async function mountPlatformServices({
     }));
     const avatars = composeManagedUserAvatars(runtime, systemDB, resourceAuthConfig.userProfile,
       config.migrate || runtime.require(ZERO_DATABASE_MANAGER).systemRuntime.sqlite.mode === 'ephemeral',
-      config.auth.userAvatarReadPolicy);
+      config.auth.userAvatarReadPolicy, config.messaging && config.messaging.nativePeerAvatars ? nativePeerAudience(runtime, authorization) : undefined);
     if (resourceAuthConfig.userProfile.enabled && resourceAuthConfig.userProfile.avatars.enabled) {
       managedInitializers.push(() => managedStartup.auth!.start());
     }

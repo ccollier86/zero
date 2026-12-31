@@ -30,6 +30,8 @@ export interface MessagingConfig {
   portal?: boolean;
   /** Internal direct chats only. Defaults to mutual per-conversation consent. */
   directReadReceipts?: DirectReadReceiptPolicy;
+  /** Explicitly allow current native DM/group members to request conversation-bound private photos. */
+  nativePeerAvatars?: boolean;
   directory?: 'everyone' | 'contacts';
   history?: 'all' | 'since-join';
   rootDirectory?: string;
@@ -59,6 +61,7 @@ export interface MessagingConfig {
 export interface ResolvedMessagingConfig {
   readonly portal: boolean;
   readonly directReadReceipts: DirectReadReceiptPolicy;
+  readonly nativePeerAvatars?: boolean;
   readonly directory: 'everyone' | 'contacts'; readonly history: 'all' | 'since-join'; readonly rootDirectory: string;
   readonly createExecutor: SubprocessDatabaseExecutorFactory; readonly defaultActorEntrypoint: string | null;
   readonly maxMessageLength: number; readonly maxParticipants: number; readonly maxActiveDatabases: number; readonly maxDatabaseFiles: number; readonly maxUploadBytes: number;
@@ -78,7 +81,8 @@ export interface ResolvedMessagingConfig {
 export function resolveMessagingConfig(input: boolean | MessagingConfig | undefined, projectRoot: string, auth: NormalizedAuthBehaviorConfig | null): ResolvedMessagingConfig | false {
   if (input === false || input === undefined) return false;
   if (!auth) throw new Error('[messaging] Guardian must be enabled.');
-  const r = input === true ? {} : messagingRecord(input, ['portal', 'directReadReceipts', 'directory', 'history', 'rootDirectory', 'actors', 'maxMessageLength', 'maxParticipants', 'maxActiveDatabases', 'maxDatabaseFiles', 'maxUploadBytes', 'support', 'assistant', 'assistants', 'groups', 'relationships', 'notifications', 'jobs']);
+  const r = input === true ? {} : messagingRecord(input, ['portal', 'directReadReceipts', 'nativePeerAvatars', 'directory', 'history', 'rootDirectory', 'actors', 'maxMessageLength', 'maxParticipants', 'maxActiveDatabases', 'maxDatabaseFiles', 'maxUploadBytes', 'support', 'assistant', 'assistants', 'groups', 'relationships', 'notifications', 'jobs']);
+  if (r.nativePeerAvatars !== undefined && typeof r.nativePeerAvatars !== 'boolean') throw new Error('[messaging] nativePeerAvatars must be boolean.');
   if (r.portal !== undefined && typeof r.portal !== 'boolean') throw new Error('[messaging] portal must be boolean.');
   if (r.portal === true && r.support === false) throw new Error('[messaging] Portal messaging requires support admission.');
   if (r.rootDirectory !== undefined && (typeof r.rootDirectory !== 'string' || !r.rootDirectory.trim() || r.rootDirectory.includes('\0'))) throw new Error('[messaging] Invalid private messaging root.');
@@ -116,7 +120,7 @@ export function resolveMessagingConfig(input: boolean | MessagingConfig | undefi
   const jobs = r.jobs === undefined ? {} : messagingRecord(r.jobs, ['concurrency']);
   const jobConcurrency = jobs.concurrency === undefined || jobs.concurrency === 'max' ? 100 : messagingInteger(jobs.concurrency, 1, 100);
   const directReadReceipts = r.directReadReceipts === undefined ? 'mutual' : messagingChoice(r.directReadReceipts, ['mutual', 'required']);
-  return Object.freeze({ portal: r.portal === true, directReadReceipts, directory: messagingChoice(r.directory ?? 'everyone', ['everyone', 'contacts']), history: messagingChoice(r.history ?? 'all', ['all', 'since-join']),
+  return Object.freeze({ portal: r.portal === true, directReadReceipts, nativePeerAvatars: r.nativePeerAvatars === true, directory: messagingChoice(r.directory ?? 'everyone', ['everyone', 'contacts']), history: messagingChoice(r.history ?? 'all', ['all', 'since-join']),
     rootDirectory: resolve(projectRoot, r.rootDirectory as string ?? 'data/zero.messaging'),
     createExecutor: createSubprocessDatabaseExecutorFactory({ ...actors, actorFlag: MESSAGING_ACTOR_FLAG } as unknown as SubprocessDatabaseExecutorFactoryOptions), defaultActorEntrypoint: entry,
     maxMessageLength: messagingInteger(r.maxMessageLength ?? 20000, 1, 20000), maxParticipants: messagingInteger(r.maxParticipants ?? 100, 2, 100), maxActiveDatabases, maxDatabaseFiles,

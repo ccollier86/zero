@@ -30,6 +30,9 @@ export interface AuthUserAvatarDependencies {
   audit?: AuthAuditService;
   db: ReactiveDB; users: UserStore; tokens: TokenService; storage: StorageService;
   tenancy?: TenancyService | null; policy: ResolvedAuthUserAvatarConfig; installAllowed: boolean;
+  nativePeerAudience?: (auth: AuthContext, request: Request, conversationId: string, userId: string) => {
+    current(): void; verify(): Promise<void>;
+  };
   readPolicy?: AuthUserAvatarReadPolicy;
   readPolicyContext?: AuthUserAvatarReadContextFactory;
   emitCode?: AuthPlatformCodeEmitter; now?: () => number;
@@ -216,6 +219,50 @@ export class AuthUserAvatarService {
     this.emit(OBS_CODES.AUTH_USER_AVATAR_UPDATED, { metadata: { operation: 'remove' } });
     void this.cleanup(); return this.snapshot(auth.userId, auth);
   }
+/** The managed composition supplies the conversation guard. Neither a request nor a descriptor supplies it. */
+  private nativePeer(auth: AuthContext, request: Request, conversationId: string, userId: string) {
+    const authorize = this.deps.nativePeerAudience;
+    if (!authorize || auth.sessionKind !== 'native' || auth.userId === userId ||
+      !auth.scope?.includes('messaging:read')) throw imageUnavailable();
+    const admit = this.capture(auth, false);
+    const audience = authorize(auth, request, conversationId, userId);
+    const current = () => { request.signal.throwIfAborted(); admit(); };
+    const check = () => {
+      current(); audience.current();
+      // Policy accessors use the cheap Guardian fence inside this synchronous boundary.
+      this.assertDirectorySubject(auth, userId, current, 'native-conversation');
+      audience.current();
+    };
+    return { check, verify: async () => { current(); await audience.verify(); } };
+  }
+  messagingPeer(auth: AuthContext, request: Request, conversationId: string, userId: string) {
+    return this.track(async () => {
+      const audience = this.nativePeer(auth, request, conversationId, userId);
+      await audience.verify(); audience.check();
+      const revision = this.store.revision(userId), asset = this.assetProjection(this.store.current(userId));
+      return { conversationId, userId, revision, asset: asset && {
+        id: asset.id, width: asset.width, height: asset.height, byteLength: asset.byteLength, mimeType: asset.mimeType,
+      } };
+    });
+  }
+  downloadMessagingPeer(auth: AuthContext, request: Request, conversationId: string, userId: string, revision: number, assetId: string) {
+    return this.track(async () => {
+      const audience = this.nativePeer(auth, request, conversationId, userId);
+      await audience.verify();
+      const fence = () => {
+        audience.check();
+        if (this.store.revision(userId) !== revision || this.store.current(userId)?.asset_id !== assetId) throw imageUnavailable();
+      };
+      fence();
+      const asset = this.store.current(userId);
+      if (!asset || asset.state !== 'current' || asset.user_id !== userId || asset.asset_id !== assetId) throw imageUnavailable();
+      const result = await this.bufferPrivateAsset(asset, fence, request.signal);
+      // A provider can await long enough for the viewer or peer to leave or block.
+      // Nothing has reached the response yet. Re-read the actor before the final synchronous fence.
+      await audience.verify(); fence();
+      return result;
+    });
+  }
   download(auth: AuthContext, assetId: string): Promise<{ stream: ReadableStream<Uint8Array>; size: number }> {
     return this.track(() => this.downloadCurrentAsset(auth, assetId));
   }
@@ -225,13 +272,24 @@ export class AuthUserAvatarService {
     if (!asset || asset.state !== 'current') throw imageUnavailable();
     const fence = () => { admit(); this.assertReady(); this.assertDirectorySubject(auth, asset.user_id, admit);
       if (this.store.current(asset.user_id)?.asset_id !== assetId) throw imageUnavailable(); };
+    return this.bufferPrivateAsset(asset, fence);
+  }
+  private async bufferPrivateAsset(asset: AvatarAssetRow, fence: () => void, signal?: AbortSignal) {
     fence();
-    const delivered = await this.deps.storage.objects.download(this.namespace(), asset.path, fence); fence();
-    if (!delivered || delivered.info.checksum !== asset.checksum || delivered.info.sizeBytes !== asset.byte_length
-      || delivered.info.mimeType !== 'image/webp' || delivered.info.isPublic) throw imageUnavailable();
+    const delivered = await this.deps.storage.objects.download(this.namespace(), asset.path, fence);
+    if (!delivered) throw imageUnavailable();
+    try {
+      fence();
+      if (delivered.info.checksum !== asset.checksum || !asset.byte_length || delivered.info.sizeBytes !== asset.byte_length
+        || delivered.info.mimeType !== 'image/webp' || delivered.info.isPublic) throw imageUnavailable();
+    } catch (failure) {
+      await delivered.stream.cancel().catch(() => {});
+      throw failure;
+    }
     // Consume under live fences before returning a private body; no provider
     // read can outlive runtime drain or turn into a public cached URL.
-    const bytes = await this.readBounded(delivered.stream, this.deps.policy.maxUploadBytes, fence); fence();
+    const bytes = await this.readBounded(delivered.stream, Math.min(this.deps.policy.maxUploadBytes, asset.byte_length), fence, signal); fence();
+    if (bytes.byteLength !== asset.byte_length) throw imageUnavailable();
     return { stream: new Blob([Uint8Array.from(bytes).buffer]).stream(), size: bytes.byteLength };
   }
   async cleanup(): Promise<void> {
@@ -293,13 +351,13 @@ export class AuthUserAvatarService {
     if (!caller || !reference || caller.sessionId !== reference.sessionId || caller.sessionScopeKind !== reference.sessionScopeKind
       || caller.sessionScopeId !== reference.sessionScopeId || !this.deps.tokens.resolveAuthContextAuthority(reference)) throw retiredStage();
   }
-  private assertDirectorySubject(auth: AuthContext, userId: string, guard: () => void): void {
+  private assertDirectorySubject(auth: AuthContext, userId: string, guard: () => void, channel?: 'native-conversation'): void {
     const ceiling = () => {
       guard(); this.assertReady();
       const user = this.deps.users.getUserById(userId);
       if (!user || user.status !== 'active') throw imageUnavailable();
       if (userId === auth.userId) return;
-      if (auth.sessionKind === 'native') throw imageUnavailable();
+      if (auth.sessionKind === 'native' && channel !== 'native-conversation') throw imageUnavailable();
       if (this.deps.tenancy) {
         if (!auth.tenantId || !this.deps.tenancy.listActiveTenantMembershipsForUser(userId).some(item => item.tenant.tenantId === auth.tenantId)) throw imageUnavailable();
       }
@@ -340,8 +398,10 @@ export class AuthUserAvatarService {
     if (state === 'disabled') throw new AuthError('User avatars are disabled', 'AUTH_AVATAR_DISABLED', 403);
     if (state !== 'ready') throw new AuthError('Avatar storage is not ready. Check the SYSTEM migration and storage configuration.', 'AUTH_AVATAR_NOT_READY', 503);
   }
-  private async readBounded(stream: ReadableStream<Uint8Array>, maximum: number, fence: () => void): Promise<Uint8Array> {
+  private async readBounded(stream: ReadableStream<Uint8Array>, maximum: number, fence: () => void, signal?: AbortSignal): Promise<Uint8Array> {
     const reader = stream.getReader(); this.readers.add(reader);
+    const abort = () => { void reader.cancel().catch(() => {}); };
+    signal?.addEventListener('abort', abort, { once: true });
     const chunks: Uint8Array[] = []; let length = 0;
     try {
       while (true) { fence(); const next = await reader.read(); fence(); if (next.done) break;
@@ -349,6 +409,7 @@ export class AuthUserAvatarService {
       const bytes = new Uint8Array(length); let offset = 0;
       for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; } return bytes;
     } finally {
+      signal?.removeEventListener('abort', abort);
       this.readers.delete(reader);
       try { await reader.cancel(); } catch { /* Preserve the substantive read outcome. */ }
       try { reader.releaseLock(); } catch { /* Native stream cleanup is best-effort after bounded reading. */ }

@@ -131,3 +131,16 @@ test('native notification acknowledgement is independent of the direct receipt p
   expect(resolve({ markReadOnCursor: true })).toMatchObject({ notifications: true, directReadReceipts: 'mutual', markReadOnCursor: true });
   for (const markReadOnCursor of [null, 'false', 1, [], {}]) expect(() => resolve({ markReadOnCursor })).toThrow();
 });
+
+test('native peer photos require explicit boolean opt-in', () => {
+  const resolve = (value: unknown) => resolveMessagingConfig(value as never, '/synthetic', resolveAuthBehaviorConfig());
+  expect(resolve(true)).toMatchObject({ nativePeerAvatars: false });
+  expect(resolve({ nativePeerAvatars: true })).toMatchObject({ nativePeerAvatars: true });
+  for (const v of [null, 1, 'true', {}]) expect(() => resolve({ nativePeerAvatars: v })).toThrow();
+});
+
+test('a single installation can offer native peer avatars and required receipts with cursor reads', () => {
+  const config = resolveMessagingConfig({ directReadReceipts: 'required', nativePeerAvatars: true,
+    notifications: { markReadOnCursor: true } }, '/synthetic', resolveAuthBehaviorConfig());
+  expect(config).toMatchObject({ nativePeerAvatars: true, directReadReceipts: 'required', markReadOnCursor: true });
+});

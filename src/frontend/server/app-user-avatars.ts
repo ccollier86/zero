@@ -12,7 +12,8 @@ import { snapshotAuthUserAvatarReadPolicy, type AuthUserAvatarReadPolicy } from 
 import { managedUserAvatarReadContext } from './app-user-avatar-read-policy';
 
 export function composeManagedUserAvatars(runtime: ZeroAppRuntime, db: ReactiveDB,
-  policy: NormalizedAuthBehaviorConfig['userProfile'], installAllowed: boolean, readPolicyInput?: AuthUserAvatarReadPolicy) {
+  policy: NormalizedAuthBehaviorConfig['userProfile'], installAllowed: boolean, readPolicyInput?: AuthUserAvatarReadPolicy,
+  nativePeerAudience?: import('../../auth/auth-user-avatar-service').AuthUserAvatarDependencies['nativePeerAudience']) {
   const readPolicy = snapshotAuthUserAvatarReadPolicy(readPolicyInput);
   let current: AuthUserAvatarService | null = null;
   const plugin = createAuthUserAvatarPlugin({ getService: () => current, getTokenService: () => runtime.get(ZERO_AUTH_TOKEN_SERVICE) });
@@ -24,6 +25,7 @@ export function composeManagedUserAvatars(runtime: ZeroAppRuntime, db: ReactiveD
     onStorageCreated(storage: StorageService): void {
     if (!policy.enabled || !policy.avatars.enabled) return;
     const created = new AuthUserAvatarService({ db, storage, users: runtime.require(ZERO_AUTH_STORE),
+      ...(nativePeerAudience ? { nativePeerAudience } : {}),
       audit: runtime.require(ZERO_AUTH_AUDIT_SERVICE),
       tokens: runtime.require(ZERO_AUTH_TOKEN_SERVICE), tenancy: runtime.get(ZERO_AUTH_TENANCY_SERVICE),
       policy: { ...policy.avatars, enabled: policy.enabled && policy.avatars.enabled }, installAllowed,

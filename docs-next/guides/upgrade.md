@@ -34,6 +34,11 @@ when the switch is off. Rehearse against a populated copy and keep a coherent
 backup before rollout. Update all messaging owners and actors together.
 For a policy rollback disable the optional settings on the current build.
 Do not downgrade a migrated realm with an older worker or discard live files.
+[Private native peer photos](../backend/messaging/configuration.md#native-app-peer-photos)
+have a separate opt-in. Check for an updated server that recognizes
+`messaging.nativePeerAvatars` before adding it. Enable private Guardian
+avatars and keep existing audience restrictions. Remove that key before
+switching back to any server that lacks it.
 Independent native clients need their own SDK revision to decode inline
 read times. Older clients can use the existing detail endpoint.
 

@@ -159,6 +159,48 @@ one per admitted organization. SYSTEM retains ownership receipts, Storage owns
 private bytes, and the existing logging subsystem owns its separate audit files
 and workers. Disabling messaging does not delete retained files or outcomes.
 
+### Native app peer photos
+
+Check the exact server source. Zero 2.20.2, 2.20.3, the original 2.21.0
+archive and source 281324fc all keep native app sessions self-only.
+Do not pass the new configuration key to those builds. Upgrade the server
+to a build containing the feature first. No new migration or OAuth scope is
+required. Leave the setting omitted to keep current behavior.
+
+```ts
+// Merge into existing configuration. Retain all existing audience restrictions.
+auth: { userProfile: { avatars: { enabled: true } } },
+messaging: { nativePeerAvatars: true },
+```
+
+This enables current native grants with both `profile` and `messaging:read`,
+including read-only clients. Check `GET /api/messaging/config` for
+`nativePeerAvatars === true`. A missing flag means use a placeholder.
+Keep private Storage and avatar normalization configured. Public consent
+is independent. Configure `auth.userAvatarReadPolicy` for narrower audiences.
+
+Under `/api/messaging/conversations/{conversationId}/people/{userId}` use
+`GET /avatar` for `{conversationId,userId,revision,asset}`. An admitted
+absence has `asset: null`. Otherwise the private asset contains only `id`,
+`width`, `height`, `mimeType` and `byteLength`. Request
+`GET /avatar/{revision}/{asset.id}` on the same server. Use the exact
+profile revision even if the asset ID stayed the same. Both calls require
+a current grant and active same-scope participants. Bytes are bounded
+private WebP with `Cache-Control: private, no-store`.
+
+Only active direct and group conversations are eligible. A viewer block
+in either direction anywhere in the group conservatively hides all peers
+for that viewer. Closed periods, archived rooms, support notes and visitors
+grant no access. Each request checks current relationship policy, managed
+membership and Guardian's avatar policy. Delivery repeats the roster check
+after storage finishes. Clear displayed bytes on access loss, account change,
+replacement and leaving a conversation. Re-read metadata when opening or
+refreshing the view. Existing live roster payloads do not stream native peer
+descriptors. Keep generic profile and directory routes self-only.
+
+Remove the switch before rolling back to an older host. Older clients can
+continue using their existing routes while the option is enabled.
+
 ### Optional Restricted Portal
 
 Starting with the qualified `2.9.0` source/local release, `portal: true` makes non-operator members

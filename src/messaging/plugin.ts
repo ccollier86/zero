@@ -8,13 +8,13 @@ import { MESSAGING_API, type ConversationQuery, type MessageHistoryQuery } from 
 import { currentMessagingRequest } from './http-authority';
 import { projectMessagingHttpError } from './http-errors';
 import { readMessagingBody, readMessagingQuery } from './http-input';
-import { messagingChoice, messagingId, messagingInteger, messagingRecord } from './validation';
+import { messagingFail, messagingChoice, messagingId, messagingInteger, messagingRecord } from './validation';
 import { captureInboxIds } from './inbox-queries';
 import { messagingProjectionStream } from './stream';
 import { createMessagingAttachmentRoutes } from './attachment-routes';
 import { createMessagingReviewRoutes } from './review-routes';
 
-export interface MessagingPluginConfig { getService(): MessagingService | null; getTokenService(): TokenService | null; readonly authorization: AuthMiddlewareAuthorizationOptions; getLoggingRuntime?(): LoggingRuntime | null }
+export interface MessagingPluginConfig { getNativeAvatars?(): import('../auth/auth-user-avatar-service').AuthUserAvatarService | null; getService(): MessagingService | null; getTokenService(): TokenService | null; readonly authorization: AuthMiddlewareAuthorizationOptions; getLoggingRuntime?(): LoggingRuntime | null }
 /** The caller, not the HTTP layer, retains a mutation identity after an interrupted response. */
 export function createMessagingPlugin(config: MessagingPluginConfig) {
   const mutation = (request: Request) => ({ requestId: messagingId(request.headers.get('Idempotency-Key')), signal: request.signal });
@@ -110,6 +110,22 @@ export function createMessagingPlugin(config: MessagingPluginConfig) {
         () => projection.conversations.readTime(conversationId, messageId, options), request.signal,
         { actorId: captured.authority.access.requireUser().userId, conversationId, contactChanges: true }),
       { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' } });
+    })
+.get('/conversations/:conversationId/people/:userId/avatar', ({ access, params, request }) => {
+      noQuery(request);
+      const auth = access.requireUser(), avatars = config.getNativeAvatars?.();
+      if (!avatars) messagingFail('MESSAGING_NOT_FOUND', 404);
+      return avatars.messagingPeer(auth, request, messagingId(params.conversationId), messagingId(params.userId));
+    })
+    .get('/conversations/:conversationId/people/:userId/avatar/:revision/:assetId', async ({ access, params, request }) => {
+      noQuery(request);
+      const auth = access.requireUser(), avatars = config.getNativeAvatars?.();
+      if (!avatars || !/^[1-9][0-9]{0,15}$/.test(params.revision) || !/^ava_[a-f0-9-]{36}$/.test(params.assetId)) messagingFail('MESSAGING_NOT_FOUND', 404);
+      const delivered = await avatars.downloadMessagingPeer(auth, request, messagingId(params.conversationId), messagingId(params.userId),
+        messagingInteger(Number(params.revision)), params.assetId);
+      request.signal.throwIfAborted();
+      return new Response(delivered.stream, { headers: { 'Content-Type': 'image/webp', 'Content-Length': String(delivered.size),
+        'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' } });
     })
     .get('/conversations/:conversationId/people', ({ access, params, request }) => { noQuery(request); return read(access.requireUser(), request).conversations.people(params.conversationId, { signal: request.signal }); })
     .get('/conversations/:conversationId/people/live', async ({ access, params, request }) => {

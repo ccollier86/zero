@@ -88,10 +88,10 @@ export function assertMessagingHistoryMessages(value: unknown): void {
 export function assertMessagingCapabilities(value: unknown): asserts value is MessagingCapabilities {
   const r = record(value);
   if (typeof r.enabled !== 'boolean' || !['everyone', 'contacts'].includes(r.directory) || typeof r.canSupport !== 'boolean') bad();
-  for (const key of ['assistant', 'notifications', 'support', 'supportAssistant', 'portal', 'supportInboxes', 'historyPeriods', 'readSharing', 'reuseMatchingGroup', 'reuseMatchingDirect', 'sharedItems', 'mentions', 'floatingInbox']) if (r[key] !== undefined && typeof r[key] !== 'boolean') bad();
+  for (const key of ['assistant', 'notifications', 'support', 'supportAssistant', 'portal', 'supportInboxes', 'historyPeriods', 'readSharing', 'reuseMatchingGroup', 'reuseMatchingDirect', 'sharedItems', 'mentions', 'floatingInbox', 'nativePeerAvatars']) if (r[key] !== undefined && typeof r[key] !== 'boolean') bad();
   if (r.directReadReceipts !== undefined && (!['mutual', 'required'].includes(r.directReadReceipts) || r.portal === true)) bad();
   if (r.historyPeriods === true && (r.portal === true || r.directOnly === true)) bad();
-  if ((r.readSharing === true || r.mentions === true || r.reuseMatchingDirect === true || r.sharedItems === true || r.floatingInbox === true) && r.portal === true) bad();
+  if ((r.readSharing === true || r.mentions === true || r.reuseMatchingDirect === true || r.sharedItems === true || r.floatingInbox === true || r.nativePeerAvatars === true) && r.portal === true) bad();
   if (r.portal === true && (r.support !== true || r.canSupport !== false) || r.supportInboxes === true && r.support !== true) bad();
   for (const [key, maximum] of [['maxMessageLength', 20000], ['maxParticipants', 100], ['maxUploadBytes', 256 * 1024 * 1024]] as const) { integer(r[key]); if (r[key] < 1 || r[key] > maximum) bad(); }
 }

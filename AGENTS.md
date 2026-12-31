@@ -30,6 +30,14 @@ feature-branch API is not a released capability.
 
 ## Verification and releases
 
+- Finish each requested fix, patch or upgrade by merging it into the affected
+  repository’s `main` and verifying the pushed remote commit. This includes
+  Zero and each affected SDK. Preserve previously shipped capabilities and
+  confirm that every required change is reachable from the handoff pin.
+  A topic branch alone is incomplete. If a check or a conflicting instruction
+  blocks a merge, report the blocker and the work still outstanding.
+  Keep source integration separate from release selection and deployment.
+
 - Use the Bun version and scripts documented by the current checkout. Start with
   focused regressions and no-emit type checks. Use synthetic data and real native,
   browser or bundled-deployment tests where those paths are part of the change.
