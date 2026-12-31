@@ -67,7 +67,12 @@ export class WorkspaceContinuity {
   }
 
   /** A pending microphone request, flushing recording or reviewed file is unsaved work. */
-  hasVoice(): boolean { return this.current() && this.voices.size > 0; }
+  hasVoice(id?: string): boolean {
+    if (!this.current()) return false;
+    if (!id) return this.voices.size > 0;
+    for (const entry of this.voices.values()) if (entry.id === id) return true;
+    return false;
+  }
 
   /** A voice draft always belongs to its original conversation and visibility. */
   voice(key: string): VoiceDraft | undefined {

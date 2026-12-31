@@ -8,9 +8,10 @@ import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { cn } from '../../lib/utils';
 import type { MessagingParticipant } from '../../messaging/presentation';
-import type { ConversationParticipant } from '../../messaging/contracts';
+import type { ConversationParticipant, DurableMessage } from '../../messaging/contracts';
 import type { AvatarGroupShape } from '../avatar-group/avatar-group-types';
 import { useMessagingWorkspace, type UseMessagingWorkspaceOptions } from './use-messaging-workspace';
+import { extensionConversation, type MessagingWorkspaceExtensions } from './workspace-extensions';
 import type { WorkspaceDisplay } from './workspace-display';
 import { useMessagingTranscript } from './use-messaging-transcript';
 import { messagePreview, useWorkspaceTimeline } from './workspace-timeline';
@@ -36,7 +37,7 @@ import type { MessagingWorkspaceTyping } from './use-support-typing';
 import { useNotificationConversation } from '../../frontend/client/notification-feedback-provider';
 import { isConversationSurfaceActive } from '../../frontend/client/notification-feedback';
 
-export interface MessagingWorkspaceProps extends UseMessagingWorkspaceOptions {
+export interface MessagingWorkspaceProps extends UseMessagingWorkspaceOptions, MessagingWorkspaceExtensions {
   className?: string; avatarShape?: AvatarGroupShape;
   conversationId?: string;
   layout?: 'workspace' | 'conversation';
@@ -71,7 +72,7 @@ export function WorkspaceView({ controller, state, ...props }: MessagingWorkspac
   return <ReadyWorkspace {...props} controller={controller} state={state} />;
 }
 /** Render the active projection and scope transient participant and message controls to this selection. */
-function ReadyWorkspace({ controller, state, display, avatarShape, participantFor, participantActions, readPolicy = 'visible-end', publishTyping = true, sidebarAction, headerActions, calls, className, conversationId, layout = 'workspace', nativeTyping = true, conversationOptions = true, externalTyping, source }: MessagingWorkspaceProps & { display?: WorkspaceDisplay; controller: MessagingWorkspaceController; state: MessagingWorkspaceState }) {
+function ReadyWorkspace({ controller, state, display, avatarShape, participantFor, participantActions, readPolicy = 'visible-end', publishTyping = true, sidebarAction, headerActions, calls, onPlainTextSubmit, renderAfterMessage, className, conversationId, layout = 'workspace', nativeTyping = true, conversationOptions = true, externalTyping, source }: MessagingWorkspaceProps & { display?: WorkspaceDisplay; controller: MessagingWorkspaceController; state: MessagingWorkspaceState }) {
   const [mobileView, setMobileView] = useState<'list' | 'conversation'>('list'), [localQuery, setLocalQuery] = useState(''), [supportQueue, setSupportQueue] = useState(false);
   const query = display?.query ?? localQuery, setQuery = display?.setQuery ?? setLocalQuery;
   const compact = display?.compact === true;
@@ -113,6 +114,17 @@ function ReadyWorkspace({ controller, state, display, avatarShape, participantFo
   const busy = state.draft.phase === 'sending' || state.draft.phase === 'unknown';
   const selected = state.conversation;
   const identity = selected && title(selected);
+  const appChat = !source && renderAfterMessage ? extensionConversation(state, controller.userId) : undefined;
+  const composer = useRef<HTMLDivElement>(null);
+  function appRow(message: DurableMessage) {
+    if (!renderAfterMessage || !appChat || appChat.id !== message.conversationId || message.deleted || message.visibility !== 'conversation') return null;
+    const edit = controller.messagePrefill(message);
+    return renderAfterMessage({ conversation: appChat, message, userId: controller.userId, prefill(text) {
+      // Local voice capture replaces the text composer. Hidden and unmounted rows must also fail closed.
+      const field = composer.current?.querySelector('[data-slot=messaging-composer] textarea:enabled');
+      return !!field?.getClientRects().length && edit(text);
+    } });
+  }
   const callActions = visible && selected && !state.loading && !state.capabilities?.portal
     && (selected.kind === 'direct' || selected.kind === 'group') ? calls?.(selected) : undefined;
   const actionTargets = useMemo(() => participantActions && selected && !state.loading
@@ -172,12 +184,12 @@ function ReadyWorkspace({ controller, state, display, avatarShape, participantFo
         </>}
         {headerActions?.(selected, controller)}
       </>} /> : <span>{state.loading ? 'Loading conversation…' : 'Messages'}</span>}{display?.conversationActions}</>}
-    composer={selected ? <div className="zero-messaging-composer-content">{staff && <label className="zero-messaging-workspace-note"><Checkbox checked={visibility === 'staff'} disabled={busy || !!state.uploads.length} onCheckedChange={checked => controller.setVisibility(checked === true ? 'staff' : 'conversation', selected.id)} />Private team note</label>}
+    composer={selected ? <div ref={composer} className="zero-messaging-composer-content">{staff && <label className="zero-messaging-workspace-note"><Checkbox checked={visibility === 'staff'} disabled={busy || !!state.uploads.length} onCheckedChange={checked => controller.setVisibility(checked === true ? 'staff' : 'conversation', selected.id)} />Private team note</label>}
       {needsClaim && <p className="zero-messaging-workspace-notice" role="status">Take ownership before sending a public support reply. Private notes remain separate.</p>}
       {visibility === 'conversation' && <ConversationAssistantActivity activity={selected.assistantActivity ? { ...selected.assistantActivity, label: selected.assistantName ?? 'Assistant' } : null} />}
       {state.uploadError && <p role="alert" className="zero-messaging-workspace-notice">{state.uploadError}</p>}
       <WorkspaceComposer key={`${selected.id}:${visibility}`} controller={controller} state={state} visibility={visibility} disabled={selected.archived || needsClaim}
-        nativeTyping={nativeTyping} externalTyping={externalTyping} active={display ? engaged : active} publish={publishTyping && engaged} participantFor={person} /></div> : undefined}>
+        onPlainTextSubmit={source ? undefined : onPlainTextSubmit} nativeTyping={nativeTyping} externalTyping={externalTyping} active={display ? engaged : active} publish={publishTyping && engaged} participantFor={person} /></div> : undefined}>
     {state.error && <div role="alert" className="zero-messaging-workspace-notice">{state.error}<Button size="sm" variant="ghost" onClick={() => { void controller.retry(); }}>Retry conversation</Button></div>}
     {visible && commandNotice}
     {!selected && !state.loading && !state.error && <div className="zero-messaging-workspace-empty"><MessageSquare aria-hidden="true" /><p>{state.capabilities?.portal ? 'Select a conversation or start a new message to an available team.' : 'Select a conversation'}</p></div>}
@@ -192,6 +204,7 @@ function ReadyWorkspace({ controller, state, display, avatarShape, participantFo
         <WorkspaceMessage message={message} controller={controller} participant={participant} timeline={entry}
           avatarActions={canShowActions ? participantActions?.(participant, message.conversationId) : undefined}
           enter={previous.ready && previous.id === message.conversationId && message.sequence > previous.last} />
+        {appChat && appRow(message)}
       </div>;
     })}
     <div ref={transcript.endRef} className="zero-messaging-workspace-end" />

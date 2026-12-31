@@ -2569,3 +2569,88 @@ browserTest('floating managed group settings align in dark mode and the full she
     }
   } finally { await page.close(); await f.close(); }
 }, 120000);
+
+browserTest('app actions prefill and consume chat commands on the dock, page and a mobile group without leaking them as messages', async () => {
+  const f = await fixture('notices');
+  const page = await lease!.browser.newPage({ viewport: { width: 1160, height: 760 } });
+  const errors: string[] = [], posted: string[] = [];
+  let typing = 0;
+  page.setDefaultTimeout(12000);
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().endsWith('/messages')) posted.push(request.postDataJSON()?.text);
+  });
+  page.on('websocket', socket => socket.on('framesent', frame => {
+    try {
+      const value = JSON.parse(String(frame.payload));
+      if (value.type === 'ephemeral.set' && value.topic?.startsWith('typing:messaging:')) typing++;
+    } catch { /* Ignore non-JSON control frames. */ }
+  }));
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const field = page.getByRole('textbox', { name: 'Message', exact: true });
+  const submit = async (expected: string) => {
+    expect(await field.inputValue()).toBe(expected);
+    await field.press('Enter');
+    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-slot=messaging-composer] textarea')?.value === '');
+  };
+  try {
+    await f.send('Extension marker');
+    const group = await f.call('POST', '/api/messaging/conversations', {
+      kind: 'group', title: 'Action group', userIds: [f.peer.user.userId, f.other.user.userId],
+    }, f.admin.accessToken, crypto.randomUUID());
+    await f.call('POST', '/api/messaging/conversations/' + group.id + '/messages', { text: 'Extension marker' },
+      f.peer.accessToken, crypto.randomUUID());
+    await page.goto(f.base + '/workspace?floating&manual&page&extensions');
+    await page.locator('.zero-chat-launcher').waitFor();
+    await button('Prefill from launcher').click();
+    await button('Open inbox').click();
+    await page.locator('[data-conversation-id="' + f.conversation.id + '"]').click();
+    await button('Use app action').waitFor();
+    expect(await field.inputValue()).toBe('');
+    await button('Prefill from launcher').click();
+    await button('Use app action').click();
+    await submit('/action launcher');
+    await button('Use app action').click();
+    await button('Expand messages').click();
+    await page.locator('[data-slot=messaging-page] textarea').waitFor();
+    await submit('/action direct');
+    await button('Use app action').click();
+    await submit('/action direct');
+    expect(typing).toBe(0);
+    expect(posted).toEqual([]);
+    await field.fill('/fail'); await field.press('Enter');
+    await page.getByRole('alert').filter({ hasText: 'app action could not be confirmed' }).waitFor();
+    expect(await field.inputValue()).toBe('/fail');
+    expect(await button('Attach files').count()).toBe(0);
+    expect(posted).toEqual([]);
+    await field.fill('Regular chat text');
+    await submit('Regular chat text');
+    expect(posted).toEqual(['Regular chat text']);
+    await button('Attach files').waitFor();
+    const phone = await lease!.browser.newPage({ viewport: { width: 390, height: 740 }, isMobile: true, hasTouch: true });
+    phone.setDefaultTimeout(12000);
+    phone.on('pageerror', error => errors.push(error.message));
+    phone.on('request', request => {
+      if (request.method() === 'POST' && request.url().endsWith('/messages')) posted.push(request.postDataJSON()?.text);
+    });
+    try {
+      await phone.addInitScript(() => {
+        // Keep a pending synthetic permission prompt. No device is opened.
+        Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: () => new Promise(() => {}) });
+      });
+      await phone.goto(f.base + '/workspace?manual&extensions');
+      await phone.locator('[data-conversation-id="' + group.id + '"]').tap();
+      await phone.getByRole('button', { name: 'Record voice message', exact: true }).tap();
+      await phone.getByRole('group', { name: 'Voice message' }).waitFor();
+      await phone.getByRole('button', { name: 'Use app action' }).tap();
+      await phone.getByRole('button', { name: 'Delete recording' }).tap();
+      expect(await phone.getByRole('textbox', { name: 'Message', exact: true }).inputValue()).toBe('');
+      await phone.getByRole('button', { name: 'Use app action' }).tap();
+      expect(await phone.getByRole('textbox', { name: 'Message', exact: true }).inputValue()).toBe('/action group');
+      await phone.getByRole('button', { name: 'Send message', exact: true }).tap();
+      await phone.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-slot=messaging-composer] textarea')?.value === '');
+    } finally { await phone.close(); }
+    expect(posted).toEqual(['Regular chat text']);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); await f.close(); }
+}, 90000);

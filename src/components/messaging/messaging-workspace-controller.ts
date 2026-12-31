@@ -7,6 +7,7 @@ import { MessagingWorkspaceTranscript } from './workspace-transcript';
 import { MessagingWorkspaceUploads } from './workspace-uploads';
 import { MessagingWorkspaceCommands } from './workspace-command';
 import type { MessagingMutationOptions, MessagingReceipt } from '../../messaging/contracts';
+import { extensionConversation, sameAudience, type MessagingPlainTextSubmit, type PlainTextAttempt } from './workspace-extensions';
 import { WorkspaceContinuity } from './workspace-continuity';
 import { initialMessagingWorkspaceState, messagingErrorStatus, type MessagingWorkspaceState, type MessagingWorkspaceControllerOptions, type WorkspaceSource } from './workspace-state';
 
@@ -111,7 +112,7 @@ export class MessagingWorkspaceController {
     const current = () => this.current() && epoch === this.selection && !signal.aborted;
     this.following = true;
     this.set({ selectedId: id, conversation: null, people: {}, messages: [], loading: !!id, loadingOlder: false, hasOlder: false, hasNewer: false,
-      error: null, uploadError: null, readError: null, visibility: 'conversation', draft: id ? this.sends.draft(id) : initialEmpty.draft, uploads: id ? this.uploads.snapshot(id) : [], live: 'connecting' });
+      error: null, uploadError: null, readError: null, visibility: 'conversation', draft: initialEmpty.draft, uploads: [], live: 'connecting' });
     if (!id) return;
     try {
       const initial = await initialRead(signal, current, async () => {
@@ -132,7 +133,7 @@ export class MessagingWorkspaceController {
       const anchor = this.continuity && await refreshRead(() => this.continuity!.restore(id, page, this.source, signal));
       if (!current()) return;
       this.deniedSelections.delete(id);
-      this.set({ conversation }); this.receivePeople(people.items);
+      this.set({ conversation, draft: this.sends.draft(id), uploads: this.uploads.snapshot(id) }); this.receivePeople(people.items);
       const onError = (error: unknown) => { if (!current()) return; if (error instanceof MessagingLiveError && !error.retryable) this.denySelection(); else { this.transcript?.clearReads(); this.set({ live: 'unavailable' }); } };
       this.stopPeople = this.source.watchPeople?.(id, page => {
         if (!current()) return; ++this.peopleGeneration;
@@ -178,19 +179,48 @@ export class MessagingWorkspaceController {
     try { this.sends.edit(id, text, this.state.capabilities?.maxMessageLength ?? 20000, this.state.visibility, mentions); }
     catch { this.set({ error: 'This draft could not be updated. Check the character limit, or finish one of the 32 retained drafts first.' }); }
   }
+  /** Edit only a currently empty, active chat composer. Programmatic edits never publish typing. */
+  prefill(text: string, expectedId = this.state.selectedId): boolean {
+    if (!this.current() || !expectedId || expectedId !== this.state.selectedId || this.selectedAbort?.signal.aborted
+      || !extensionConversation(this.state, this.userId) || this.state.draft.phase !== 'editing'
+      || this.state.draft.text || this.state.uploads.length || this.continuity?.hasVoice(expectedId)
+      || typeof text !== 'string' || !text.trim() || text.length > (this.state.capabilities?.maxMessageLength ?? 20000)) return false;
+    this.edit(text, expectedId, 'conversation');
+    return this.current() && this.state.selectedId === expectedId && this.state.draft.text === text;
+  }
+
+  /** An old message action cannot edit even a reopened conversation with the same ID. */
+  messagePrefill(message: DurableMessage): (text: string) => boolean {
+    const signal = this.selectedAbort?.signal, prior = this.state.conversation;
+    return text => !!signal && !signal.aborted && !!prior && this.current() && !message.deleted && message.visibility === 'conversation'
+      && sameAudience(prior, this.state.conversation ?? undefined) && this.state.messages.some(row =>
+        row.id === message.id && row.revision === message.revision && !row.deleted && row.visibility === 'conversation')
+      && this.prefill(text, message.conversationId);
+  }
+
   setVisibility(visibility: 'conversation' | 'staff', expectedId = this.state.selectedId): void {
     if (!this.current() || expectedId !== this.state.selectedId || !this.state.conversation || !this.canEdit() || this.state.uploads.length
       || visibility === 'staff' && this.state.conversation.participants.find(row => row.id === this.userId)?.role !== 'staff') return;
     this.set({ visibility, uploadError: null }); this.draftChanged();
   }
-  send(retry = false, visibility: 'conversation' | 'staff' = 'conversation', expectedId = this.state.selectedId): Promise<void> {
+  send(retry = false, visibility: 'conversation' | 'staff' = 'conversation', expectedId = this.state.selectedId,
+    onPlainTextSubmit?: MessagingPlainTextSubmit): Promise<void> {
     const id = this.state.selectedId, conversation = this.state.conversation;
     if (!id || id !== expectedId || visibility !== this.state.visibility || !conversation || !this.current() || this.state.uploads.some(row => row.state !== 'ready')) return Promise.resolve();
-    return this.sends.send(id, this.state.uploads.flatMap(row => row.attachmentId ? [row.attachmentId] : []), retry, { visibility, expectedOwnerEpoch: conversation.ownerEpoch });
+    let attempt: PlainTextAttempt | undefined;
+    if (onPlainTextSubmit && !retry && visibility === 'conversation' && !this.state.uploads.length && !this.state.draft.mentions?.length
+      && (conversation.kind === 'direct' || conversation.kind === 'group')) {
+      const signal = this.selectedAbort?.signal;
+      if (!signal || signal.aborted || !extensionConversation(this.state, this.userId)) return Promise.resolve();
+      attempt = { submit: onPlainTextSubmit, signal, conversation, userId: this.userId, current: () =>
+        !signal.aborted && this.current() && sameAudience(conversation, extensionConversation(this.state, this.userId)) };
+    }
+    return this.sends.send(id, this.state.uploads.flatMap(row => row.attachmentId ? [row.attachmentId] : []), retry,
+      { visibility, expectedOwnerEpoch: conversation.ownerEpoch }, attempt);
   }
   reconcileSend(expectedId = this.state.selectedId): Promise<void> { return this.state.selectedId && expectedId === this.state.selectedId ? this.sends.reconcile(this.state.selectedId, this.state.visibility) : Promise.resolve(); }
   addFiles(files: readonly File[], visibility: 'conversation' | 'staff' = 'conversation', expectedId = this.state.selectedId): void {
-    if (!this.canEdit() || !this.state.selectedId || expectedId !== this.state.selectedId || visibility !== this.state.visibility) return;
+    if (!this.canEdit() || this.state.draft.requiresAppDecision || !this.state.selectedId || expectedId !== this.state.selectedId || visibility !== this.state.visibility) return;
     this.set({ uploadError: null });
     try { this.uploads.add(this.state.selectedId, files, this.state.capabilities!.maxUploadBytes, visibility); }
     catch { this.set({ uploadError: 'Choose up to ten supported files within the upload limit. Retained draft files are also bounded to 256 MiB.' }); }
@@ -321,7 +351,13 @@ export class MessagingWorkspaceController {
     this.set({ people, conversation: this.state.conversation ? project(this.state.conversation) : null,
       conversations: this.state.conversations.map(project) });
   }
-  private draftChanged(): void { const id = this.state.selectedId; if (id) this.set({ draft: this.sends.draft(id, this.state.visibility), uploads: this.uploads.snapshot(id, this.state.visibility) }); }
+  /** A late send, upload or app decision must not repopulate a denied or still unverified selection. */
+  private draftChanged(): void {
+    const { selectedId, visibility, conversation } = this.state;
+    if (selectedId && selectedId === conversation?.id && !this.selectedAbort?.signal.aborted) {
+      this.set({ draft: this.sends.draft(selectedId, visibility), uploads: this.uploads.snapshot(selectedId, visibility) });
+    }
+  }
   private denySelection(): void {
     ++this.peopleGeneration; this.selectedAbort?.abort(); this.stopHead?.(); this.stopPeople?.(); this.transcript?.close();
     const id = this.state.selectedId;

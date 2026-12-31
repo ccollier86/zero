@@ -6,6 +6,7 @@ import { createClient } from '../../frontend/client/sdk';
 import type { MessagingCall } from './workspace-calls';
 import { MessagingHost, MessagingPage, useMessagingLauncher } from './messaging-host';
 import { modals } from '../../modals';
+import type { MessagingWorkspaceExtensions } from './workspace-extensions';
 import { MessagingWorkspace } from './messaging-workspace';
 import { SupportChat } from './support-chat';
 import { NotificationProvider, useNotificationContext } from '../../frontend/client/notification-provider';
@@ -30,9 +31,10 @@ function SoundControls() {
     <span data-testid="notice-count">{notifications.length}</span>
     <button onClick={() => sounds.setMuted(!sounds.muted)}>{sounds.muted ? 'Unmute test sounds' : 'Mute test sounds'}</button></div>;
 }
-function OpenInbox() {
+function OpenInbox({ extensions }: { extensions?: boolean }) {
   const messages = useMessagingLauncher(), client = useClientMaybe();
   return <><button onClick={messages.openInbox}>Open inbox</button>
+    {extensions && <button onClick={() => messages.prefill('/action launcher')}>Prefill from launcher</button>}
     <button onClick={() => { void client?.logout(); }}>End session</button></>;
 }
 /** A synthetic app supplies scoped call events without connecting to a provider. */
@@ -40,7 +42,17 @@ function FixtureWorkspace({ query }: { query: URLSearchParams }) {
   const [current, setCurrent] = useState<MessagingCall>();
   const [page, setPage] = useState(false);
   const [enabled, setEnabled] = useState(!query.has('disabled'));
-  if (query.has('floating')) return <MessagingHost enabled={enabled}
+  const extensions: MessagingWorkspaceExtensions = query.has('extensions') ? {
+    onPlainTextSubmit({ text, signal, requestId, conversation, userId }) {
+      signal.throwIfAborted();
+      if (!requestId || !userId || !conversation.id) throw new Error('Missing context.');
+      if (text === '/fail') throw new Error('Synthetic private details');
+      return text.startsWith('/action ') ? 'handled' : 'pass';
+    },
+    renderAfterMessage: ({ prefill, message, conversation }) => message.text === 'Extension marker'
+      ? <button onClick={() => prefill('/action ' + conversation.kind)}>Use app action</button> : null,
+  } : {};
+  if (query.has('floating')) return <MessagingHost {...extensions} enabled={enabled}
     conversationId={query.get('conversation') ?? undefined} readPolicy={query.has('manual') ? 'manual' : 'visible-end'}
     onOpenPage={query.has('page') ? () => setPage(true) : query.has('blocked') ? () => Promise.reject(new Error('Blocked')) : undefined}
     calls={query.has('calls') ? () => ({ current,
@@ -52,12 +64,12 @@ function FixtureWorkspace({ query }: { query: URLSearchParams }) {
         <button onClick={() => setEnabled(!enabled)}>Toggle messaging</button>
         <button onClick={() => setPage(!page)}>Toggle page</button>
         <button onClick={() => { void modals.confirm({ title: 'Keep working?', description: 'Synthetic cover' }); }}>Cover chat</button>
-        <OpenInbox />
+        <OpenInbox extensions={query.has('extensions')} />
       </div>
       {page && <MessagingPage />}
     </div>
   </MessagingHost>;
-  return <MessagingWorkspace publishTyping={!query.has('quiet')}
+  return <MessagingWorkspace {...extensions} publishTyping={!query.has('quiet')}
     avatarShape={query.has('rounded') ? 'rounded' : undefined}
     calls={query.has('calls') ? () => ({
       current,

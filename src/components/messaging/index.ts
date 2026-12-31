@@ -9,6 +9,9 @@ export { useConversationTyping, type UseConversationTypingOptions, type UseConve
 export { useMessagingTyping } from './use-messaging-typing';
 export { useMessagingPresence } from './use-messaging-presence';
 export { MessagingLiveError } from '../../messaging/live-error';
+export type {
+  MessagingPlainTextSubmitContext, MessagingPlainTextSubmit, MessagingAfterMessageContext, MessagingWorkspaceExtensions,
+} from './workspace-extensions';
 export type { MessagingCall, MessagingCalls } from './workspace-calls';
 export { MessagingWorkspace, type MessagingWorkspaceProps } from './messaging-workspace';
 export { SupportChat, type SupportChatProps } from './support-chat';

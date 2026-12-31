@@ -1,12 +1,12 @@
 /** Fresh installed package proof. No app config, provider, production data or live messaging backend. */
 import { spawn, spawnSync } from 'node:child_process';
+import { packageScratch, packageCache } from '../../test-support/package-storage';
 import { ownedWorkerFixture } from '../../workers/test-support/owned-fixture';
 import { afterAll, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const evidence = '/Volumes/code-bank/artifacts/zero-platform/diagnostics/messaging-polish';
 
 test('messaging installs from an archive, SSR-renders its real hook and browser-builds through public exports', async () => {
   const fixture = await packageFixture('messaging-package'), root = fixture.root;
@@ -44,6 +44,7 @@ test('messaging installs from an archive, SSR-renders its real hook and browser-
       'src/components/messaging/messaging-private-avatar.tsx', 'src/frontend/client/user-avatar-presentation.ts',
       'src/components/messaging/messaging-workspace.tsx', 'src/components/messaging/messaging-workspace-controller.ts',
       'src/components/messaging/use-messaging-workspace.ts', 'src/components/messaging/workspace-send.ts', 'src/components/messaging/workspace-message-actions.tsx',
+      'src/components/messaging/workspace-extensions.ts', 'src/messaging/read-evidence.ts', 'src/messaging/notification-reads.ts',
       'src/frontend/client/messaging-watch.ts', 'src/messaging/client-contracts.ts', 'src/messaging/live-error.ts',
       'src/messaging/contracts.ts', 'src/messaging/realm-queries.ts', 'src/components/messaging/workspace-transcript.ts',
       'src/components/messaging/use-messaging-transcript.ts',
@@ -63,6 +64,8 @@ test('messaging installs from an archive, SSR-renders its real hook and browser-
     ]) expect(await Bun.file(join(installed, file)).text()).toBe(await Bun.file(join(process.cwd(), file)).text());
     expect([...new Bun.Glob('*.{db,sqlite,sqlite3}').scanSync({ cwd: consumer })]).toEqual([]);
     const { commit, dirty } = packageSourceIdentity();
+    const evidence = process.platform === 'darwin' ? '/Volumes/code-bank/artifacts/zero-platform/diagnostics/messaging-polish'
+      : join(root, 'diagnostics');
     await mkdir(evidence, { recursive: true });
     await Bun.write(join(evidence, 'installed-archive-evidence.json'), JSON.stringify({
       commit, dirty, archive, sha256: createHash('sha256').update(new Uint8Array(await Bun.file(archive).arrayBuffer())).digest('hex'),
@@ -88,7 +91,7 @@ type PackageFixture = Awaited<ReturnType<typeof ownedWorkerFixture>> & {
 };
 const packageFixtures = new Set<PackageFixture>();
 let currentPackageFixture: PackageFixture | undefined;
-const fixtureScratch = '/Volumes/code-bank/tmp/scratch/zero-platform';
+const fixtureScratch = packageScratch;
 const packagePins = new Set(['.git', '.storage-keep', '.keep', '.pin', 'PINNED']);
 async function packageFixture(label: string): Promise<PackageFixture> {
   const requested = process.env.TMPDIR;
@@ -204,7 +207,7 @@ async function checked(args: string[], cwd: string, extra: Record<string, string
     const started = performance.now(), child = spawn(process.execPath, ['--no-env-file', ...args], {
       cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
       env: { PATH: process.env.PATH, TMPDIR: fixture.root, SQLITE_TMPDIR: fixture.root,
-        BUN_INSTALL_CACHE_DIR: '/Volumes/code-bank/caches/bun/install-cache', ...extra },
+        BUN_INSTALL_CACHE_DIR: packageCache, ...extra },
     });
     let timedOut = false, cancelled = false, overflow = false, stdout = '', stderr = '', stdoutBytes = 0, stderrBytes = 0;
     let boundaryError: string | undefined, outputError: string | undefined;
@@ -299,13 +302,27 @@ import * as Alias from '@zero/framework/components/messaging';
 import type { UseConversationTypingReturn, MessageBubbleProps, MessageDeliveryIndicatorProps, ConversationAssistantActivityProps,
   MessagingComposerProps, MessagingAttachment, MessagingMessage, MessagingWorkspaceProps, MessagingWorkspaceState } from '@zero/framework/messaging';
 import type { MessagingClient, MessagingSupportInbox } from '@zero/framework/messaging/client';
-import type { MessagingConfig, MessagingSupportInboxConfig } from '@zero/framework/messaging/server';
+import type { MessagingConfig, MessagingSupportInboxConfig, MessagingServerApi } from '@zero/framework/messaging/server';
 import type { AuthUserAvatarReadPolicy, UserAvatarPresentation } from '@zero/framework/auth';
 const photoPolicy: AuthUserAvatarReadPolicy = { id: 'installed-photo-policy', version: '1', authorize: context => context.viewerId === context.subjectId };
 const removedPhoto: UserAvatarPresentation = { revision: 2, asset: null };
 const photoHook: typeof Root.useUserAvatarPresentation = Frontend.useUserAvatarPresentation;
 const inbox: MessagingSupportInboxConfig = { title: 'Our team', assistant: false };
 const portal: MessagingConfig = { portal: true, support: { inboxes: { team: inbox }, defaultInbox: 'team' } };
+const readPolicy: MessagingConfig = { directReadReceipts: 'required', notifications: { markReadOnCursor: true } };
+export async function readProof(server: MessagingServerApi, ids: readonly string[]) {
+  await server.reconcileNotificationReads?.(ids);
+}
+const originalLauncher: Parts.MessagingLauncher = { openInbox() {}, openConversation(id) {} };
+const extensions: Parts.MessagingWorkspaceExtensions = {
+  onPlainTextSubmit: ({ text }) => text === '/local' ? 'handled' : 'pass',
+  renderAfterMessage: ({ message, prefill }) =>
+    <button onClick={() => prefill('/local')}>{message.readAt == null ? 'Saved' : 'Read'}</button>,
+};
+export function useDraftAction() {
+  const launcher = Parts.useMessagingLauncher();
+  return (text: string): boolean => launcher.prefill(text);
+}
 const names = ['MessagingLayout', 'ConversationList', 'ConversationListHeading', 'ConversationHeader', 'ConversationSeparator',
   'ConversationTypingIndicator', 'ConversationAssistantActivity', 'MessageBubble', 'MessageDeliveryIndicator', 'MessagingComposer',
   'useConversationTyping', 'useMessagingPresence', 'conversationActivityLabel', 'conversationActivityMembers',
@@ -322,7 +339,7 @@ export function FloatingOnly({ children }: { children: React.ReactNode }) {
   return <Parts.MessagingHost>{children}</Parts.MessagingHost>;
 }
 export function FloatingWithPage({ openPage }: { openPage: (id?: string) => void }) {
-  return <Parts.MessagingHost onOpenPage={openPage}><Parts.MessagingPage /></Parts.MessagingHost>;
+  return <Parts.MessagingHost {...extensions} onOpenPage={openPage}><Parts.MessagingPage /></Parts.MessagingHost>;
 }
 export function nativeFacadeTypes(client: MessagingClient) {
   void client.inboxSummary?.([]);

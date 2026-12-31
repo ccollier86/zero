@@ -1,6 +1,7 @@
 /** Exact-intent send ownership. Unknown outcomes require a read/check or explicit same-key retry. */
 import type { DurableMessage, MessagingMention } from '../../messaging/contracts';
 import type { WorkspaceSource, MessagingWorkspaceDraft } from './workspace-state';
+import { decidePlainText, type PlainTextAttempt } from './workspace-extensions';
 import { EMPTY_MESSAGING_DRAFT, messagingErrorCode, messagingWriteWasRejected } from './workspace-state';
 interface SendMode { readonly visibility?: 'conversation' | 'staff'; readonly expectedOwnerEpoch?: number }
 interface Pending extends SendMode { readonly requestId: string; readonly text: string; readonly mentions?: readonly MessagingMention[]; readonly attachmentIds: readonly string[]; task?: Promise<void> }
@@ -20,22 +21,50 @@ export class MessagingWorkspaceSends {
     if (!this.current() || this.pending.has(id)) return;
     if (!this.drafts.has(id) && this.drafts.size >= 32) throw new Error('Finish or clear an existing message draft first.');
     if (text.length > maximum) throw new Error('The draft exceeds the configured character limit.');
-    if (!text) this.drafts.delete(id); else this.drafts.set(id, { ...content({ text, mentions: visibility === 'conversation' ? mentions : undefined }), phase: 'editing', requestId: null, error: null });
+    const prior = this.drafts.get(id);
+    if (!text) this.drafts.delete(id);
+    else if (prior?.requiresAppDecision) {
+      // Even a late picker event cannot turn a failed command into a chat mention.
+      if (text === prior.text) return;
+      this.drafts.set(id, { text, requiresAppDecision: true, phase: 'editing', requestId: null, error: null });
+    } else this.drafts.set(id, { ...content({ text, mentions: visibility === 'conversation' ? mentions : undefined }), phase: 'editing', requestId: null, error: null });
     this.changed();
   }
-  send(id: string, attachments: readonly string[] = [], retry = false, mode: SendMode = {}): Promise<void> {
+  send(id: string, attachments: readonly string[] = [], retry = false, mode: SendMode = {}, attempt?: PlainTextAttempt): Promise<void> {
     if (!this.current()) return Promise.reject(new DOMException('Messaging scope changed.', 'AbortError'));
     const key = draftKey(id, mode.visibility ?? 'conversation');
     let pending = this.pending.get(key);
     if (pending?.task) return pending.task;
-    if (pending && !retry) return Promise.resolve();
+    if (!!pending !== retry) return Promise.resolve();
+    const draft = this.draft(id, mode.visibility);
+    // A rejected application action retains its ID for explicit retries of
+    // the same draft. It can never fall through to the ordinary transport.
+    if (draft.requiresAppDecision && (!attempt || attachments.length || draft.mentions?.length)) return Promise.resolve();
+    const applicationRetry = draft.requiresAppDecision && draft.requestId;
     if (!pending) {
-      const draft = this.draft(id, mode.visibility); if (!draft.text.trim() && !attachments.length) return Promise.resolve();
-      pending = { requestId: crypto.randomUUID(), ...content(draft), attachmentIds: [...attachments], ...mode }; this.pending.set(key, pending);
+      if (!draft.text.trim() && !attachments.length) return Promise.resolve();
+      pending = { requestId: applicationRetry || crypto.randomUUID(), ...content(draft), attachmentIds: [...attachments], ...mode }; this.pending.set(key, pending);
     }
     const active = pending;
     this.set(key, { ...content(active), phase: 'sending', requestId: active.requestId, error: null });
     const work = Promise.resolve().then(async () => {
+      if (attempt) {
+        try {
+          const decision = await decidePlainText(attempt, active.text, active.requestId);
+          if (!attempt.current() || this.pending.get(key) !== active) throw new Error('Retired app submission.');
+          if (decision === 'handled') {
+            this.pending.delete(key); this.drafts.delete(key); this.changed(); return;
+          }
+          if (decision !== 'pass' || applicationRetry) throw new Error('Unconfirmed app submission.');
+        } catch {
+          if (this.current() && this.pending.get(key) === active) {
+            this.pending.delete(key);
+            this.set(key, { ...content(active), phase: 'rejected', requiresAppDecision: true, requestId: active.requestId,
+              error: 'The app action could not be confirmed. Your text stayed in the composer and was not sent as a message.' });
+          }
+          return;
+        }
+      }
       try {
         const message = await this.source.messages.send(id, { ...content(active), attachmentIds: active.attachmentIds, visibility: active.visibility, expectedOwnerEpoch: active.expectedOwnerEpoch }, { requestId: active.requestId, signal: this.signal });
         if (this.current()) this.finish(id, key, active, message);

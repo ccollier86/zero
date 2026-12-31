@@ -2,7 +2,10 @@
 import type { MessagingClient, MessagingConnectionState } from '../../messaging/client-contracts';
 import type { ConversationRecord, DurableMessage, MessagingCapabilities, MessagingMention, MessagingPerson } from '../../messaging/contracts';
 import type { MessagingWorkspaceCommand } from './workspace-command';
-export interface MessagingWorkspaceDraft { readonly text: string; readonly mentions?: readonly MessagingMention[]; readonly phase: 'editing' | 'sending' | 'unknown' | 'rejected'; readonly requestId: string | null; readonly error: string | null }
+export interface MessagingWorkspaceDraft {
+  /** An unconfirmed app action and its edits require a new explicit app decision or an empty draft. */
+  readonly requiresAppDecision?: true;
+  readonly text: string; readonly mentions?: readonly MessagingMention[]; readonly phase: 'editing' | 'sending' | 'unknown' | 'rejected'; readonly requestId: string | null; readonly error: string | null }
 export interface MessagingWorkspaceState {
   readonly status: 'loading' | 'ready' | 'disabled' | 'error'; readonly capabilities: MessagingCapabilities | null;
   readonly conversations: readonly ConversationRecord[]; readonly conversationsCursor: string | null; readonly loadingConversations: boolean;

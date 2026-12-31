@@ -355,8 +355,8 @@ also requires the matching server and messaging realm migration 012.
 - The managed timeline uses the reader's local calendar after hydration.
   Centered dividers show **Today**, **Yesterday** or a localized date. Labels
   refresh at local midnight and when the page becomes visible again. The
-  initial server and browser render both use UTC. Standalone bubbles keep
-  their UTC default and existing `formatTime` override.
+  initial server and browser render default to UTC. Standalone bubbles
+  follow the viewer zone and accept an explicit `formatTime` override.
 - The inbox uses the same day labels. Consecutive messages from the same
   author within five minutes share a heading. After four messages, the name
   and image repeat so the sender stays identifiable in a long exchange.
@@ -421,6 +421,54 @@ messages. An open message detail can receive an acknowledgment while you
 look at it. Blocking or withdrawing consent clears the displayed time.
 Leaving the tab closes the watch and returning rechecks it.
 See [server evidence and retention](../../backend/messaging/configuration.md#direct-read-times).
+
+### App commands and rows after messages
+
+Use a build that exports `MessagingWorkspaceExtensions` from
+`@zero/framework/messaging`. These optional props share the same signed-in
+direct and group composer on the full page and in the floating host.
+An app action can consume a command before ordinary text is sent.
+
+```tsx
+import { MessagingHost, type MessagingWorkspaceExtensions } from '@zero/framework/messaging'
+
+const extensions: MessagingWorkspaceExtensions = {
+  async onPlainTextSubmit({ conversation, text, requestId, signal }) {
+    if (!text.startsWith('/lookup ')) return 'pass'
+    await submitLookup({ conversationId: conversation.id, text, requestId, signal })
+    return 'handled'
+  },
+  renderAfterMessage({ conversation, message, prefill }) {
+    return <AuthorizedResult conversationId={conversation.id} messageId={message.id}
+      onUseAgain={() => prefill('/lookup ')} />
+  },
+}
+
+<MessagingHost {...extensions}>{children}</MessagingHost>
+```
+
+Here `submitLookup` and `AuthorizedResult` belong to the application. Send the
+command to an authenticated endpoint. Check current scope, membership and
+permissions on the server and deduplicate with the supplied request ID.
+Return `'handled'` only after acceptance. Return `'pass'` only for text meant
+to enter the ordinary chat. A failure, cancellation, invalid decision or
+retired conversation never automatically forwards the command. Keep an
+unchanged failed draft for an explicit retry with the same request ID.
+The draft stays plain text until cleared or resolved. Its mention and
+attachment controls stay unavailable. Authorize result access separately.
+
+Return null for unrelated messages. Render only authorized data, key any
+local cache to the current account and conversation, and remove it on access
+loss. A custom row is presentation. It does not create a durable message,
+advance a cursor or grant access. The handler covers plain text only.
+Selected mentions, files, voice, staff notes, assistant and support threads
+are outside this interception path. Do not use it as a server-side filter.
+
+`prefill(text)` uses the current empty editable draft. It returns false if
+the selection changed or a draft is occupied. It never sends a request.
+Inside the host, `useMessagingLauncher().prefill(text)` targets the
+currently open conversation. For actions on a particular result use its
+row callback so a stale action cannot edit a newly selected conversation.
 
 ### Finding messages and returning to the latest
 
@@ -756,7 +804,8 @@ large transcript does not open one SSE connection per retained page and starve
 ordinary HTTP uploads/commands. There are at most two transcript projections
 (latest plus active history), independently of the retained-message cap.
 Conversation search uses a separate watch only while a query is open.
-The direct read-time watch runs only for an open, visible message detail.
+The mutual direct read-time watch runs only for an open, visible message detail.
+Required receipts travel on the page streams with no per-row subscription.
 
 The default maximum retains 500 messages. Loading earlier at the cap slides that
 window toward older history with overlap for the scroll anchor and exposes a

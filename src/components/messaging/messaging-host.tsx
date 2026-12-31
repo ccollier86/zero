@@ -17,6 +17,8 @@ import type { MessagingWorkspaceState } from './workspace-state';
 export interface MessagingLauncher {
   openInbox(): void;
   openConversation(id: string): void;
+  /** Fill the active empty direct/group composer. Returns false when unavailable. Never queues a future edit. */
+  prefill?(text: string): boolean;
 }
 
 export interface MessagingHostProps extends Omit<MessagingWorkspaceProps,
@@ -31,12 +33,12 @@ export interface MessagingHostProps extends Omit<MessagingWorkspaceProps,
 
 interface HostContext {
   mount: (node: HTMLDivElement | null) => void;
-  launcher: MessagingLauncher;
+  launcher: Required<MessagingLauncher>;
 }
 const Host = createContext<HostContext | null>(null);
 
 /** Open a notification target without requiring a Messages route. */
-export function useMessagingLauncher(): MessagingLauncher {
+export function useMessagingLauncher(): Required<MessagingLauncher> {
   const host = useContext(Host);
   if (!host) throw new Error('useMessagingLauncher requires a MessagingHost.');
   return host.launcher;
@@ -51,7 +53,7 @@ export function MessagingPage({ className }: { className?: string }) {
 
 /** One pending navigation hint per authority boundary. Never move a callback across sign-in. */
 interface LauncherBinding {
-  current?: MessagingLauncher;
+  current?: Required<MessagingLauncher>;
   pending?: string | null;
 }
 
@@ -72,6 +74,7 @@ export function MessagingHost({ children, enabled = true, ...props }: MessagingH
       if (commands.current) commands.current.openInbox();
       else commands.pending = null;
     },
+    prefill(text) { return commands.current?.prefill(text) ?? false; },
     openConversation(id) {
       if (commands.current) commands.current.openConversation(id);
       else if (id) commands.pending = id;
@@ -139,7 +142,10 @@ function Dock({ outlet, commands, conversationId, controller, state, onOpenPage,
   }, [controller, selected, open, outlet]);
   useLayoutEffect(() => {
     if (state.status !== 'ready') return;
-    commands.current = { openInbox: () => leave(outlet ? 'closed' : 'dock'), openConversation: restore };
+    commands.current = {
+      openInbox: () => leave(outlet ? 'closed' : 'dock'), openConversation: restore,
+      prefill: text => !!(outlet || open) && controller.prefill(text, selected),
+    };
     const pending = commands.pending;
     delete commands.pending;
     if (pending === null) commands.current.openInbox();

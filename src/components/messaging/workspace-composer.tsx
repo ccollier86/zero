@@ -7,13 +7,14 @@ import { useMessagingTyping } from './use-messaging-typing';
 import type { MessagingWorkspaceController } from './messaging-workspace-controller';
 import type { MessagingWorkspaceState } from './workspace-state';
 import type { MessagingParticipant } from '../../messaging/presentation';
+import type { MessagingPlainTextSubmit } from './workspace-extensions';
 import type { MessagingComposerProps } from './messaging-composer';
 import { hasMentionPicker, mentionTargets } from './workspace-mentions';
 import { VoiceComposer } from './voice-composer';
 import { ConversationTypingIndicator } from './conversation-activity';
 import { Button } from '../ui/button';
 import type { MessagingWorkspaceTyping } from './use-support-typing';
-interface Props { controller: MessagingWorkspaceController; state: MessagingWorkspaceState; visibility: 'conversation' | 'staff'; disabled: boolean; active: boolean; publish: boolean; nativeTyping?: boolean; externalTyping?: MessagingWorkspaceTyping; participantFor(id: string): MessagingParticipant }
+interface Props { onPlainTextSubmit?: MessagingPlainTextSubmit; controller: MessagingWorkspaceController; state: MessagingWorkspaceState; visibility: 'conversation' | 'staff'; disabled: boolean; active: boolean; publish: boolean; nativeTyping?: boolean; externalTyping?: MessagingWorkspaceTyping; participantFor(id: string): MessagingParticipant }
 export function WorkspaceComposer(props: Props) {
   const client = useClientMaybe() as InternalClient | null;
   if (props.externalTyping) return <ExternalComposer {...props} typing={props.externalTyping} />;
@@ -43,7 +44,7 @@ function NativeComposer(props: Props) {
     <ComposerBody {...props} typing={typing} /></>;
 }
 /** Bind commands to the current conversation and visibility, even if a picker returns late. */
-function ComposerBody({ controller, state, visibility, disabled, active, typing, participantFor }: Props & { typing?: Pick<MessagingWorkspaceTyping, 'onTextChange' | 'clearTyping' | 'onCompositionStart' | 'onCompositionEnd'> }) {
+function ComposerBody({ controller, state, visibility, disabled, active, typing, participantFor, onPlainTextSubmit }: Props & { typing?: Pick<MessagingWorkspaceTyping, 'onTextChange' | 'clearTyping' | 'onCompositionStart' | 'onCompositionEnd'> }) {
   const owner = controller.continuity, id = state.conversation?.id;
   const self = owner && state.conversation?.participants.find(member => member.id === controller.userId);
   const admission = id && self ? JSON.stringify([id, self.joinedAt, self.role]) : undefined;
@@ -57,7 +58,7 @@ function ComposerBody({ controller, state, visibility, disabled, active, typing,
   const pending = state.draft.phase === 'sending' || state.draft.phase === 'unknown';
   const safe = (work: Promise<unknown>) => { void work.catch(() => {}); };
   const { text, mentions } = state.draft;
-  const enabled = visibility === 'conversation' && hasMentionPicker(state);
+  const enabled = !state.draft.requiresAppDecision && visibility === 'conversation' && hasMentionPicker(state);
   const people = enabled && text.includes('@') ? mentionTargets(state, controller.userId) : [];
   const retained = mentions?.filter(m => people.some(person => person.id === m.userId && text.slice(m.start, m.start + m.length) === '@' + person.label));
   const stale = !pending && !state.loading && retained?.length !== mentions?.length;
@@ -66,8 +67,8 @@ function ComposerBody({ controller, state, visibility, disabled, active, typing,
     mentionTargets: enabled ? active && !pending ? people.map(person => ({ ...participantFor(person.id), ...person })) : [] : undefined,
     maxLength: state.capabilities?.maxMessageLength,
     disabled: disabled || state.draft.phase === 'unknown', sending: state.draft.phase === 'sending', files: state.uploads,
-    onSubmit: () => safe(controller.send(false, visibility, state.selectedId)),
-    onAttach: files => controller.addFiles(files, visibility, state.selectedId),
+    onSubmit: () => safe(controller.send(false, visibility, state.selectedId, onPlainTextSubmit)),
+    onAttach: state.draft.requiresAppDecision ? undefined : files => controller.addFiles(files, visibility, state.selectedId),
     onRemoveFile: id => safe(controller.removeFile(id)),
     onTyping: typing?.onTextChange, onStopTyping: typing?.clearTyping, onCompositionStart: typing?.onCompositionStart, onCompositionEnd: typing?.onCompositionEnd };
   return <>
@@ -85,6 +86,8 @@ function ComposerBody({ controller, state, visibility, disabled, active, typing,
         controller.addFiles([file], visibility, state.selectedId);
         return controller.getSnapshot().uploads.length > before;
       }} />
-    <p className="zero-messaging-workspace-hint">Up to 10 supported files · {Math.floor((state.capabilities?.maxUploadBytes ?? 0) / 1024 / 1024)} MiB per file. Uploads use private conversation storage.</p>
+    <p className="zero-messaging-workspace-hint">{state.draft.requiresAppDecision
+      ? 'Clear this draft to add attachments or mentions.'
+      : <>Up to 10 supported files · {Math.floor((state.capabilities?.maxUploadBytes ?? 0) / 1024 / 1024)} MiB per file. Uploads use private conversation storage.</>}</p>
   </>;
 }
