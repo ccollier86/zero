@@ -266,7 +266,12 @@ describe('DatabaseCoordinator subprocess integration', () => {
     const enteredPath = join(barriers, 'entered');
     const releasePath = join(barriers, 'release');
     const crashedParent = Bun.spawn({
-      cmd: [process.execPath, CRASH_PARENT_PATH, root, enteredPath, releasePath],
+      // This synthetic supervisor must leave its writer alive at the transaction
+      // barrier. Inheriting the runner's BUN_FEATURE_FLAG_NO_ORPHANS kills both
+      // processes on Linux, so no live writer remains to exercise the lock.
+      // Keep the runner's process group, bounded barrier and finally cleanup.
+      env: { TMPDIR: tmpdir() },
+      cmd: [process.execPath, '--no-env-file', CRASH_PARENT_PATH, root, enteredPath, releasePath],
       stdin: 'ignore',
       stdout: 'ignore',
       stderr: 'ignore',

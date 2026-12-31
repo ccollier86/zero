@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 // Bun has no direct directory creation/removal or general path-join API.
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { packageScratch } from '../test-support/package-storage';
 import { createPlatformSQLiteService } from '../persistence';
 import { DatabaseRuntime } from '../databases/database-runtime';
 import { DatabaseManager } from '../databases/database-manager';
@@ -22,7 +23,7 @@ import { presenceActorRealm, presenceActorRealmWithoutPresence } from './test-fi
 import { presenceRowId } from './presence-publication';
 
 const CHILD = Bun.fileURLToPath(new URL('./test-fixtures/presence-actor-child.ts', import.meta.url));
-const SCRATCH = '/Volumes/code-bank/tmp/scratch/zero-platform';
+const SCRATCH = packageScratch;
 
 async function fixture(withPresenceContribution = true) {
   await mkdir(SCRATCH, { recursive: true });

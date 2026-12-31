@@ -12,12 +12,13 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import { tasksResource } from '../../../examples/guardian-fabric-proof/server/resources/tasks';
 import type { ResourcePolicy } from '../../resources';
+import { packageScratch } from '../../test-support/package-storage';
 
 const REPOSITORY_ROOT = process.cwd();
 const PROOF_ROOT = join(REPOSITORY_ROOT, 'examples', 'guardian-fabric-proof');
 const PROOF_CONFIG_FACTORY = new URL('../../../examples/guardian-fabric-proof/server/proof-config.ts', import.meta.url).href;
 const PROOF_SERVER = join(PROOF_ROOT, 'app', 'server.ts');
-const SCRATCH = '/Volumes/code-bank/tmp/scratch/zero-platform';
+const SCRATCH = packageScratch;
 const COMMAND_TIMEOUT_MS = 45_000;
 
 interface DoctorFinding {

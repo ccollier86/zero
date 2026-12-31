@@ -2,6 +2,7 @@
 import { Elysia } from 'elysia';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { packageScratch } from '../../test-support/package-storage';
 import { fileURLToPath } from 'node:url';
 import { resolveAuthBehaviorConfig } from '../../auth/auth-config';
 import { authContextMatchesAuthorityReference } from '../../auth/auth-context-authority';
@@ -43,7 +44,7 @@ export const arrayPolicyExpected = {
 export const arrayPolicyEscapedGroup = 'g"quoted\\tail';
 
 export async function createArrayPolicyFixture() {
-  const scratch = '/Volumes/code-bank/tmp/scratch/zero-platform';
+  const scratch = packageScratch;
   await mkdir(scratch, { recursive: true });
   const root = await mkdtemp(join(scratch, 'array-policy-'));
   const systemRuntime = DatabaseRuntime.open({ id: 'system', role: 'system', sqlite: createPlatformSQLiteService({ mode: 'ephemeral' }), ownsSQLite: true });

@@ -719,7 +719,10 @@ git diff --check
    mechanism. The two deliberate negative fixtures remove both that flag and
    Bun's inherited `BUN_FEATURE_FLAG_NO_ORPHANS` switch only in their synthetic
    wrappers, so owned-group cleanup and escaped-pipe handling are independently
-   exercised. Ordinary test processes retain the native protection.
+   exercised. The Fabric orphan-writer fixture also passes only its temporary
+   directory to the synthetic supervisor so its writer can outlive the killed
+   supervisor at a bounded transaction barrier. The test runner still owns
+   the whole group. Ordinary test processes retain the native protection.
    After leader exit, group retirement allows 250ms for an orderly
    close, then kills any leftover group members and verifies retirement for
    at most one second. A leftover group is recorded as a failure, never cleaned

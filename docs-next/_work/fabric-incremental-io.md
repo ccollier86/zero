@@ -15,6 +15,16 @@ Base 0a75e381. Source work only. No change to a consumer or its selected placeme
 The target is less work per mutation under the same acknowledgement, recovery,
 authority, receipt, isolation and cancellation guarantees.
 
+## Original requirement still open
+
+Incremental durability inside RAM-resident HOT mode remains outstanding.
+The file placement option is an interim choice. The measured reduction
+requires moving from HOT to file placement and was already possible on 2.20.3.
+Qualify a future HOT solution with placement held at HOT on both sides,
+including fresh receipts, interrupted acknowledgements, disk pressure,
+multi-tenant recovery and rollback. Never count file-mode measurements
+toward that acceptance test.
+
 ## Sequence and decision rules
 
 1. Compare current RAM snapshots, native SQLite file WAL with FULL sync, and
@@ -54,7 +64,7 @@ Reviewed source, with independent Zero implementations and native SQLite reuse.
 
 ## Linux evidence · 2026-12-31
 
-This is source evidence for the feature branch. No application was switched.
+This is source evidence for the 2.21.0 candidate. No application was switched.
 The original 2.20.3 file mode already supports native WAL with explicit FULL
 sync. That placement change accounts for the drop in write volume. The new
 preset makes it easier to select and adds adaptive PASSIVE work. Existing
@@ -258,3 +268,24 @@ dependency regressions, the build and audit, plus a real disposable app update
 from 2.20.3. Verify the installed digest and public WAL preset using a real
 two-tenant gateway before handing off. A successful local check establishes
 neither host-specific throughput nor production power-loss recovery.
+
+### Candidate findings
+
+The initial dependency audit reported six findings. Updated dependencies
+cleared the audit. The first package run found a stale package-private mapping
+for an auth component now imported by relative path. Regenerating the map
+removed only that obsolete entry. Public component exports are unchanged.
+
+The first focused run at fe258681 passed 197 of 198 storage and related
+test files. The crash fixture expected a writer to outlive its supervisor,
+but the test runner's inherited Bun parent-death option stopped it too.
+The original case passed directly and failed with the flag on both Bun
+1.4.4 and 1.5.0 on Linux. Passing a minimal environment to the synthetic
+supervisor alone preserved the intended live transaction. Both launches
+then passed on both runtimes with the same assertions and deadlines.
+No production actor or parent-death policy changed for this test.
+
+Four Fabric test files on Linux tried to create a Mac-only directory before
+their assertions. The Doctor, presence and shared array-policy fixtures
+now use the same managed scratch selection as the other package fixtures.
+The managed Mac path is preserved. Linux uses the qualification scratch root.
