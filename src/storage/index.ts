@@ -165,6 +165,7 @@ export type {
 
 export { cloudBucketFromEnv, resolveStorageCloud } from './cloud-config';
 export type { CloudRegistry, StorageCloudConfig, CloudDriveConfig } from './cloud-config';
+export type { CloudMultipartConfig } from './cloud-multipart';
 export type { CloudBucketConfig } from './cloud-transport-signing';
 export { issueCloudFrontCookies } from './cloud-delivery';
 export type { CloudDeliveryConfig, CloudPurgeConfig } from './cloud-delivery-config';

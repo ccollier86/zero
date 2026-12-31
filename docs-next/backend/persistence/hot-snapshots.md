@@ -8,14 +8,14 @@ visibility: internal
 system: persistence
 feature: hot-snapshots
 maturity: supported
-applies_to: ["2.6.0 source; identify the installed archive by commit/hash"]
+applies_to: ["2.20.3 base and unreleased incremental storage changes"]
 modes: [file, hot, ephemeral, Fabric-actor]
 reviewed_against:
   package: "@zero/framework"
-  version: "2.6.0"
-  commit: "cb7ffed940232f0889a306d75414e95aeb9e89c7"
+  version: "2.20.3"
+  commit: "0a75e381c7e980ece0d8135995faae6ca4bf6a55"
   snapshot: dirty
-  date: "2026-10-19"
+  date: "2026-12-31"
   evidence_level: source-observed
 ---
 
@@ -78,6 +78,12 @@ incremental WAL or a free concurrent-write acceleration. Start write-heavy
 workloads with [file placement](../fabric/placement.md) and measure the actual
 deployment before choosing hot/periodic tradeoffs. An updater does not silently
 change an application's placement or durability policy.
+
+In this source revision, Fabric registered HOT queries reuse the admitted
+writer connection under its read transaction and query-only restriction. That
+removes a separate full copy on the read path. HOT still serializes writes
+at the configured snapshot boundary. For incremental writes, compare
+[the native WAL preset](../fabric/placement.md#incremental-writes-with-a-warm-cache).
 
 ## Stop And Discard
 

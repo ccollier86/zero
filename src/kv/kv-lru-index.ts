@@ -35,6 +35,11 @@ export class KvLruIndex {
     return result;
   }
 
+  /** @internal Iterate in recency order without materializing every key to select one victim. */
+  byAge(): IterableIterator<string> {
+    return this.keys.keys();
+  }
+
   /** Return every tracked key from least to most recently used. */
   orderedKeys(): string[] {
     return [...this.keys.keys()];

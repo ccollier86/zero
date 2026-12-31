@@ -1,11 +1,12 @@
 /** Uses one synthetic scratch dotenv file; never reads any existing app environment. */
 
 import { expect, test } from 'bun:test';
+import { packageScratch } from '../test-support/package-storage';
 import { mkdir, mkdtemp, rmdir, unlink } from 'node:fs/promises';
 import { buildDatabaseActorCommand } from './subprocess-database-executor-factory';
 
 test('source actor launch does not implicitly load secrets from a working-directory dotenv file', async () => {
-  const scratchRoot = '/Volumes/code-bank/tmp/scratch/zero-platform';
+  const scratchRoot = Bun.env.PROJECT_SCRATCH_DIR ?? packageScratch;
   await mkdir(scratchRoot, { recursive: true });
   const directory = await mkdtemp(`${scratchRoot}/actor-environment-`);
   const entrypoint = `${directory}/probe.ts`;
@@ -28,8 +29,8 @@ test('source actor launch does not implicitly load secrets from a working-direct
 }, 10_000);
 
 test('compiled Bun actor launch retains its explicit environment boundary', async () => {
-  const scratchRoot = '/Volumes/code-bank/tmp/scratch/zero-platform';
-  const artifactRoot = '/Volumes/code-bank/artifacts/zero-platform/diagnostics';
+  const scratchRoot = Bun.env.PROJECT_SCRATCH_DIR ?? packageScratch;
+  const artifactRoot = Bun.env.PROJECT_ARTIFACT_DIR ?? scratchRoot;
   await Promise.all([mkdir(scratchRoot, { recursive: true }), mkdir(artifactRoot, { recursive: true })]);
   const directory = await mkdtemp(`${scratchRoot}/actor-bundle-environment-`);
   const artifactDirectory = await mkdtemp(`${artifactRoot}/actor-env-test-`);

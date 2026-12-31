@@ -376,6 +376,68 @@ describe('DatabaseRuntime', () => {
     }
   });
 
+  test('restores a capped WAL writer after migration changes page and cache pragmas', () => {
+    const root = mkdtempSync(join(tmpdir(), 'zero-database-wal-limit-'));
+    try {
+      const maxBytes = 2 * 1_024 * 1_024;
+      const runtime = DatabaseRuntime.open({
+        id: 'wal-limit', role: 'named', ownsSQLite: true, migrate: true,
+        sqlite: createPlatformSQLiteService({
+          mode: 'file', path: join(root, 'wal-limit.sqlite'),
+          synchronous: 'FULL', walWorkingSetBytes: maxBytes,
+        }),
+        migrations: [{
+          version: '001', description: 'change transient pager settings',
+          up(db) {
+            db.run('PRAGMA max_page_count = 1000000');
+            db.run('PRAGMA cache_size = 5');
+            db.run('PRAGMA wal_autocheckpoint = 0');
+            db.run('CREATE TABLE wal_limit_marker (id TEXT PRIMARY KEY)');
+          },
+        }],
+        migrationLog: () => undefined,
+      });
+      try {
+        const pages = Math.floor(maxBytes / pragmaInteger(runtime, 'page_size'));
+        expect(pragmaInteger(runtime, 'max_page_count')).toBe(pages);
+        expect(pragmaInteger(runtime, 'cache_size')).toBe(pages);
+        expect(pragmaInteger(runtime, 'synchronous')).toBe(2);
+        expect(pragmaInteger(runtime, 'mmap_size')).toBe(0);
+        expect(pragmaInteger(runtime, 'wal_autocheckpoint')).toBe(1000);
+      } finally {
+        runtime.close();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('rolls back a migration that raised its page limit and grew beyond the WAL budget', () => {
+    const root = mkdtempSync(join(tmpdir(), 'zero-migration-wal-budget-'));
+    try {
+      const open = () => createPlatformSQLiteService({
+        mode: 'file', path: join(root, 'wal.sqlite'), synchronous: 'FULL',
+        walWorkingSetBytes: 2 ** 20, emitTelemetry: false,
+      });
+      expect(() => DatabaseRuntime.open({
+        id: 'wal-overflow', role: 'named', ownsSQLite: true, migrate: true, sqlite: open(),
+        migrations: [{
+          version: '001', description: 'exceed the page limit',
+          up(db) {
+            db.run('PRAGMA max_page_count=1000000');
+            db.run('CREATE TABLE oversized(id INTEGER PRIMARY KEY, payload BLOB)');
+            db.run('INSERT INTO oversized(payload) VALUES(zeroblob(2097152))');
+          },
+        }], migrationLog: () => undefined,
+      })).toThrow();
+      const reopened = open();
+      try {
+        expect(reopened.raw.query("SELECT name FROM sqlite_schema WHERE name='oversized'").all()).toEqual([]);
+        expect(reopened.raw.query('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' });
+      } finally { reopened.close(); }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   test('classifies hot migration exhaustion as a permanent size configuration failure', () => {
     const root = mkdtempSync(join(tmpdir(), 'zero-database-hot-full-'));
     const snapshotPath = join(root, 'hot-full.snapshot.sqlite');

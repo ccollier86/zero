@@ -5,7 +5,8 @@
  * failure, and able to make progress after a retryable checkpoint failure.
  */
 
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, test } from 'bun:test';
@@ -24,12 +25,10 @@ import {
   type ZeroKvEntry,
 } from './index';
 
-const testRoot = join(process.cwd(), '.zero/kv-background-maintenance-tests');
-
 describe('KvService background maintenance', () => {
   test('keeps periodic flush single-flight and reports one terminal timer failure', async () => {
     const previousObservability = getObservabilityRuntime().config;
-    const baseDir = join(testRoot, 'flush-failure');
+    const baseDir = await mkdtemp(join(tmpdir(), 'zero-kv-flush-failure-'));
     const events = new AwaitableEventStore();
     const failure = new Error('Intentional periodic flush failure.');
     const journal = new DelayedRejectOnceFlushJournal({
@@ -44,8 +43,6 @@ describe('KvService background maintenance', () => {
       checkpointIntervalMs: 60_000,
     });
 
-    await rm(baseDir, { recursive: true, force: true });
-    await mkdir(baseDir, { recursive: true });
     configureObservability({ console: false, store: events });
 
     try {
@@ -94,7 +91,7 @@ describe('KvService background maintenance', () => {
 
   test('reports one delayed checkpoint failure, retries, and preserves service progress', async () => {
     const previousObservability = getObservabilityRuntime().config;
-    const baseDir = join(testRoot, 'checkpoint-retry');
+    const baseDir = await mkdtemp(join(tmpdir(), 'zero-kv-checkpoint-retry-'));
     const events = new AwaitableEventStore();
     const failure = new Error('Intentional periodic checkpoint failure.');
     const checkpoint = new DelayedRejectOnceCheckpointStore({ baseDir }, failure);
@@ -106,8 +103,6 @@ describe('KvService background maintenance', () => {
       checkpointIntervalMs: 1,
     });
 
-    await rm(baseDir, { recursive: true, force: true });
-    await mkdir(baseDir, { recursive: true });
     configureObservability({ console: false, store: events });
 
     try {
@@ -157,7 +152,7 @@ describe('KvService background maintenance', () => {
   });
 
   test('waits for in-flight background maintenance before stop resolves', async () => {
-    const baseDir = join(testRoot, 'stop-drain');
+    const baseDir = await mkdtemp(join(tmpdir(), 'zero-kv-stop-drain-'));
     const checkpoint = new DelayedCheckpointStore({ baseDir });
     const service = new KvService({
       baseDir,
@@ -167,8 +162,6 @@ describe('KvService background maintenance', () => {
       checkpointIntervalMs: 1,
     });
 
-    await rm(baseDir, { recursive: true, force: true });
-    await mkdir(baseDir, { recursive: true });
 
     try {
       await service.start();

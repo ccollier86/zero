@@ -6,8 +6,7 @@
  * methods.
  */
 
-import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { mkdir, open, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import { systemKvClock } from './kv-clock';
@@ -15,7 +14,6 @@ import { KvError } from './kv-errors';
 import {
   KV_PERSISTENCE_FORMAT_VERSION,
   parseKvCheckpoint,
-  serializeKvCheckpoint,
   validateKvCheckpointPayload,
   type KvCheckpointPayload,
 } from './kv-serializer';
@@ -58,13 +56,14 @@ export class KvCheckpointStore {
     let payload: KvCheckpointPayload;
     try {
       payload = validateKvCheckpointPayload(candidate);
-      serialized = serializeKvCheckpoint(payload);
+      // Publish the exact compact bytes validated below. Keep the public
+      // serializer's formatted output stable for existing diagnostic tools.
+      serialized = JSON.stringify(payload);
       // Validate the exact JSON round-trip before replacing the last known-good
       // checkpoint. JSON.stringify can silently omit unsupported values or
       // coerce non-finite numbers, so validating only the source object is not
       // sufficient.
       payload = parseKvCheckpoint(serialized);
-      serialized = serializeKvCheckpoint(payload);
     } catch (error) {
       throw new KvError('KV_CHECKPOINT_INVALID', 'KV checkpoint could not be serialized.', {
         error: error instanceof Error ? error.message : String(error),
@@ -72,7 +71,7 @@ export class KvCheckpointStore {
     }
 
     const target = this.path();
-    const temp = `${target}.${process.pid}.${randomUUID()}.tmp`;
+    const temp = `${target}.${process.pid}.${crypto.randomUUID()}.tmp`;
     try {
       await mkdir(this.baseDir, { recursive: true });
       await writeAndSyncFile(temp, serialized);
@@ -94,15 +93,17 @@ export class KvCheckpointStore {
 
   /** Read the latest checkpoint, returning null when none exists. */
   async read(): Promise<KvCheckpointPayload | null> {
-    let text: string;
+    let bytes: Uint8Array;
     try {
-      text = await readFile(this.path(), 'utf8');
+      bytes = await Bun.file(this.path()).bytes();
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw checkpointPersistenceError('read', this.path(), error);
     }
     try {
-      return parseKvCheckpoint(text);
+      // Lossy decoding could silently promote corrupted values to the next
+      // checkpoint and then discard the last journal carrying the originals.
+      return parseKvCheckpoint(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
     } catch (error) {
       if (error instanceof KvError) throw error;
       throw new KvError('KV_CHECKPOINT_INVALID', 'KV checkpoint contents are invalid.', {

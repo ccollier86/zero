@@ -18,6 +18,7 @@
  */
 
 import { Database } from 'bun:sqlite';
+import { checkMigrationWorkingSet } from '../persistence/sqlite-connection';
 import { unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { MigrationArtifacts } from './migration-artifacts';
@@ -192,6 +193,7 @@ export class Migrator {
         attemptStarted = true;
         if (backup) this.recordBackupArtifact(migration, backup);
         runSynchronousMigrationHandler(migration.up, this.db, 'up', migration);
+        checkMigrationWorkingSet(this.db);
         if (this.migrationTableStages) assertDatabaseRealmMigrationTableStage(this.db, this.migrationTableStages[this.migrations.indexOf(migration)]!);
 
         const durationMs = Math.round(performance.now() - start);
@@ -313,6 +315,7 @@ export class Migrator {
         attemptStarted = true;
         if (backup) this.recordBackupArtifact(migration, backup);
         runSynchronousMigrationHandler(migration.down!, this.db, 'down', migration);
+        checkMigrationWorkingSet(this.db);
         const durationMs = Math.round(performance.now() - start);
         const snapshot = inspectDatabaseSchema(this.db);
         const schemaHash = hashSchemaSnapshot(snapshot);

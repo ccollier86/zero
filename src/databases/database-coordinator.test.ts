@@ -2938,6 +2938,10 @@ describe('DatabaseCoordinator', () => {
       { restart: { maxDelayMs: 100, circuitCooldownMs: 50 } },
       { readers: 'yes' },
       { sqlite: { ringBufferDepth: 0 } },
+      {
+        sqlite: { synchronous: 'FULL', walWorkingSetBytes: 8_388_608 },
+        placement: { default: 'file', select: () => 'hot', hot: { durability: 'on-write', maxBytes: 8_388_608 } },
+      },
     ]) {
       const error = captureSynchronousError(() => new DatabaseCoordinator({
         rootDirectory: root,

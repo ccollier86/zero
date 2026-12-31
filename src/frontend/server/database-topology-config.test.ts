@@ -18,6 +18,7 @@ import {
   DATABASE_OBSERVABILITY_COUNT_MAX,
 } from '../../databases/database-capacity';
 import { DatabaseError } from '../../databases/database-error';
+import { createFabricWalConfig } from './database-topology-config';
 import { resolveConfig } from './types';
 
 const appTables = {
@@ -59,6 +60,50 @@ function resolveWithTopology(databaseTopology?: unknown) {
 }
 
 describe('database topology config', () => {
+  test('opts into bounded FULL WAL without changing existing file and hot policies', () => {
+    const preset = createFabricWalConfig();
+    expect(preset).toEqual({
+      placement: 'file', readers: true,
+      sqlite: {
+        synchronous: 'FULL', adaptiveCheckpoint: true,
+        cacheSize: -16_384, mmapSize: 67_108_864,
+      },
+    });
+    expect(Object.isFrozen(preset.sqlite)).toBe(true);
+    const configured = resolveWithTopology(multiple(createFabricWalConfig({
+      writerCacheMiB: 32, mmapMiB: 0, readers: false,
+    }))).databaseTopology;
+    expect(configured).toMatchObject({
+      placement: DATABASE_FILE_PLACEMENT_POLICY, readers: false,
+      sqlite: { cacheSize: -32_768, mmapSize: 0, synchronous: 'FULL', adaptiveCheckpoint: true },
+    });
+    const warm = createFabricWalConfig({ workingSetMiB: 256 });
+    expect(resolveWithTopology(multiple(warm)).databaseTopology).toMatchObject({
+      placement: DATABASE_FILE_PLACEMENT_POLICY, readers: true,
+      sqlite: {
+        cacheSize: -262_144, walWorkingSetBytes: 268_435_456,
+        mmapSize: 0, synchronous: 'FULL', adaptiveCheckpoint: true,
+      },
+    });
+    for (const placement of ['hot', 'file']) {
+      expect(resolveWithTopology(multiple({ placement })).databaseTopology)
+        .toMatchObject({ sqlite: {} });
+    }
+  });
+
+  test('rejects ambiguous cache budgets and non-file working sets before opening an actor', () => {
+    for (const bad of [
+      null, [], { readers: 1 }, { workingSetMiB: 0 }, { workingSetMiB: 1_025 },
+      { workingSetMiB: 16, writerCacheMiB: 4 }, { workingSetMiB: 16, mmapMiB: 1 },
+      { writerCacheMiB: 257 }, { writerCacheMiB: -1 }, { writerCacheMiB: null },
+      { mmapMiB: 1.5 }, { mmapMiB: 1_025 }, { synchronous: 'OFF' },
+    ]) expect(() => createFabricWalConfig(bad as never)).toThrow(DatabaseError);
+    const { sqlite } = createFabricWalConfig({ workingSetMiB: 8, mmapMiB: 0 });
+    for (const placement of [
+      'hot', { default: 'file', hot: { maxBytes: 8_388_608 }, select: () => 'file' },
+    ]) expect(() => resolveWithTopology(multiple({ placement, sqlite }))).toThrow('file-only');
+  });
+
   test('keeps omitted and explicit single topology equivalent without changing db', () => {
     const db = { mode: 'memory' as const };
     const omitted = resolveConfig({ db, tables: appTables });

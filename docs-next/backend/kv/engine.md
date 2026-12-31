@@ -8,14 +8,14 @@ visibility: internal
 system: kv
 feature: memory-value-and-expiry
 maturity: supported
-applies_to: ["2.1.1 source; new documentation under review"]
+applies_to: ["Source changes on top of 2.20.3, verify installed archive before use"]
 modes: [managed-server, standalone-server]
 reviewed_against:
   package: "@zero/framework"
-  version: "2.1.1"
-  commit: "a3a5f726768dac890f241a3899c0a1acb66265d9"
-  snapshot: clean
-  date: "2026-10-05"
+  version: "2.20.3"
+  commit: "0a75e381c7e980ece0d8135995faae6ca4bf6a55"
+  snapshot: dirty
+  date: "2026-12-31"
   evidence_level: source-observed
 ---
 
@@ -51,8 +51,11 @@ persist removes it.
 Logical expiry is checked at read/mutation timestamps. Durable reads do not
 silently remove state while a journal decision is pending; checkpoint pruning
 is itself ordered/journaled. Physical retained entry count can temporarily
-differ from logically live reads. TTL bucket scheduling is250ms by default,
-not a promise of delayed logical expiry.
+differ from logically live reads. The default TTL bucket is 250 ms. Reads still check the precise deadline.
+A conservative next-expiry time lets the engine skip pruning when no key
+can be due. Capacity checks reuse maintained counts and bytes until a
+logical expiry could affect them. A due expiry can require a scan. During
+ordered apply the captured decision time still controls expiry and admission.
 
 ## Capacity And Recency
 

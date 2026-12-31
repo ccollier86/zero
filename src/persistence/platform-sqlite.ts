@@ -32,6 +32,7 @@ const existingFileAdmissions = new WeakMap<PlatformSQLiteServiceHooks, (database
 /** Concrete platform SQLite service. */
 export class DefaultPlatformSQLiteService implements PlatformSQLiteService {
   readonly raw;
+  readonly walWorkingSetBytes?: number;
   readonly mode;
   readonly path;
   readonly snapshotPath;
@@ -66,6 +67,7 @@ export class DefaultPlatformSQLiteService implements PlatformSQLiteService {
     }
     const resolved = resolveSQLiteStorageConfig(config);
     this.raw = openSQLiteDatabase(resolved, existingFileAdmissions.get(hooks));
+    if (resolved.walWorkingSetBytes !== undefined) this.walWorkingSetBytes = resolved.walWorkingSetBytes;
     this.mode = resolved.mode;
     this.path = resolved.path;
     this.snapshotPath = resolved.snapshotPath;
@@ -100,6 +102,9 @@ export class DefaultPlatformSQLiteService implements PlatformSQLiteService {
       : null;
     this.checkpoint = resolved.mode === 'file'
       ? new CheckpointManager(this.raw, 60_000, 'PASSIVE', {
+          ...(resolved.adaptiveCheckpoint && resolved.path ? {
+            adaptive: { filePath: resolved.path, threshold: resolved.walAutocheckpoint },
+          } : {}),
           emitTelemetry: resolved.emitTelemetry ?? true,
           observability: hooks.observability,
         })

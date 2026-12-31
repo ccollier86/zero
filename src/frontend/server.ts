@@ -94,6 +94,7 @@ export type {
 } from './server/types';
 
 // ─── Actor-backed Databases ─────────────────────────────────────────────
+export { createFabricWalConfig, type FabricWalConfigOptions } from './server/database-topology-config';
 export {
   DATABASE_ACTOR_CHILD_FLAG,
   DATABASE_HOT_DEFAULT_DURABILITY,
@@ -1321,4 +1322,4 @@ export { guardianPresenceRealmContribution } from '../presence/presence-realm';
 export type * from '../blog/types';
 
 export { cloudBucketFromEnv, resolveStorageCloud, issueCloudFrontCookies } from '../storage';
-export type { CloudRegistry, StorageCloudConfig, CloudDriveConfig, CloudBucketConfig, CloudDeliveryConfig, CloudPurgeConfig } from '../storage';
+export type { CloudRegistry, StorageCloudConfig, CloudDriveConfig, CloudBucketConfig, CloudDeliveryConfig, CloudPurgeConfig, CloudMultipartConfig } from '../storage';

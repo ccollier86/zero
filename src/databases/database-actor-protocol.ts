@@ -44,6 +44,7 @@ import {
   defaultDatabaseHotSnapshotTimeoutMs,
   isDatabaseHotDurability,
   type DatabaseHotDurability,
+  type DatabasePlacementPolicy,
 } from './database-placement';
 
 /** Executor operation names understood by a Zero database actor. */
@@ -115,6 +116,8 @@ const SQLITE_FIELDS = new Set([
   'cacheSize',
   'mmapSize',
   'walAutocheckpoint',
+  'adaptiveCheckpoint',
+  'walWorkingSetBytes',
   'pageSize',
   'synchronous',
   'tempStore',
@@ -139,6 +142,10 @@ export interface DatabaseActorSQLiteConfig {
   readonly cacheSize?: number;
   readonly mmapSize?: number;
   readonly walAutocheckpoint?: number;
+  /** Opt into activity-driven checkpoint scheduling on a file writer. */
+  readonly adaptiveCheckpoint?: boolean;
+  /** File-only, FULL durability. Cap the database and warm its private page cache. */
+  readonly walWorkingSetBytes?: number;
   readonly pageSize?: number;
   readonly synchronous?: 'OFF' | 'NORMAL' | 'FULL' | 'EXTRA';
   readonly tempStore?: 'DEFAULT' | 'FILE' | 'MEMORY';
@@ -176,8 +183,14 @@ export interface DatabaseActorAuthorityCommitFenceConfig {
  */
 export function normalizeDatabaseActorSQLiteConfig(
   value: unknown,
+  policy?: DatabasePlacementPolicy,
 ): DatabaseActorSQLiteConfig {
-  return parseSQLiteConfig(cloneDatabaseSerializableValue(value));
+  const sqlite = parseSQLiteConfig(cloneDatabaseSerializableValue(value));
+  if (sqlite.walWorkingSetBytes !== undefined && policy
+    && (policy.default !== 'file' || policy.select !== undefined)) {
+    throw payloadInvalid('walWorkingSetBytes requires a file-only placement without a selector.');
+  }
+  return sqlite;
 }
 
 /** Trusted one-time file binding. The path never enters the public facade. */
@@ -277,6 +290,9 @@ export function validateDatabaseActorBindPayload(
       ? {}
       : { authorityCommitFence }),
   };
+  if (result.sqlite.walWorkingSetBytes !== undefined && result.placement.mode !== 'file') {
+    throw payloadInvalid('walWorkingSetBytes requires a file actor.');
+  }
   return Object.freeze(result);
 }
 
@@ -550,11 +566,29 @@ function parseSQLiteConfig(value: unknown): DatabaseActorSQLiteConfig {
   copySafeInteger(record, output, 'cacheSize');
   copySafeInteger(record, output, 'mmapSize', 0);
   copySafeInteger(record, output, 'walAutocheckpoint', 1);
+  copySafeInteger(record, output, 'walWorkingSetBytes', 1);
   copySafeInteger(record, output, 'pageSize', 1);
   copySafeInteger(record, output, 'busyTimeout', 1);
   copySafeInteger(record, output, 'statementCacheSize', 1);
   copySafeInteger(record, output, 'ringBufferDepth', 1);
 
+  if (Object.hasOwn(record, 'adaptiveCheckpoint')) {
+    if (typeof record.adaptiveCheckpoint !== 'boolean') {
+      throw payloadInvalid('Invalid database actor adaptive checkpoint setting.');
+    }
+    output.adaptiveCheckpoint = record.adaptiveCheckpoint;
+  }
+  if ((output.walWorkingSetBytes !== undefined || output.adaptiveCheckpoint)
+    && typeof output.walAutocheckpoint === 'number' && output.walAutocheckpoint > 2_147_483_647) {
+    throw payloadInvalid('walAutocheckpoint must fit a signed SQLite integer.');
+  }
+  if (typeof output.walWorkingSetBytes === 'number' && output.walWorkingSetBytes > 1_024 ** 3) {
+    throw payloadInvalid('walWorkingSetBytes must not exceed 1 GiB.');
+  }
+  if (output.walWorkingSetBytes !== undefined && (record.synchronous !== 'FULL'
+    || (record.mmapSize !== undefined && record.mmapSize !== 0))) {
+    throw payloadInvalid('walWorkingSetBytes requires FULL durability and disabled mmap.');
+  }
   if (Object.hasOwn(record, 'synchronous')) {
     if (typeof record.synchronous !== 'string'
       || !SYNCHRONOUS_MODES.has(record.synchronous)) {

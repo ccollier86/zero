@@ -6,6 +6,7 @@
  */
 
 import type { Database } from 'bun:sqlite';
+import { WalMaintenance } from './wal-maintenance';
 
 import { OBS_CODES } from '../observability/codes';
 import { emitPlatformCode, emitPlatformCodeTo } from '../observability/sink';
@@ -23,6 +24,7 @@ export interface CheckpointResult {
 
 /** Internal telemetry ownership for one checkpoint manager. */
 export interface CheckpointManagerOptions {
+  readonly adaptive?: { filePath: string; threshold: number };
   readonly emitTelemetry?: boolean;
   readonly observability?: PlatformObservabilityRuntime;
 }
@@ -30,6 +32,7 @@ export interface CheckpointManagerOptions {
 /** Periodic file-mode WAL checkpoint manager. */
 export class CheckpointManager {
   private intervalId: ReturnType<typeof setInterval> | null = null;
+  private readonly maintenance?: WalMaintenance;
   private readonly emitTelemetry: boolean;
   private readonly observability?: PlatformObservabilityRuntime;
 
@@ -42,10 +45,25 @@ export class CheckpointManager {
   ) {
     this.emitTelemetry = options.emitTelemetry ?? true;
     this.observability = options.observability;
+    if (options.adaptive && mode === 'PASSIVE') {
+      this.maintenance = new WalMaintenance(db, options.adaptive.filePath, options.adaptive.threshold,
+        intervalMs, () => this.checkpoint('PASSIVE'));
+    }
+  }
+
+  /** A write hint schedules optional checkpoint work without delaying the commit. */
+  noteWrite(): void {
+    this.maintenance?.noteWrite();
+  }
+
+  /** Last adaptive observation. No I/O and no private data. */
+  diagnostics() {
+    return this.maintenance?.diagnostics() ?? null;
   }
 
   /** Start periodic checkpoints. */
   start(): void {
+    if (this.maintenance) return this.maintenance.start();
     if (this.intervalId) return;
     this.intervalId = setInterval(() => {
       try {
@@ -58,6 +76,7 @@ export class CheckpointManager {
 
   /** Stop periodic checkpoints. */
   stop(): void {
+    this.maintenance?.stop();
     if (!this.intervalId) return;
     clearInterval(this.intervalId);
     this.intervalId = null;

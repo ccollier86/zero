@@ -23,6 +23,28 @@ reviewed_against:
 
 [Guides index](./index.md) · [Documentation index](../index.md)
 
+## Incremental storage and Bun tooling on the feature branch
+
+These changes are unreleased. They require no schema migration. The development
+and new-app toolchain pin is Bun 1.5.0. Existing apps retain the Bun 1.4.4
+minimum. Rebuild compiled executables to change the embedded runtime.
+
+- Existing database placement stays in effect. For frequent writes, compare
+  the [Fabric FULL WAL configuration](../backend/fabric/placement.md#incremental-writes-with-a-warm-cache)
+  using the same workload, actor build and scope. Do not change a live root
+  or remove SQLite companion files. For a standalone database, follow
+  [the file-mode operations guide](../backend/persistence/wal.md).
+- The standard [KV service](../backend/kv/durability.md) now retires journal
+  entries covered by a durable checkpoint. Back up the checkpoint and journal
+  as one unit under exclusive ownership. A lone journal is insufficient.
+  Review [pending mutation limits](../backend/kv/concurrency.md#pressure-and-admission)
+  for bursty producers. Under overload a mutation can now return
+  `KV_OVERLOADED` before append. Configure the limits before increasing
+  concurrency and check loader side effects before retrying.
+- [Cloud multipart overlap](../backend/storage/cloud-drives.md) is optional.
+  Keep serial transfers unless the provider and connection benefit. Private
+  access, checksums and verification still apply.
+
 ## 2.20.3 sign-in with required Sync
 
 Run `zero-update` and rebuild the browser bundle, including hosted sign-in pages.

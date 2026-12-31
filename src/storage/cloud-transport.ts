@@ -2,6 +2,7 @@
  * Server-only S3 and R2 transport for unique physical generations. Storage
  * owns authorization, the publication journal, integrity readback and retries.
  */
+import { MAX_PART_BYTES, uploadCloudParts, type CloudMultipartBudget } from './cloud-multipart';
 import { StorageDomainError } from './storage-domain-error';
 import { signCloudRequest, validateCloudBucket, type CloudBucketConfig, type CloudRequest } from './cloud-transport-signing';
 
@@ -21,7 +22,7 @@ export interface CloudTransport {
 
 const MIB = 1024 * 1024;
 const MAX_PARTS = 10_000;
-const MAX_PART_BYTES = 64 * MIB;
+const EMPTY_PART = new Uint8Array(0);
 const CREATE_ONLY = { 'if-none-match': '*' };
 
 /** Never retain provider error text, signed requests, response URLs or stream causes. */
@@ -97,6 +98,13 @@ async function* chunks(source: ReadableStream<Uint8Array>, size: number, partByt
   const cancel = () => { void reader.cancel().catch(() => {}); };
   signal.addEventListener('abort', cancel, { once: true });
   let part = new Uint8Array(Math.min(size, partBytes));
+  // The suspended generator must not retain a completed part while another
+  // transfer owns the next reservation. The signed body has just one owner.
+  const takePart = () => {
+    const body = part;
+    part = EMPTY_PART;
+    return body;
+  };
   let received = 0, used = 0;
   const mismatch = () => new StorageDomainError('STORAGE_INPUT_INVALID', 'Cloud upload size mismatch.');
   try {
@@ -114,7 +122,7 @@ async function* chunks(source: ReadableStream<Uint8Array>, size: number, partByt
         used += length;
         offset += length;
         if (used === part.length && received < size) {
-          yield part;
+          yield takePart();
           signal.throwIfAborted();
           part = new Uint8Array(Math.min(size - received, partBytes));
           used = 0;
@@ -122,11 +130,11 @@ async function* chunks(source: ReadableStream<Uint8Array>, size: number, partByt
       }
     }
     if (received !== size) throw mismatch();
-    yield part;
+    yield takePart();
   } finally {
     signal.removeEventListener('abort', cancel);
     cancel();
-    reader.releaseLock();
+    try { reader.releaseLock(); } catch { /* Native readers can release themselves at EOF. */ }
   }
 }
 
@@ -168,7 +176,8 @@ function download(response: Response, range?: { start: number; end: number }, ex
 /** Keep multipart data private until one conditional completion. Abort on any interrupted part. */
 async function multipart(
   config: CloudBucketConfig, key: string, contentType: string,
-  parts: AsyncIterable<Uint8Array<ArrayBuffer>>, signal: AbortSignal,
+  data: ReadableStream<Uint8Array>, size: number, partBytes: number,
+  signal: AbortSignal, budget: CloudMultipartBudget | undefined,
   onMultipart: ((id: string) => void) | undefined, abort: CloudTransport['abortMultipart'], publish: () => void,
 ): Promise<Response> {
   const initiated = await send(config, {
@@ -176,19 +185,22 @@ async function multipart(
   }, signal);
   const xml = await envelope(initiated, 'InitiateMultipartUploadResult');
   const uploadId = handle(/<UploadId>([^<]+)<\/UploadId>/u.exec(xml)?.[1] ?? '');
-  const completed: string[] = [];
   try {
     onMultipart?.(uploadId);
-    for await (const body of parts) {
-      const partNumber = String(completed.length + 1);
-      const response = expectStatus(await send(config, {
-        method: 'PUT', key, query: { partNumber, uploadId }, body,
-      }, signal), 200);
-      discard(response);
-      const etag = response.headers.get('etag');
-      if (!etag || !/^"[a-zA-Z0-9_./+=:-]{1,256}"$/u.test(etag)) throw unavailable();
-      completed.push('<Part><PartNumber>' + partNumber + '</PartNumber><ETag>' + etag + '</ETag></Part>');
-    }
+    const completed = await uploadCloudParts(
+      size, partBytes, signal, budget,
+      active => chunks(data, size, partBytes, active),
+      async (body, number, active) => {
+        const partNumber = String(number);
+        const response = expectStatus(await send(config, {
+          method: 'PUT', key, query: { partNumber, uploadId }, body,
+        }, active), 200);
+        discard(response);
+        const etag = response.headers.get('etag');
+        if (!etag || !/^"[a-zA-Z0-9_./+=:-]{1,256}"$/u.test(etag)) throw unavailable();
+        return '<Part><PartNumber>' + partNumber + '</PartNumber><ETag>' + etag + '</ETag></Part>';
+      },
+    );
     const response = await send(config, {
       method: 'POST', key, query: { uploadId }, headers: { ...CREATE_ONLY, 'content-type': 'application/xml' },
       body: '<CompleteMultipartUpload>' + completed.join('') + '</CompleteMultipartUpload>',
@@ -202,7 +214,7 @@ async function multipart(
 }
 
 /** Capture an immutable server-only connection. No network or credential discovery occurs here. */
-export function createCloudTransport(input: CloudBucketConfig): CloudTransport {
+export function createCloudTransport(input: CloudBucketConfig, budget?: CloudMultipartBudget): CloudTransport {
   const config = Object.freeze({ ...input });
   validateCloudBucket(config);
 
@@ -224,7 +236,7 @@ export function createCloudTransport(input: CloudBucketConfig): CloudTransport {
       const deadline = AbortSignal.timeout(30 * 60_000);
       const operation = signal ? AbortSignal.any([signal, deadline]) : deadline;
       const partBytes = Math.max(8, Math.ceil(size / MAX_PARTS / MIB)) * MIB;
-      const parts = chunks(data, size, partBytes, operation);
+      const parts = size <= partBytes ? chunks(data, size, partBytes, operation) : undefined;
       let sent = false;
       const publish = () => {
         onPublish?.();
@@ -233,8 +245,9 @@ export function createCloudTransport(input: CloudBucketConfig): CloudTransport {
       try {
         operation.throwIfAborted();
         let response: Response;
-        if (size > partBytes) {
-          response = await multipart(config, key, contentType, parts, operation, onMultipart, abortMultipart, publish);
+        if (!parts) {
+          response = await multipart(config, key, contentType, data, size, partBytes,
+            operation, budget, onMultipart, abortMultipart, publish);
         } else {
           const { value: body } = await parts.next();
           if (!body) throw unavailable();
@@ -246,6 +259,8 @@ export function createCloudTransport(input: CloudBucketConfig): CloudTransport {
         const versionId = response.headers.get('x-amz-version-id');
         return versionId ? { versionId: handle(versionId) } : {};
       } catch (cause) {
+        // Initiation or admission can fail before the first stream pull.
+        if (!data.locked) void data.cancel().catch(() => {});
         if (sent) throw unknownWrite();
         if (cause instanceof StorageDomainError && (cause.code === 'STORAGE_INPUT_INVALID'
           || cause.code === 'STORAGE_LIMIT_EXCEEDED')) {
@@ -253,7 +268,7 @@ export function createCloudTransport(input: CloudBucketConfig): CloudTransport {
         }
         throw unavailable();
       } finally {
-        await parts.return();
+        await parts?.return();
       }
     },
 

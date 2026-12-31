@@ -48,6 +48,10 @@ export interface SQLiteStorageConfig {
   mmapSize?: number;
   /** SQLite wal_autocheckpoint PRAGMA for file mode. Default: 1000. */
   walAutocheckpoint?: number;
+  /** Pace optional PASSIVE work based on WAL backlog and local I/O pressure. */
+  adaptiveCheckpoint?: boolean;
+  /** File + FULL only. Warm live b-trees and cap the main database at whole pages. */
+  walWorkingSetBytes?: number;
   /** SQLite page_size PRAGMA. Default: 4096. */
   pageSize?: number;
   /** SQLite synchronous PRAGMA for file mode. Default: NORMAL. */
@@ -99,6 +103,10 @@ export interface ResolvedSQLiteStorageConfig {
   cacheSize: number;
   mmapSize: number;
   walAutocheckpoint: number;
+  /** Pace optional PASSIVE work based on WAL backlog and local I/O pressure. */
+  adaptiveCheckpoint?: boolean;
+  /** File + FULL only. Warm live b-trees and cap the main database at whole pages. */
+  walWorkingSetBytes?: number;
   pageSize: number;
   synchronous: SQLiteSynchronousMode;
   tempStore: SQLiteTempStoreMode;
@@ -117,6 +125,8 @@ export interface BufferPoolConfig {
 
 /** SQLite service exposed by the persistence foundation. */
 export interface PlatformSQLiteService {
+  /** Optional page budget rechecked after application migrations. */
+  readonly walWorkingSetBytes?: number;
   /** Active Bun SQLite database handle. */
   raw: Database;
   /** Normalized active storage mode. */

@@ -129,7 +129,8 @@ function normalizeCheckpointPayload(
   return payload;
 }
 
-function normalizeJournalRecord(value: unknown): KvJournalRecord {
+/** @internal Validate a managed memory journal record without stringifying it. */
+export function normalizeJournalRecord(value: unknown): KvJournalRecord {
   if (!isRecord(value)) {
     throw new KvError('KV_JOURNAL_CORRUPT', 'KV journal record version is invalid.');
   }

@@ -471,12 +471,16 @@ export function releaseHotOpenedFileGuard(binding: DatabaseActorBinding): void {
   binding.fileGuard = null;
 }
 
-/** Enforce the configured hot durability boundary for one fresh write. */
+/** Signal file maintenance or enforce hot durability for one fresh write. */
 export function establishHotWriteDurability(
   binding: DatabaseActorBinding,
   replayed: boolean,
 ): void {
-  if (replayed || binding.role !== 'writer' || binding.placement.mode !== 'hot') {
+  if (replayed || binding.role !== 'writer') return;
+  if (binding.placement.mode === 'file') {
+    // SQLite has already committed. A scheduling hint can never change the
+    // outcome or retire a healthy writer, even with a custom checkpoint hook.
+    try { binding.runtime.sqlite.checkpoint?.noteWrite?.(); } catch { /* best effort */ }
     return;
   }
   try {

@@ -81,6 +81,55 @@ const MULTIPLE_DATABASE_TOPOLOGY_FIELDS = new Set([
   'sweepIntervalMs',
 ]);
 
+/** Per active file, in whole MiB. Working-set mode also limits database growth. */
+export interface FabricWalConfigOptions {
+  /** Suggested writer page-cache size, 1–256 MiB. Default 16. */
+  readonly writerCacheMiB?: number;
+  /** Writer mapping limit, 0–1024 MiB. Default 64, or 0 with workingSetMiB. */
+  readonly mmapMiB?: number;
+  /** Warm and cap this database at 1–1024 MiB. Replaces writerCacheMiB. */
+  readonly workingSetMiB?: number;
+  /** Allow a separate snapshot reader alongside each writer. Default true. */
+  readonly readers?: boolean;
+}
+
+const FABRIC_WAL_FIELDS = new Set(['writerCacheMiB', 'mmapMiB', 'workingSetMiB', 'readers']);
+
+/**
+ * Spread this fragment into a multiple databaseTopology. SQLite owns the WAL
+ * and FULL commit sync. Existing configurations are unchanged unless opted in.
+ */
+export function createFabricWalConfig(options: FabricWalConfigOptions = {}) {
+  assertConfigRecord(options, 'createFabricWalConfig');
+  assertOnlyConfigFields(options, FABRIC_WAL_FIELDS, 'createFabricWalConfig');
+  const { writerCacheMiB, workingSetMiB, mmapMiB, readers = true } = options;
+  if (typeof readers !== 'boolean') {
+    throw databaseTopologyConfigError('[app] createFabricWalConfig.readers must be a boolean.');
+  }
+  const warm = workingSetMiB !== undefined;
+  if (warm && (writerCacheMiB !== undefined || (mmapMiB !== undefined && mmapMiB !== 0))) {
+    throw databaseTopologyConfigError(
+      '[app] workingSetMiB determines the writer cache and requires disabled mmap.',
+    );
+  }
+  const cache = warm
+    ? normalizeBoundedPositiveSafeInteger(workingSetMiB, 'workingSetMiB', 1_024)
+    : normalizeBoundedPositiveSafeInteger(writerCacheMiB === undefined ? 16 : writerCacheMiB, 'writerCacheMiB', 256);
+  const mmap = mmapMiB === undefined ? (warm ? 0 : 64) : normalizeNonNegativeSafeInteger(mmapMiB, 'mmapMiB');
+  if (mmap > 1_024) throw databaseTopologyConfigError('[app] mmapMiB must not exceed 1024.');
+  return Object.freeze({
+    placement: 'file' as const,
+    readers,
+    sqlite: Object.freeze({
+      synchronous: 'FULL' as const,
+      adaptiveCheckpoint: true,
+      cacheSize: -cache * 1_024,
+      mmapSize: mmap * 1_048_576,
+      ...(warm ? { walWorkingSetBytes: cache * 1_048_576 } : {}),
+    }),
+  });
+}
+
 /**
  * Resolve logical database topology without touching the filesystem.
  *
@@ -134,7 +183,7 @@ export function resolveAppDatabaseTopology(
   }
   const placement = normalizeDatabasePlacementPolicy(multiple.placement);
 
-  const sqlite = normalizeDatabaseActorSQLiteConfig(multiple.sqlite ?? {});
+  const sqlite = normalizeDatabaseActorSQLiteConfig(multiple.sqlite ?? {}, placement);
   const maxDatabases = normalizeBoundedPositiveSafeInteger(
     multiple.maxDatabases ?? DEFAULT_DATABASE_MAX_DATABASES,
     'databaseTopology.maxDatabases',

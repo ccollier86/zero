@@ -50,6 +50,13 @@ Hot placement owns a RAM-active image and durability policy. Do not treat a
 file WAL reader as a second connection to another process's private RAM image;
 placement-specific routing remains managed by Fabric.
 
+In the unreleased Fabric changes, a registered hot `query()` executes on the
+already verified writer handle inside the same sequence snapshot. The
+`query_only` guard stays enabled until all statement capabilities are sealed.
+This eliminates a whole-database copy per registered read. It preserves the
+single writer queue and does not change hot write durability. For overlapping
+reads and writes, see [file WAL placement](./placement.md#incremental-writes-with-a-warm-cache).
+
 ## Guardian Authority Coordination
 
 Actor work uses shared authority leases; authority-changing SYSTEM commits need

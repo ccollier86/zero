@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 import { createReactiveDB, type ReactiveDB } from '../sync/reactive-db';
 import { StorageDomainError } from './storage-domain-error';
@@ -274,7 +275,7 @@ describe('storage mutation hardening', () => {
   });
 
   test('serializes shared-CAS cleanup against uploads across service runtimes', async () => {
-    const path = `/tmp/zero-storage-blob-lease-${crypto.randomUUID()}.sqlite`;
+    const path = `${tmpdir()}/zero-storage-blob-lease-${crypto.randomUUID()}.sqlite`;
     const firstDb = createReactiveDB({ mode: 'file', path });
     const secondDb = createReactiveDB({ mode: 'file', path });
     const sharedAdapter = new MemoryStorageAdapter();

@@ -1,5 +1,7 @@
 /** Real file-backed Fabric actor coverage for transaction automation budget ownership. */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { rm } from 'node:fs/promises';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { packageScratch } from '../test-support/package-storage';
 
 import { defineDatabaseAutomations } from '../database-automations/database-automations';
 import { defineDatabaseFunction } from '../database-automations/database-function';
@@ -14,8 +16,13 @@ import type { DatabaseExecutorValue } from './database-executor';
 import { createDatabaseRef, prepareDatabaseFile, type DatabaseRef } from './database-file';
 import { defineDatabaseRealm, type DatabaseRealm } from './database-realm';
 
-const SCRATCH_ROOT = `/Volumes/code-bank/tmp/scratch/zero-platform/trigger-budget-${crypto.randomUUID()}`;
+const scratch = Bun.env.PROJECT_SCRATCH_DIR ?? packageScratch;
+const SCRATCH_ROOT = `${scratch}/trigger-budget-${crypto.randomUUID()}`;
 const createdFiles = new Set<string>();
+
+afterAll(async () => {
+  await rm(SCRATCH_ROOT, { recursive: true, force: true });
+});
 
 afterEach(async () => {
   // Every path was created by this synthetic fixture; no existing runtime

@@ -99,6 +99,47 @@ objects cannot be imported by setting a drive key. Keep the local
 `storageDir` and system database durable. Fabric database placement is
 independent of file placement.
 
+## Tune multipart uploads
+
+This option is available in the incremental I/O source branch. Verify that
+your installed package exposes `storage.cloud.multipart` before enabling it.
+With no change to configuration, uploads still send one part at a time.
+An upgrade requires no data migration for this setting.
+
+If [S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html)
+or [R2](https://developers.cloudflare.com/r2/objects/multipart-objects/) spends
+much of the upload waiting for part replies, try the following in the existing
+server-side configuration. Here `cloud` is the configuration from the example
+above.
+
+```ts
+const tunedCloud = {
+  ...cloud,
+  multipart: { concurrency: 2, maxInFlightBytes: 64 * 1024 * 1024 },
+} satisfies NonNullable<AppStorageConfig['cloud']>;
+```
+
+- Set `storage.cloud` to `tunedCloud`. Concurrency accepts integers from 1
+  through 4 per upload. The optional byte limit defaults to 64 MiB. The
+  supported range is 64–512 MiB, so a single maximum-size part always fits.
+- One Storage instance budgets up to eight multipart PUTs across all
+  registered buckets together. Each upload waits for at most one new part
+  reservation at a time. First-in, first-out admission keeps a large waiting
+  part from being overtaken by smaller parts.
+- The budget covers multipart body buffers during assembly and PUT. Allow
+  additional memory for caller data, streams, HTTP buffers, response
+  verification and single-part requests. Each runtime has its own budget.
+  Retain [per-drive quotas](./studio-quotas.md) and the existing access policy.
+- Zero keeps part numbers in source order, waits for every successful part
+  and rechecks publication policy before conditional completion. A failed
+  part cancels sibling work. The upload handle stays journaled for cleanup
+  if the provider is unavailable. Outcome reconciliation and full verification
+  still apply.
+- Measure latency, throughput, CPU and peak memory for a single drive and
+  several competing drives. Local or CPU-limited transfers may see no benefit.
+  Remove `multipart` and restart to restore sequential behavior. Remove the
+  option before rolling back to an older package that rejects unknown settings.
+
 ## Choose delivery separately
 
 | Goal | Drive rule |

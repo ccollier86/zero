@@ -6,6 +6,7 @@
  */
 
 import { KvError } from './kv-errors';
+import type { KvMutationPermit } from './kv-admission';
 import type { ZeroKvKind } from './kv-types';
 
 const KV_KINDS = new Set<ZeroKvKind>([
@@ -19,9 +20,9 @@ const KV_KINDS = new Set<ZeroKvKind>([
 ]);
 
 /** Return an isolated JSON-compatible snapshot or reject lossy values. */
-export function snapshotKvValue<T>(value: T): T {
+export function snapshotKvValue<T>(value: T, permit?: KvMutationPermit): T {
   try {
-    return cloneValue(value, '$', new WeakSet<object>(), 0) as T;
+    return cloneValue(value, '$', new WeakSet<object>(), 0, permit) as T;
   } catch (error) {
     if (error instanceof KvError) throw error;
     throw invalidValue('$', error instanceof Error ? error.message : String(error));
@@ -38,9 +39,14 @@ function cloneValue(
   value: unknown,
   path: string,
   ancestors: WeakSet<object>,
-  depth: number
+  depth: number,
+  permit?: KvMutationPermit
 ): unknown {
   if (depth > 100) throw invalidValue(path, 'maximum nesting depth exceeded');
+  // Estimate prepared bytes during the existing walk, without serializing
+  // untrusted inputs, invoking accessors or allocating an extra JSON buffer.
+  permit?.charge(typeof value === 'string' ? Buffer.byteLength(value) + 2 :
+    typeof value === 'number' ? 8 : typeof value === 'object' && value !== null ? 2 : 4);
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw invalidValue(path, 'numbers must be finite');
@@ -53,13 +59,13 @@ function cloneValue(
   if (ancestors.has(value)) throw invalidValue(path, 'cyclic values are not supported');
   ancestors.add(value);
   try {
-    if (Array.isArray(value)) return cloneArray(value, path, ancestors, depth);
+    if (Array.isArray(value)) return cloneArray(value, path, ancestors, depth, permit);
 
     const prototype = Object.getPrototypeOf(value);
     if (prototype !== Object.prototype && prototype !== null) {
       throw invalidValue(path, 'only plain objects and arrays are supported');
     }
-    return cloneObject(value as Record<string, unknown>, path, ancestors, depth);
+    return cloneObject(value as Record<string, unknown>, path, ancestors, depth, permit);
   } finally {
     ancestors.delete(value);
   }
@@ -69,7 +75,8 @@ function cloneArray(
   value: unknown[],
   path: string,
   ancestors: WeakSet<object>,
-  depth: number
+  depth: number,
+  permit?: KvMutationPermit
 ): unknown[] {
   const propertyNames = Object.getOwnPropertyNames(value);
   const expectedPropertyCount = value.length + 1; // Indexed entries plus `length`.
@@ -90,7 +97,7 @@ function cloneArray(
     if (!descriptor?.enumerable || !('value' in descriptor)) {
       throw invalidValue(`${path}[${index}]`, 'only enumerable data properties are supported');
     }
-    output.push(cloneValue(descriptor.value, `${path}[${index}]`, ancestors, depth + 1));
+    output.push(cloneValue(descriptor.value, `${path}[${index}]`, ancestors, depth + 1, permit));
   }
   return output;
 }
@@ -99,11 +106,13 @@ function cloneObject(
   value: Record<string, unknown>,
   path: string,
   ancestors: WeakSet<object>,
-  depth: number
+  depth: number,
+  permit?: KvMutationPermit
 ): Record<string, unknown> {
   const output: Record<string, unknown> = {};
   for (const key of Reflect.ownKeys(value)) {
     if (typeof key !== 'string') throw invalidValue(path, 'symbol properties are not supported');
+    permit?.charge(Buffer.byteLength(key) + 3);
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (!descriptor?.enumerable || !('value' in descriptor)) {
       throw invalidValue(`${path}.${key}`, 'only enumerable data properties are supported');
@@ -112,7 +121,7 @@ function cloneObject(
       configurable: true,
       enumerable: true,
       writable: true,
-      value: cloneValue(descriptor.value, `${path}.${key}`, ancestors, depth + 1),
+      value: cloneValue(descriptor.value, `${path}.${key}`, ancestors, depth + 1, permit),
     });
   }
   return output;

@@ -63,6 +63,14 @@ Cleanup/reconciliation uses bounded batches, cursors, retryable jobs and
 maintenance wakeups. Operational success means actual metadata/publication
 outcomes, not a fire-and-forget Promise.
 
+The incremental I/O source branch paces automatic local retries for retained
+zero-reference rows. Under load each pass shrinks from 32 attempts with four
+slots to eight with two, or two with one when pressure is critical. The cursor
+advances through the attempted rows. Low free space keeps the normal reclaim
+budget. Local staging and removal sync times inform this decision. Cloud
+request time has no effect on the local disk signal. Explicit cleanup limits,
+publication recovery, required syncs and lease checks stay in effect.
+
 Equal bytes can remain because another logical object still references them.
 Deletion of one drive is not permission to wipe the whole storage root.
 Publication journals/refcounts are internal system state; clients do not edit

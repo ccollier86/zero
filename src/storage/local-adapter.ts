@@ -26,6 +26,7 @@ import type {
   StorageAdapterOperationOptions,
   StorageBlobWriteResult,
 } from './types';
+import { StoragePressure, type StorageLoad } from '../persistence/storage-pressure';
 import { StorageDomainError } from './storage-domain-error';
 import {
   ensureDirectoryDurableSync,
@@ -65,12 +66,14 @@ export class LocalStorageAdapter implements StorageAdapter {
   private readonly blobDir: string;
   private readonly runtimeTmpDir: string;
   private readonly publications: LocalPublicationJournal;
+  private readonly pressure: StoragePressure;
   private stopped = false;
 
   /** Create an adapter rooted at `baseDir` without touching other runtimes' temp files. */
   constructor(baseDir: string = '.storage') {
     const resolvedBaseDir = resolve(baseDir);
     this.blobDir = join(resolvedBaseDir, 'blobs');
+    this.pressure = new StoragePressure(resolvedBaseDir);
     this.publications = new LocalPublicationJournal(resolvedBaseDir);
     this.runtimeTmpDir = this.publications.runtimeTmpDir;
     ensureDirectoryDurableSync(this.blobDir);
@@ -144,7 +147,14 @@ export class LocalStorageAdapter implements StorageAdapter {
         size = nextSize;
       }
 
-      await stagedFile.sync();
+      const started = performance.now();
+      try {
+        await stagedFile.sync();
+      } catch (error) {
+        this.pressure.observe(performance.now() - started, true);
+        throw error;
+      }
+      this.pressure.observe(performance.now() - started);
       await stagedFile.close();
       stagedFile = null;
       throwIfStorageOperationAborted(options.signal);
@@ -229,7 +239,22 @@ export class LocalStorageAdapter implements StorageAdapter {
     if (existsSync(path)) unlinkSync(path);
     // A failed directory fsync leaves the durable zero-reference row in
     // place. Retry the fsync even when the name is already absent.
-    if (existsSync(parent)) this.syncRemovalDirectory(parent);
+    if (existsSync(parent)) {
+      const started = performance.now();
+      try {
+        this.syncRemovalDirectory(parent);
+      } catch (error) {
+        this.pressure.observe(performance.now() - started, true);
+        throw error;
+      }
+      this.pressure.observe(performance.now() - started);
+    }
+  }
+
+  /** Pace optional retries only. Reclaiming space remains urgent on a nearly full disk. */
+  async cleanupPressure(): Promise<StorageLoad> {
+    const load = await this.pressure.forMaintenance();
+    return this.pressure.spaceLimited ? 'normal' : load;
   }
 
   /** Synchronous unlink durability seam used by crash fault-injection tests. */

@@ -73,10 +73,11 @@ export function createDatabaseReadQuerySession(
 }
 
 /**
- * Create a readonly query session for a writer-lane handler. File runtimes
- * retain the actor's already verified handle while its serialized read boundary
- * has query_only enabled; hot/ephemeral runtimes use a readonly deserialized
- * image of the exact current database state.
+ * Keep file and hot reads on the verified actor handle. The writer lane owns
+ * the read transaction and query_only fence through statement cleanup. A hot
+ * handle is already private to this actor and has the current sequence even
+ * when the last durable image lags. Standalone ephemeral callers can still
+ * request a separate readonly copy by omitting reusePinnedHandle.
  */
 export function openDatabaseWriterReadQuerySession(
   runtime: DatabaseRuntime,
@@ -85,7 +86,8 @@ export function openDatabaseWriterReadQuerySession(
   let database: Database | null = null;
   let primaryFailure: unknown | null = null;
   try {
-    if (runtime.sqlite.mode === 'file' || options?.reusePinnedHandle === true) {
+    if (runtime.sqlite.mode === 'file' || runtime.sqlite.mode === 'hot'
+      || options?.reusePinnedHandle === true) {
       assertWriterQueryOnly(runtime.sqlite.raw);
       // Never reopen the canonical pathname here. The actor binding has already
       // proved this exact native handle's physical and logical identity, while a

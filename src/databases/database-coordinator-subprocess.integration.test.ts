@@ -13,7 +13,9 @@ import { fileURLToPath } from 'node:url';
 import {
   DatabaseCoordinator,
   type DatabaseCoordinatorLease,
+  type DatabaseCoordinatorOptions,
 } from './database-coordinator';
+import { DATABASE_HOT_SHORTHAND_PLACEMENT_POLICY } from './database-placement';
 import { DatabaseError } from './database-error';
 import { SubprocessDatabaseExecutor } from './subprocess-database-executor';
 import { databaseActorFixtureRealm } from './test-fixtures/database-actor-realm';
@@ -28,6 +30,72 @@ const CRASH_PARENT_PATH = fileURLToPath(new URL(
 ));
 
 describe('DatabaseCoordinator subprocess integration', () => {
+  test('creates isolated FULL WAL files and keeps receipts across reader policy changes', async () => {
+    await withIntegrationResources(async resources => {
+      const root = resources.createRoot();
+      const sqlite = {
+        synchronous: 'FULL', adaptiveCheckpoint: true,
+        cacheSize: -16_384, mmapSize: 67_108_864,
+      } as const;
+      const first = resources.createCoordinator(root, { readers: false, sqlite });
+      const alpha = await resources.acquire(first, 'alpha');
+      const beta = await resources.acquire(first, 'beta');
+      expect(first.diagnostics().fileDatabases).toBe(2);
+      for (const entry of first.diagnostics().databases) expect(entry.readerGeneration).toBeNull();
+      const one = createTodo('row', 'Alpha');
+      await Promise.all([alpha.execute(one), beta.execute(createTodo('row', 'Beta'))]);
+      await resources.closeCoordinator(first);
+
+      const second = resources.createCoordinator(root, { readers: true, sqlite });
+      const alphaAgain = await resources.acquire(second, 'alpha');
+      const betaAgain = await resources.acquire(second, 'beta');
+      for (const entry of second.diagnostics().databases) expect(entry.readerGeneration).toBeNumber();
+      expect(await alphaAgain.execute(one)).toMatchObject({ replayed: true, sequence: { seq: 1 } });
+      expect(await alphaAgain.execute(readTodo('row'))).toMatchObject({ value: { title: 'Alpha' } });
+      expect(await betaAgain.execute(readTodo('row'))).toMatchObject({ value: { title: 'Beta' } });
+    });
+  }, 20_000);
+
+  test('drains HOT, resumes on FULL WAL, and rolls back with the latest data and receipts', async () => {
+    await withIntegrationResources(async resources => {
+      const root = resources.createRoot();
+      const hot = { placement: DATABASE_HOT_SHORTHAND_PLACEMENT_POLICY };
+      const first = resources.createCoordinator(root, hot);
+      const initial = await resources.acquire(first, 'alpha');
+      const seed = createTodo('one', 'Original');
+      expect(await initial.execute(seed)).toMatchObject({ replayed: false, sequence: { seq: 1 } });
+      await resources.closeCoordinator(first);
+
+      const wal = resources.createCoordinator(root, {
+        readers: true,
+        sqlite: { synchronous: 'FULL', adaptiveCheckpoint: true, walWorkingSetBytes: 8_388_608 },
+      });
+      const warmed = await resources.acquire(wal, 'alpha');
+      expect(wal.diagnostics().databases[0]?.readerGeneration).toBeNumber();
+      const fresh = await resources.acquire(wal, 'fresh');
+      expect(await fresh.execute(readTodo('one'))).toEqual({ value: null, sequence: { seq: 0 } });
+      expect(await warmed.execute(seed)).toMatchObject({ replayed: true, sequence: { seq: 1 } });
+      const next = createTodo('two', 'Latest');
+      expect(await warmed.execute(next)).toMatchObject({ replayed: false, sequence: { seq: 2 } });
+      for (const mode of ['snapshot', 'strong'] as const) {
+        expect(await warmed.execute({
+          type: 'query', name: 'todos.count', input: null, consistency: { mode },
+        })).toEqual({ value: { count: 2 }, sequence: { seq: 2 } });
+      }
+      await resources.closeCoordinator(wal);
+
+      const last = resources.createCoordinator(root, hot);
+      const resumed = await resources.acquire(last, 'alpha');
+      expect(await resumed.execute(readTodo('two'))).toEqual({
+        value: { id: 'two', title: 'Latest' }, sequence: { seq: 2 },
+      });
+      expect(await resumed.execute(next)).toMatchObject({ replayed: true, sequence: { seq: 2 } });
+      expect(await resumed.replay(0, 10)).toMatchObject({
+        value: { changes: [{ seq: 1, rowId: 'one' }, { seq: 2, rowId: 'two' }] },
+      });
+    });
+  }, 20_000);
+
   test('queues overlapping snapshot reads with cancellation/deadlines while writers and another database keep progressing', async () => {
     await withIntegrationResources(async resources => {
       const coordinator = resources.createCoordinator(resources.createRoot()), alpha = await resources.acquire(coordinator, 'reader-alpha'), beta = await resources.acquire(coordinator, 'reader-beta');
@@ -245,8 +313,11 @@ describe('DatabaseCoordinator subprocess integration', () => {
   }, 20_000);
 });
 
-function createCoordinator(rootDirectory: string): DatabaseCoordinator {
+type StorageOptions = Pick<DatabaseCoordinatorOptions, 'placement' | 'sqlite' | 'readers'>;
+
+function createCoordinator(rootDirectory: string, storage?: StorageOptions): DatabaseCoordinator {
   return new DatabaseCoordinator({
+    ...storage,
     rootDirectory,
     realm: databaseActorFixtureRealm,
     maxDatabases: 2,
@@ -357,9 +428,9 @@ class IntegrationResources {
     return root;
   }
 
-  createCoordinator(rootDirectory: string): DatabaseCoordinator {
+  createCoordinator(rootDirectory: string, storage?: StorageOptions): DatabaseCoordinator {
     this.assertOpen();
-    const coordinator = createCoordinator(rootDirectory);
+    const coordinator = createCoordinator(rootDirectory, storage);
     this.#coordinators.add(coordinator);
     coordinator.start();
     return coordinator;

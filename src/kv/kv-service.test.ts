@@ -5,9 +5,10 @@
  * namespaces, and limiter helpers. Elysia plugin wiring is covered separately.
  */
 
-import { access, mkdir, rm } from 'node:fs/promises';
+import { access, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
 import {
   configureObservability,
@@ -17,12 +18,15 @@ import {
 } from '../observability';
 import { KvService, ManualKvClock } from './index';
 
-const testRoot = join(process.cwd(), '.zero/kv-service-tests');
+let testRoot: string;
 
 describe('KvService', () => {
   beforeEach(async () => {
+    testRoot = await mkdtemp(join(tmpdir(), 'zero-kv-service-'));
+  });
+
+  afterEach(async () => {
     await rm(testRoot, { recursive: true, force: true });
-    await mkdir(testRoot, { recursive: true });
   });
 
   test('persists writes through checkpoint and journal replay', async () => {

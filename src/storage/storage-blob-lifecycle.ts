@@ -9,6 +9,7 @@
 import { OBS_CODES } from '../observability/codes';
 import { emitPlatformCode } from '../observability/sink';
 import type { ReactiveDB } from '../sync/reactive-db';
+import { LocalStorageAdapter } from './local-adapter';
 import { StorageBlobLeaseCoordinator } from './storage-blob-lease-coordinator';
 import { StorageDomainError, normalizeStorageError } from './storage-domain-error';
 import { StorageMutationCoordinator } from './storage-mutation-coordinator';
@@ -200,14 +201,28 @@ export class StorageBlobLifecycle {
       this.cleanupCursor = null;
       blobs = this.stmts.listZeroFirst.all(batchSize) as BlobRecord[];
     }
-    const last = blobs.at(-1);
-    if (last) this.cleanupCursor = { createdAt: last.created_at, checksum: last.checksum };
-    for (let index = 0; index < blobs.length; index += concurrency) {
-      await Promise.all(
-        blobs.slice(index, index + concurrency)
-          .map((blob) => this.queueCleanup(blob.checksum)),
-      );
+    // Limit only automatic retry work, after confirming a backlog. A smaller
+    // pass advances the rotating cursor by exactly the number actually tried.
+    const observedCursor = this.cleanupCursor;
+    let slots = concurrency;
+    if (blobs.length > 1 && options.batchSize === undefined && options.concurrency === undefined
+      && this.adapter instanceof LocalStorageAdapter) {
+      const load = await this.adapter.cleanupPressure();
+      if (load !== 'normal') {
+        blobs = blobs.slice(0, load === 'critical' ? 2 : 8);
+        slots = load === 'critical' ? 1 : 2;
+      }
     }
+    const last = blobs.at(-1);
+    if (last && this.cleanupCursor === observedCursor) {
+      this.cleanupCursor = { createdAt: last.created_at, checksum: last.checksum };
+    }
+    // A paused checksum lease consumes one slot without stalling the others.
+    let index = 0;
+    const cleanup = async () => {
+      while (index < blobs.length) await this.queueCleanup(blobs[index++]!.checksum);
+    };
+    await Promise.all(Array.from({ length: Math.min(slots, blobs.length) }, cleanup));
     const { count } = this.stmts.countZero.get() as { count: number };
     return Object.freeze({ attempted: blobs.length, remaining: count });
   }

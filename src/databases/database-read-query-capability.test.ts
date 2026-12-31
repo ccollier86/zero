@@ -140,13 +140,40 @@ describe('registered database read-query capability', () => {
     }
   });
 
-  test('requires query_only before exposing the verified file writer handle', () => {
+  test('requires query_only before exposing a verified file or hot writer handle', () => {
     const writer = new Database(':memory:', { strict: true });
     try {
-      expectDatabaseCode(() => openDatabaseWriterReadQuerySession({
-        sqlite: { mode: 'file', path: '/unused/tenant.sqlite', raw: writer },
-      } as unknown as Parameters<typeof openDatabaseWriterReadQuerySession>[0]),
-      'DATABASE_EXECUTOR_FAILED');
+      for (const mode of ['file', 'hot']) {
+        expectDatabaseCode(() => openDatabaseWriterReadQuerySession({
+          sqlite: { mode, path: '/unused/tenant.sqlite', raw: writer },
+        } as unknown as Parameters<typeof openDatabaseWriterReadQuerySession>[0]),
+        'DATABASE_EXECUTOR_FAILED');
+      }
+    } finally {
+      writer.close();
+    }
+  });
+
+  test('fences hot statements and unfinished iterators on failed reads without closing the writer', () => {
+    const writer = new Database(':memory:', { strict: true });
+    try {
+      writer.run('PRAGMA query_only = ON');
+      const session = openDatabaseWriterReadQuerySession({
+        sqlite: { mode: 'hot', raw: writer },
+      } as unknown as Parameters<typeof openDatabaseWriterReadQuerySession>[0]);
+      let iterator!: IterableIterator<unknown>;
+      let statement!: DatabaseReadQueryStatement;
+      expect(() => withDatabaseReadQuerySession(session, ({ database }) => {
+        statement = database.query('SELECT 1 AS value UNION ALL SELECT 2');
+        iterator = statement.iterate();
+        expect(iterator.next().value).toEqual({ value: 1 });
+        throw new Error('synthetic query failure');
+      })).toThrow('synthetic query failure');
+      writer.run('PRAGMA query_only = OFF');
+      expectDatabaseCode(() => statement.get(), 'DATABASE_CLOSED');
+      expectDatabaseCode(() => iterator.next(), 'DATABASE_CLOSED');
+      expectDatabaseCode(() => session.context.database.prepare('SELECT 1'), 'DATABASE_CLOSED');
+      writer.run('CREATE TABLE next_write (id INTEGER PRIMARY KEY)');
     } finally {
       writer.close();
     }

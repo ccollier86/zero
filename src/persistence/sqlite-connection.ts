@@ -88,6 +88,23 @@ function openHotDatabase(config: ResolvedSQLiteStorageConfig): Database {
   }
 }
 
+// Only the exact proven connection can inherit a working-set policy. Keep
+// migration bookkeeping out of user migration objects and checksum inputs.
+const walPolicies = new WeakMap<Database, { bytes?: number; autoCheckpoint: number }>();
+
+/** Called by the migrator inside its transaction, before recording success. */
+export function checkMigrationWorkingSet(db: Database): void {
+  const policy = walPolicies.get(db);
+  if (!policy) return;
+  if (policy.bytes !== undefined) validateWalWorkingSet(db, policy.bytes);
+  if (readPragmaInteger(db, 'wal_autocheckpoint') !== policy.autoCheckpoint) {
+    db.run(`PRAGMA wal_autocheckpoint = ${policy.autoCheckpoint}`);
+    if (readPragmaInteger(db, 'wal_autocheckpoint') !== policy.autoCheckpoint) {
+      throw new Error('SQLite could not apply the WAL checkpoint limit.');
+    }
+  }
+}
+
 function openFileDatabase(config: ResolvedSQLiteStorageConfig, admitExistingFile?: (database: Database) => void): Database {
   if (!config.path) throw new Error('SQLite file mode requires a path.');
   // A reviewed existing source cannot be made anew between its readonly
@@ -104,11 +121,56 @@ function openFileDatabase(config: ResolvedSQLiteStorageConfig, admitExistingFile
       throw new DatabaseError('DATABASE_CONFIG_INVALID', 'Existing SQLite admission must be synchronous.');
     }
     db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 0);
+    // Enforce the cap before writable setup, including maintenance pragmas.
+    if (config.walWorkingSetBytes !== undefined) {
+      const bytes = config.walWorkingSetBytes;
+      if (config.synchronous !== 'FULL' || config.mmapSize !== 0 ||
+          !Number.isSafeInteger(bytes) || bytes < 1 || bytes > 1024 ** 3) {
+        throw new Error('Invalid WAL working set configuration.');
+      }
+      applyHotPageLimit(db, bytes, 'wal');
+    }
     applyFilePragmas(db, config);
+    if (config.walWorkingSetBytes !== undefined) {
+      warmWalWorkingSet(db, config.walWorkingSetBytes);
+    }
+    if (config.adaptiveCheckpoint || config.walWorkingSetBytes !== undefined) {
+      if (readPragmaInteger(db, 'wal_autocheckpoint') !== config.walAutocheckpoint) {
+        throw new Error('SQLite did not honor the WAL checkpoint limit.');
+      }
+      walPolicies.set(db, { bytes: config.walWorkingSetBytes, autoCheckpoint: config.walAutocheckpoint });
+    }
     return db;
   } catch (error) {
     closeRejectedDatabase(db, error, 'File SQLite initialization cleanup failed.');
     throw error;
+  }
+}
+
+/**
+ * Native pager residency is a cache target, never a promise to pin OS memory.
+ * Walk allocated b-trees once inside SQLite without serializing user rows, an
+ * entire second JS image, or retaining an open read snapshot after startup.
+ */
+function warmWalWorkingSet(db: Database, maxBytes: number): void {
+  validateWalWorkingSet(db, maxBytes);
+  // DBSTAT aggregate mode avoids a JS row per page. Require the module rather
+  // than silently claiming to have warmed a database on an unsupported build.
+  readPreparedRow(db, "SELECT sum(pageno) AS pages FROM dbstat('main', 1)");
+}
+
+/** Restore the page ceiling and reject an altered durability contract after migration. */
+export function validateWalWorkingSet(db: Database, maxBytes: number): void {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 1024 ** 3) {
+    throw new Error('Invalid WAL working set limit.');
+  }
+  applyHotPageLimit(db, maxBytes, 'wal');
+  const pages = Math.floor(maxBytes / readPositivePragmaInteger(db, 'page_size'));
+  db.run(`PRAGMA cache_size = ${pages}`);
+  if (readJournalMode(db, 'PRAGMA journal_mode') !== 'wal'
+    || readPragmaInteger(db, 'mmap_size') !== 0 || readPragmaInteger(db, 'synchronous') !== 2
+    || readPragmaInteger(db, 'cache_size') !== pages) {
+    throw new Error('SQLite could not apply the requested FULL working set.');
   }
 }
 
@@ -191,19 +253,19 @@ function databasePageBytes(database: Database): number {
  * observation. SQLite rejects a transaction with SQLITE_FULL before it can
  * grow the in-memory image beyond this page budget.
  */
-function applyHotPageLimit(database: Database, maxBytes: number | null): void {
+function applyHotPageLimit(database: Database, maxBytes: number | null, storage: 'hot' | 'wal' = 'hot'): void {
   if (maxBytes === null) return;
   const pageSize = readPositivePragmaInteger(database, 'page_size');
   const pageCount = readNonNegativePragmaInteger(database, 'page_count');
   const maxPages = Math.floor(maxBytes / pageSize);
-  if (maxPages < 1 || pageCount > maxPages) throw hotSourceLimitExceeded();
+  if (maxPages < 1 || pageCount > maxPages) throw hotSourceLimitExceeded(storage);
 
   const applied = readNonNegativePragmaInteger(
     database,
     `max_page_count = ${maxPages}`,
   );
   if (applied < pageCount || applied > maxPages) {
-    throw hotSourceLimitExceeded();
+    throw hotSourceLimitExceeded(storage);
   }
 }
 
@@ -399,10 +461,11 @@ function isSQLiteBusy(error: unknown): boolean {
   return typeof code === 'string' && (code === 'SQLITE_BUSY' || code.startsWith('SQLITE_BUSY_'));
 }
 
-function hotSourceLimitExceeded(): DatabaseError {
+function hotSourceLimitExceeded(storage: 'hot' | 'wal' = 'hot'): DatabaseError {
   return new DatabaseError(
     'DATABASE_CONFIG_INVALID',
-    'Hot SQLite source exceeds the configured memory limit.',
+    storage === 'wal' ? 'SQLite file exceeds the configured WAL working set limit.'
+      : 'Hot SQLite source exceeds the configured memory limit.',
     {
       retryable: false,
       outcome: 'not-started',

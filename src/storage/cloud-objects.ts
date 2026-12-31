@@ -4,6 +4,7 @@ import type { ReactiveDB } from '../sync/reactive-db';
 import type { StorageBlobWriteResult } from './types';
 import { StorageError } from './storage-error';
 import { type CloudRegistry, cloudIdentity } from './cloud-config';
+import { CloudMultipartBudget, MAX_CLOUD_WRITES } from './cloud-multipart';
 import { createCloudTransport, type CloudTransport } from './cloud-transport';
 import { detectMimeType } from './mime';
 import { purgeCloudUrl, type CloudDeliveryConfig } from './cloud-delivery';
@@ -79,8 +80,9 @@ export class CloudObjects {
     private readonly wake: () => void,
     private readonly purge: typeof purgeCloudUrl = purgeCloudUrl,
   ) {
+    const budget = registry.multipart ? new CloudMultipartBudget(registry.multipart) : undefined;
     for (const bucket of Object.values(registry.buckets)) {
-      this.transports.set(cloudIdentity(bucket), createCloudTransport(bucket));
+      this.transports.set(cloudIdentity(bucket), createCloudTransport(bucket, budget));
     }
     for (const rule of registry.rules) {
       if (rule.delivery?.type === 'public' && rule.publishTo) {
@@ -119,7 +121,7 @@ export class CloudObjects {
     if (size === undefined || size < 0 || !Number.isSafeInteger(size)) {
       throw new StorageError(400, 'Cloud uploads require an exact content length.');
     }
-    if (this.shutdown.signal.aborted || this.writes.size >= 8) unavailable();
+    if (this.shutdown.signal.aborted || this.writes.size >= MAX_CLOUD_WRITES) unavailable();
     if (release) {
       if (
         typeof release.authorize !== 'function' ||

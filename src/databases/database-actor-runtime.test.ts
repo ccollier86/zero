@@ -66,6 +66,92 @@ const actorBindingByPath = new Map<string, Readonly<{
 }>>();
 
 describe('DatabaseActorRuntime', () => {
+  test('file writer honors the FULL WAL working set and treats checkpoint hints as advisory', () => {
+    const directory = createDirectory();
+    const databaseRef = createDatabaseRef('wal-writer');
+    const writer = new DatabaseActorRuntime({ role: 'writer', realm });
+    const maxBytes = 8 * 1_024 * 1_024;
+    try {
+      call(writer, DATABASE_ACTOR_OPERATIONS.bindWriter, 'write', {
+        databaseRef, filePath: join(directory, 'wal-writer.sqlite'),
+        placement: FILE_PLACEMENT, realmFingerprint: realm.fingerprint,
+        sqlite: { synchronous: 'FULL', adaptiveCheckpoint: true, walWorkingSetBytes: maxBytes },
+      });
+      const sqlite = (writer as unknown as {
+        binding: { runtime: { sqlite: { raw: Database; checkpoint: { noteWrite(): void } } } };
+      }).binding.runtime.sqlite;
+      const pragma = (name: string) => sqlite.raw.query(`PRAGMA ${name}`).values()[0]![0];
+      const pageSize = Number(pragma('page_size'));
+      expect(pragma('journal_mode')).toBe('wal');
+      expect(pragma('synchronous')).toBe(2);
+      expect(pragma('max_page_count')).toBe(Math.floor(maxBytes / pageSize));
+      expect(pragma('cache_size')).toBe(Math.floor(maxBytes / pageSize));
+      expect(pragma('wal_autocheckpoint')).toBe(1_000);
+      let hints = 0;
+      sqlite.checkpoint.noteWrite = () => { hints++; throw new Error('synthetic scheduling failure'); };
+      const write = (key: string) => call(writer, DATABASE_ACTOR_OPERATIONS.execute, 'write', {
+        databaseRef, operation: {
+          type: 'mutate', idempotencyKey: key,
+          mutation: { type: 'create', table: 'todos', row: { id: 'one', title: 'Synthetic' } },
+        },
+      });
+      expect(write('original')).toMatchObject({ replayed: false, sequence: { seq: 1 } });
+      expect(write('original')).toMatchObject({ replayed: true, sequence: { seq: 1 } });
+      expect(() => write('conflict')).toThrow();
+      expect(hints).toBe(1);
+    } finally {
+      writer.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test.each(['on-write', 'periodic', 'final'] as const)('hot registered queries avoid image copies under %s', durability => {
+    const directory = createDirectory();
+    const databaseRef = createDatabaseRef('hot-pinned-query');
+    const writer = new DatabaseActorRuntime({ role: 'writer', realm });
+    try {
+      call(writer, DATABASE_ACTOR_OPERATIONS.bindWriter, 'write', {
+        databaseRef, filePath: join(directory, 'hot-pinned.sqlite'),
+        placement: hotPlacement(durability), realmFingerprint: realm.fingerprint, sqlite: {},
+      });
+      const raw = hotRaw(writer);
+      const write = (id: string) => call(writer, DATABASE_ACTOR_OPERATIONS.execute, 'write', {
+        databaseRef, operation: {
+          type: 'mutate', idempotencyKey: `query:${id}`,
+          mutation: { type: 'create', table: 'todos', row: { id, title: 'Synthetic' } },
+        },
+      });
+      expect(write('first')).toMatchObject({ replayed: false, sequence: { seq: 1 } });
+      const serialize = raw.serialize;
+      raw.serialize = () => { throw new Error('HOT query must not serialize a database image'); };
+      try {
+        const query = (name: string, seq: number) => call(writer, DATABASE_ACTOR_OPERATIONS.execute, 'read', {
+          databaseRef, operation: {
+            type: 'query', name, input: null,
+            consistency: { mode: 'read-your-writes', minSeq: { seq } },
+          },
+        });
+        expect(query('todos.count', 1)).toEqual({ value: { count: 1 }, sequence: { seq: 1 } });
+        expect(query('todos.capabilityProbe', 1)).toMatchObject({
+          value: {
+            pragma: 'DATABASE_OPERATION_UNSUPPORTED', insert: 'DATABASE_OPERATION_UNSUPPORTED',
+            pathQuery: 'DATABASE_OPERATION_UNSUPPORTED', mutableSurfaces: [], nativeStatement: false,
+          },
+          sequence: { seq: 1 },
+        });
+        expectCode(() => query('todos.count', 2), 'DATABASE_NOT_READY');
+        expect(raw.query('PRAGMA query_only').get()).toEqual({ query_only: 0 });
+      } finally {
+        raw.serialize = serialize;
+      }
+      expect(write('first')).toMatchObject({ replayed: true, sequence: { seq: 1 } });
+      expect(write('second')).toMatchObject({ replayed: false, sequence: { seq: 2 } });
+    } finally {
+      writer.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   test('reports SQL settlement only after an accepted write, never for a rolled-back duplicate', () => {
     const directory=createDirectory(), filePath=join(directory,'phase.sqlite');
     const databaseRef=createDatabaseRef('actor-phase');

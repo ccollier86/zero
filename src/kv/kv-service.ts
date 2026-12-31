@@ -10,6 +10,7 @@
 import { OBS_CODES } from '../observability/codes';
 import { emitPlatformCode } from '../observability/sink';
 import { KvCheckpointStore } from './kv-checkpoint';
+import { KvAdmission, type KvMutationPermit } from './kv-admission';
 import {
   KV_ATOMIC_SET,
   type KvAtomicSetContext,
@@ -17,7 +18,7 @@ import {
 } from './kv-atomic-update';
 import { systemKvClock } from './kv-clock';
 import { KvError } from './kv-errors';
-import { KvFileJournal, type KvJournalDurability } from './kv-journal';
+import { KV_OWNED_JOURNAL, KvFileJournal, type KvJournalDurability } from './kv-journal';
 import { KvCounterService } from './kv-counter-service';
 import { KvLimiterService } from './kv-limiter-service';
 import { KvMemoryEngine } from './kv-memory-engine';
@@ -52,6 +53,10 @@ export interface KvServiceConfig {
   fsyncMs?: number;
   /** Periodic checkpoint interval in milliseconds. Default: 30000. */
   checkpointIntervalMs?: number;
+  /** Outstanding calls across keys and cache-miss loaders. Defaults to 4096. */
+  maxPendingMutations?: number;
+  /** Estimated pending key and prepared value bytes. Default 64 MiB, with one large value allowed alone. */
+  maxPendingBytes?: number;
   /** Recovery policy for corrupt journal records. Default: fail. */
   corruptRecordPolicy?: KvRecoveryCorruptRecordPolicy;
   /** Clock used by the memory engine and persistence metadata. */
@@ -95,11 +100,15 @@ export class KvService {
   private readonly corruptRecordPolicy: KvRecoveryCorruptRecordPolicy;
   private readonly defaultTtlMs: number | null | undefined;
   private readonly memoryOnly: boolean;
+  private readonly ownedJournal?: ReturnType<typeof KvFileJournal[typeof KV_OWNED_JOURNAL]>;
+  private deferredCheckpoints = 0;
   private readonly emitCode: KvPlatformCodeEmitter;
   private readonly mutationOperations = new KvOperationQueue();
   private readonly evictionMutationOperations = new KvOperationQueue();
   private readonly commitOperations: KvSequencedOperationQueue;
   private readonly admittedMutations = new Set<Promise<void>>();
+  private readonly admission: KvAdmission;
+  private loading = 0;
   private fsyncTimer: ReturnType<typeof setInterval> | null = null;
   private checkpointTimer: ReturnType<typeof setInterval> | null = null;
   private checkpointPromise: Promise<void> | null = null;
@@ -113,6 +122,7 @@ export class KvService {
 
   /** Create a KV/cache service with memory, journal, and checkpoint stores. */
   constructor(config: KvServiceConfig = {}) {
+    this.admission = new KvAdmission(config.maxPendingMutations, config.maxPendingBytes);
     this.clock = config.clock ?? systemKvClock;
     this.memoryOnly = config.durability === 'memory';
     this.emitCode = config.emitCode ?? emitPlatformCode;
@@ -141,11 +151,18 @@ export class KvService {
     // Service reads stay non-destructive while a WAL-backed mutation may be
     // carrying an earlier TTL decision. KvService prunes only at idle points.
     this.engine.setReadPrunesExpired(false);
-    this.journal = config.journal ?? new KvFileJournal({
+    const journalConfig = {
       baseDir: config.baseDir,
       clock: this.clock,
       durability: config.durability,
-    });
+    };
+    // Only the built-in stack can prove its checkpoint covers its own WAL.
+    // Trusted custom stores keep their original hooks and maintenance policy.
+    const ownsStorage = !config.checkpoint && !config.engine && this.corruptRecordPolicy === 'fail';
+    if (!config.journal && (this.memoryOnly || ownsStorage)) {
+      this.ownedJournal = KvFileJournal[KV_OWNED_JOURNAL](journalConfig);
+    }
+    this.journal = config.journal ?? this.ownedJournal?.journal ?? new KvFileJournal(journalConfig);
     this.checkpointStore = config.checkpoint ?? new KvCheckpointStore({
       baseDir: config.baseDir,
       clock: this.clock,
@@ -182,6 +199,8 @@ export class KvService {
           journal: this.journal,
           corruptRecordPolicy: this.corruptRecordPolicy,
         });
+        await this.ownedJournal?.recovered();
+        this.deferredCheckpoints = 0;
         if (recovery.recoveredTailRecords > 0) {
           this.emitCode(OBS_CODES.KV_JOURNAL_TAIL_RECOVERED, {
             metadata: { recoveredTailRecords: recovery.recoveredTailRecords },
@@ -264,15 +283,9 @@ export class KvService {
 
   /** Persist a set mutation, then apply it to the memory engine. */
   set<T = unknown>(key: string, value: T, options: KvSetOptions = {}): Promise<ZeroKvEntry<T>> {
-    let preparedValue: T;
-    try {
-      assertKvKind(options.kind);
-      preparedValue = snapshotKvValue(value);
-    } catch (error) {
-      return Promise.reject(error);
-    }
     const kind = options.kind;
     const ttlMs = options.ttlMs;
+    let preparedValue: T;
     return this.runKeyMutation(key, async (evaluatedAt) => {
       const applied = await this.appendAndApply({
         op: 'set',
@@ -289,6 +302,9 @@ export class KvService {
         });
       }
       return entry;
+    }, permit => {
+      assertKvKind(kind);
+      preparedValue = snapshotKvValue(value, permit);
     });
   }
 
@@ -360,7 +376,7 @@ export class KvService {
   ): Promise<KvCompareAndSetResult<T>> {
     const kind = options.kind;
     const ttlMs = options.ttlMs;
-    return this.runKeyMutation(key, async (evaluatedAt) => {
+    return this.runKeyMutation(key, async (evaluatedAt, permit) => {
       const current = this.engine.getEntryAt<T>(key, evaluatedAt);
       const currentVersion = current?.version ?? null;
       const currentValue = current?.value ?? null;
@@ -374,7 +390,7 @@ export class KvService {
       }
 
       assertKvKind(kind);
-      const preparedValue = snapshotKvValue(value);
+      const preparedValue = snapshotKvValue(value, permit);
 
       const applied = await this.appendAndApply({
         op: 'set',
@@ -402,13 +418,16 @@ export class KvService {
     const existing = this.get<T>(key);
     if (existing !== undefined) return Promise.resolve(existing);
 
-    const operation = Promise.resolve()
-      .then(loader)
-      .then((value) => this.runAdmittedKeyMutation(key, async (evaluatedAt) => {
+    return this.admit(key, permit => {
+      // A loader owns capacity and participates in stop, but has not made
+      // any time-sensitive decision until it enters the key's queue.
+      this.loading++;
+      const loaded = Promise.resolve().then(loader).finally(() => { this.loading--; });
+      return loaded.then((value) => this.runAdmittedKeyMutation(key, async (evaluatedAt) => {
         const concurrent = this.engine.getEntryAt<T>(key, evaluatedAt);
         if (concurrent) return concurrent.value;
         assertKvKind(kind);
-        const preparedValue = snapshotKvValue(value);
+        const preparedValue = snapshotKvValue(value, permit);
         const applied = await this.appendAndApply({
           op: 'set',
           key,
@@ -418,7 +437,7 @@ export class KvService {
         }, evaluatedAt);
         return (applied.result as ZeroKvEntry<T>).value;
       }));
-    return this.trackAdmittedMutation(operation);
+    });
   }
 
   /** Increment a numeric counter and persist the mutation. */
@@ -528,7 +547,13 @@ export class KvService {
           journalSequence: this.journal.currentSequence(),
         });
       }
-      await this.checkpointStore.write(entries, sequence, checkpointAt);
+      const published = await this.checkpointStore.write(entries, sequence, checkpointAt);
+      if (this.ownedJournal) {
+        // Publication includes the directory sync. The mutation barrier stays
+        // held through journal retirement. A failed write leaves replay intact.
+        await this.ownedJournal.retire(published.sequence);
+        this.deferredCheckpoints = 0;
+      }
     });
 
     let tracked: Promise<void>;
@@ -551,6 +576,11 @@ export class KvService {
     };
   }
 
+  /** Pending work and lifetime overload count, without keys or payloads. */
+  backlog() {
+    return this.admission.diagnostics();
+  }
+
   /** @internal Compound helpers use this symbol to share normal mutation ordering. */
   [KV_ATOMIC_SET]<TState, TResult>(
     key: string,
@@ -559,7 +589,7 @@ export class KvService {
       context: KvAtomicSetContext
     ) => KvAtomicSetDecision<TState, TResult>
   ): Promise<TResult> {
-    return this.runKeyMutation(key, async (evaluatedAt) => {
+    return this.runKeyMutation(key, async (evaluatedAt, permit) => {
       const current = this.engine.getEntryAt<TState>(key, evaluatedAt)?.value;
       const decision = update(current, {
         evaluatedAt,
@@ -570,7 +600,7 @@ export class KvService {
       await this.appendAndApply({
         op: 'set',
         key,
-        value: decision.value,
+        value: snapshotKvValue(decision.value, permit),
         kind: options.kind,
         expiresAt: decision.expiresAt === undefined
           ? this.resolveExpiresAt(options.ttlMs, null, evaluatedAt)
@@ -652,13 +682,16 @@ export class KvService {
 
   private runKeyMutation<T>(
     key: string,
-    operation: (evaluatedAt: number) => T | Promise<T>
+    operation: (evaluatedAt: number, permit: KvMutationPermit) => T | Promise<T>,
+    prepare?: (permit: KvMutationPermit) => void
   ): Promise<T> {
     if (this.stoppingPromise) return this.rejectStoppingMutation(key);
     if (!this.started) return this.rejectUnavailableMutation(key);
-
-    this.pruneExpiredIfIdle();
-    return this.trackAdmittedMutation(this.runAdmittedKeyMutation(key, operation));
+    return this.admit(key, permit => {
+      prepare?.(permit);
+      this.pruneExpiredIfIdle();
+      return this.runAdmittedKeyMutation(key, at => operation(at, permit));
+    });
   }
 
   private assertReadable(): void {
@@ -669,9 +702,19 @@ export class KvService {
     );
   }
 
-  private trackAdmittedMutation<T>(result: Promise<T>): Promise<T> {
+  private admit<T>(key: string, submit: (permit: KvMutationPermit) => Promise<T>): Promise<T> {
+    let permit: KvMutationPermit | undefined;
+    let result: Promise<T>;
+    try {
+      permit = this.admission.acquire(key);
+      result = submit(permit);
+    } catch (error) {
+      permit?.release();
+      return Promise.reject(error);
+    }
     let settled!: Promise<void>;
     const tracked = result.finally(() => {
+      permit.release();
       this.admittedMutations.delete(settled);
       this.pruneExpiredIfIdle();
     });
@@ -684,7 +727,7 @@ export class KvService {
   }
 
   private pruneExpiredIfIdle(): void {
-    if (!this.memoryOnly || !this.started || this.admittedMutations.size > 0) return;
+    if (!this.memoryOnly || !this.started || this.admittedMutations.size > this.loading) return;
     this.engine.pruneExpired();
   }
 
@@ -803,7 +846,7 @@ export class KvService {
     this.fsyncTimer.unref?.();
 
     const checkpointTimer = setInterval(() => {
-      this.runBackgroundCheckpoint(checkpointTimer);
+      this.runBackgroundCheckpoint();
     }, this.checkpointIntervalMs);
     this.checkpointTimer = checkpointTimer;
     this.checkpointTimer.unref?.();
@@ -840,9 +883,33 @@ export class KvService {
     );
   }
 
-  private runBackgroundCheckpoint(timer: ReturnType<typeof setInterval>): void {
+  private async checkpointIfDue(): Promise<void> {
+    if (this.stoppingPromise || !this.started) return;
+    const owner = this.ownedJournal;
+    if (owner && !this.engine.mayHaveExpired(this.clock.now())) {
+      if (!owner.backlog()) return;
+      const load = owner.backlog() < 4 * 1024 * 1024 ? await owner.pressure?.forMaintenance() : undefined;
+      // No barrier is held while observing disk pressure. Revalidate after
+      // yielding so a stop, intervening manual checkpoint, or expiry wins.
+      if (this.stoppingPromise || !this.started || this.checkpointPromise) return;
+      if (!this.engine.mayHaveExpired(this.clock.now())) {
+        const bytes = owner.backlog();
+        if (!bytes) return;
+        const maxSkips = load === 'critical' ? 2 : load === 'busy' ? 1 : 0;
+        if (!owner.pressure?.spaceLimited && bytes < 4 * 1024 * 1024 &&
+            this.deferredCheckpoints < maxSkips &&
+            (this.deferredCheckpoints + 1) * this.checkpointIntervalMs <= 60_000) {
+          this.deferredCheckpoints += 1;
+          return;
+        }
+      }
+    }
+    await this.checkpoint();
+  }
+
+  private runBackgroundCheckpoint(): void {
     if (this.backgroundCheckpointPromise || this.checkpointPromise) return;
-    const operation = this.checkpoint();
+    const operation = this.checkpointIfDue();
     this.backgroundCheckpointPromise = operation;
     void operation.then(
       () => {

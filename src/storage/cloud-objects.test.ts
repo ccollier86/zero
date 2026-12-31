@@ -7,13 +7,13 @@ import { CloudObjects, type CloudWrite } from './cloud-objects';
 import { createCloudFixture } from './cloud-transport.test-fixture';
 
 /** Own one database and loopback provider for the duration of a test. */
-function setup(type: 'r2' | 's3' = 'r2') {
+function setup(type: 'r2' | 's3' = 'r2', multipart?: { concurrency: number }) {
   const db = createReactiveDB({ mode: 'memory' });
   defineStorageCloud(sql => { db.exec(sql); });
   const fixture = createCloudFixture();
   const bucket = fixture.config(type);
   const backend = cloudIdentity(bucket);
-  const registry = resolveStorageCloud({ buckets: { remote: bucket }, drives: { images: 'remote' } });
+  const registry = resolveStorageCloud({ buckets: { remote: bucket }, drives: { images: 'remote' }, multipart });
   let wakes = 0;
   const objects = new CloudObjects(db, registry, () => { wakes++; });
   const activate = (write: CloudWrite, objectId: string) => db.transaction(() => {
@@ -291,3 +291,33 @@ test('reads fail closed on substituted keys and provider length mismatches', asy
     expect(s.readers()).toEqual({ n: 0 });
   } finally { s.close(); }
 });
+
+for (const type of ['r2', 's3'] as const) {
+  test(type + ' refills a free slot before a slow first part and publishes only the complete ordered digest', async () => {
+    const s = setup(type, { concurrency: 2 });
+    const last = Promise.withResolvers<void>();
+    try {
+      const acknowledged: number[] = [];
+      const bytes = new Uint8Array(16 * 1024 * 1024 + 23);
+      bytes[0] = 127;
+      bytes[8 * 1024 * 1024] = 3;
+      bytes[bytes.length - 1] = 192;
+      s.fixture.beforePartReply = async part => {
+        if (part === 1) await last.promise;
+        acknowledged.push(part);
+        if (part === 3) last.resolve();
+      };
+      const upload = await s.objects.stage('images', s.backend, new Blob([bytes]), bytes.length, AbortSignal.timeout(3_000));
+      expect(acknowledged).toEqual([2, 3, 1]);
+      expect(s.fixture.requests.map(r => r.method)).toEqual(['POST', 'PUT', 'PUT', 'PUT', 'POST', 'GET']);
+      expect(upload.checksum).toBe(new Bun.CryptoHasher('sha256').update(bytes).digest('hex'));
+      expect(s.entries()).toMatchObject([{ state: 'writing', multipart: null }]);
+      expect(s.objects.get('large')).toBeNull();
+      s.activate(upload, 'large');
+      expect(s.objects.get('large')?.checksum).toBe(upload.checksum);
+    } finally {
+      last.resolve();
+      s.close();
+    }
+  });
+}

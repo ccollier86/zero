@@ -105,6 +105,31 @@ describe('database actor protocol', () => {
     expect(Object.isFrozen(value.sqlite.bufferPool)).toBe(true);
   });
 
+  test('admits typed checkpoint hints and file-only FULL WAL working sets across the bind protocol', () => {
+    const input = {
+      databaseRef, filePath: resolve('/tmp/zero-databases/db.sqlite'), fileIdentity, instanceId,
+      actorLiveness, placement: { mode: 'file' }, realmFingerprint,
+      sqlite: { synchronous: 'FULL', walWorkingSetBytes: 8_388_608, adaptiveCheckpoint: true },
+    } as const;
+    expect(validateDatabaseActorBindPayload(input).sqlite).toEqual(input.sqlite);
+    expect(validateDatabaseActorBindPayload({ ...input, sqlite: { adaptiveCheckpoint: false } }).sqlite)
+      .toEqual({ adaptiveCheckpoint: false });
+    for (const override of [
+      { synchronous: 'NORMAL' }, { synchronous: 'OFF' }, { adaptiveCheckpoint: 1 },
+      { adaptiveCheckpoint: null }, { walWorkingSetBytes: 0 }, { walWorkingSetBytes: 1.5 },
+      { walWorkingSetBytes: 1_024 ** 3 + 1 }, { walAutocheckpoint: 2_147_483_648 },
+      { walWorkingSetBytes: Number.MAX_SAFE_INTEGER + 1 }, { mmapSize: 1 },
+    ]) {
+      expectCode(() => validateDatabaseActorBindPayload({ ...input, sqlite: { ...input.sqlite, ...override } }));
+    }
+    expectCode(() => validateDatabaseActorBindPayload({
+      ...input, sqlite: { walWorkingSetBytes: 8_388_608 },
+    }));
+    expectCode(() => validateDatabaseActorBindPayload({
+      ...input, placement: { mode: 'hot', durability: 'on-write', maxBytes: 8_388_608 },
+    }));
+  });
+
   test('validates role-specific binding results and durable sequence', () => {
     expect(validateDatabaseActorBindResult({
       databaseRef,

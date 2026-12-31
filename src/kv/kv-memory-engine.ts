@@ -291,8 +291,14 @@ export class KvMemoryEngine {
     return this.entriesByKey.size;
   }
 
+  /** @internal Cheap conservative check before initiating periodic maintenance. */
+  mayHaveExpired(timestamp: number): boolean {
+    return this.ttlIndex.mayHaveExpired(timestamp);
+  }
+
   /** @internal Count physical entries logically expired at one cleanup boundary. */
   expiredEntryCountAt(timestamp: number): number {
+    if (!this.mayHaveExpired(timestamp)) return 0;
     let count = 0;
     for (const entry of this.entriesByKey.values()) {
       if (entry.expiresAt !== null && entry.expiresAt <= timestamp) count += 1;
@@ -391,6 +397,7 @@ export class KvMemoryEngine {
 
   /** Remove expired keys and return the number pruned. */
   pruneExpired(now = this.clock.now()): number {
+    if (!this.mayHaveExpired(now)) return 0;
     let removed = 0;
     for (const key of this.ttlIndex.collectReady(now)) {
       const entry = this.entriesByKey.get(key);
@@ -495,6 +502,7 @@ export class KvMemoryEngine {
   }
 
   private enforceLimits(protectedKey: string, capacityTime = this.clock.now()): void {
+    if (!this.requiresSerializedCapacityMutations()) return;
     if (this.eviction === 'none') {
       if (this.isOverLimit(capacityTime)) {
         throw new KvError('KV_EVICTION_REQUIRED', 'KV memory engine exceeded configured limits.', {
@@ -531,7 +539,7 @@ export class KvMemoryEngine {
   }
 
   private oldestLiveKey(now = this.clock.now()): string | undefined {
-    for (const key of this.lruIndex.orderedKeys()) {
+    for (const key of this.lruIndex.byAge()) {
       const entry = this.entriesByKey.get(key);
       if (!entry) continue;
       if (entry.expiresAt !== null && entry.expiresAt <= now) continue;
@@ -541,6 +549,9 @@ export class KvMemoryEngine {
   }
 
   private liveCapacity(now = this.clock.now()): { entries: number; bytes: number } {
+    if (!this.mayHaveExpired(now)) {
+      return { entries: this.entriesByKey.size, bytes: this.approximateBytes };
+    }
     let entries = 0;
     let bytes = 0;
     for (const entry of this.entriesByKey.values()) {
@@ -555,19 +566,21 @@ export class KvMemoryEngine {
     entries: number;
     bytes: number;
   } {
-    let entries = 1;
-    let bytes = sizeBytes;
-
-    for (const entry of this.entriesByKey.values()) {
-      if (entry.key === key || this.capacityReservations.has(entry.key)) continue;
-      if (entry.expiresAt !== null && entry.expiresAt <= capacityTime) continue;
-      entries += 1;
-      bytes += entry.sizeBytes;
-    }
+    let { entries, bytes } = this.liveCapacity(capacityTime);
+    // Project replacements over the live totals, including reservations whose
+    // previous value expired while awaiting an earlier append.
+    const replace = (target: string, size: number) => {
+      const current = this.entriesByKey.get(target);
+      if (current && (current.expiresAt === null || current.expiresAt > capacityTime)) {
+        bytes -= current.sizeBytes;
+      } else {
+        entries += 1;
+      }
+      bytes += size;
+    };
+    replace(key, sizeBytes);
     for (const [reservedKey, reservedSize] of this.capacityReservations) {
-      if (reservedKey === key) continue;
-      entries += 1;
-      bytes += reservedSize;
+      if (reservedKey !== key) replace(reservedKey, reservedSize);
     }
     return { entries, bytes };
   }

@@ -438,7 +438,6 @@ describe('platform SQLite persistence', () => {
     const maxBytes = 64 * 1_024;
     const writerSource = `
       import { Database } from 'bun:sqlite';
-      import { writeFileSync } from 'node:fs';
 
       const [, dbPath, readyPath] = Bun.argv;
       const db = new Database(dbPath, { create: true, readwrite: true });
@@ -451,8 +450,11 @@ describe('platform SQLite persistence', () => {
       for (let version = 1; version <= 200; version += 1) {
         db.run('UPDATE item SET version = ?, payload = ? WHERE id = 1', [version, payload]);
       }
-      writeFileSync(readyPath, 'ready');
-      await new Promise(() => undefined);
+      await Bun.write(readyPath, 'ready');
+      // A pending promise alone does not keep the process or WAL handle live.
+      // The parent must kill this writer while its connection is still open.
+      await Bun.sleep(15000);
+      db.close();
     `;
     const writer = Bun.spawn([
       process.execPath,

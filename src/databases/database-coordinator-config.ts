@@ -234,7 +234,7 @@ export function normalizeDatabaseCoordinatorConfig(
   );
   let sqlite: DatabaseActorSQLiteConfig;
   try {
-    sqlite = normalizeDatabaseActorSQLiteConfig(options.sqlite ?? {});
+    sqlite = normalizeDatabaseActorSQLiteConfig(options.sqlite ?? {}, placementPolicy);
   } catch {
     throw new DatabaseError(
       'DATABASE_CONFIG_INVALID',

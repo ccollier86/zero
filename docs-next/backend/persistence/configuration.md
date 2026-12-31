@@ -8,14 +8,14 @@ visibility: internal
 system: persistence
 feature: configuration
 maturity: supported
-applies_to: ["2.1.1 baseline with unreleased transaction/buffer corrections"]
+applies_to: ["2.20.3 base and unreleased incremental storage changes"]
 modes: [file, hot, ephemeral, Fabric-actor]
 reviewed_against:
   package: "@zero/framework"
-  version: "2.1.1"
-  commit: "a3a5f726768dac890f241a3899c0a1acb66265d9"
+  version: "2.20.3"
+  commit: "0a75e381c7e980ece0d8135995faae6ca4bf6a55"
   snapshot: dirty
-  date: "2026-10-05"
+  date: "2026-12-31"
   evidence_level: source-observed
 ---
 
@@ -49,7 +49,9 @@ mandatory policy bounds. The option is not a blanket process RSS cap.
 | --- | ---: | --- |
 | cacheSize | -262144 | SQLite cache_size PRAGMA |
 | mmapSize |1073741824| file-mode mmap_size |
-| walAutocheckpoint |1000| file WAL threshold; positive integer |
+| walAutocheckpoint |1000| Native page threshold. Use 1–2147483647 with either option below. |
+| adaptiveCheckpoint | false | File-mode [PASSIVE scheduling](./wal.md#adaptive-checkpoints) |
+| walWorkingSetBytes | omitted | File with explicit FULL only. Cap the main database and warm the pager. Accepts positive integer bytes up to 1 GiB. Omit mmapSize or set it to 0. |
 | pageSize |4096| SQLite page_size; positive integer, actual SQLite rules still apply |
 | synchronous |NORMAL| file-mode OFF/NORMAL/FULL/EXTRA |
 | tempStore |MEMORY| DEFAULT/FILE/MEMORY |

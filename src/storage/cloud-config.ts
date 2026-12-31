@@ -1,4 +1,5 @@
 /** Server-only bucket registrations and exact drive placements. */
+import { resolveCloudMultipart, type CloudMultipartConfig } from './cloud-multipart';
 import { assertKnownKeys, assertPlainObject } from './storage-config-validation';
 import { validateCloudDeliveryConfig, type CloudDeliveryConfig } from './cloud-delivery-config';
 import { validateCloudBucket, type CloudBucketConfig } from './cloud-transport-signing';
@@ -16,6 +17,8 @@ export interface CloudDriveConfig {
 }
 
 export interface StorageCloudConfig {
+  /** Opt in to bounded concurrent multipart PUTs. Omit for sequential uploads. */
+  readonly multipart?: CloudMultipartConfig;
   readonly buckets: Readonly<Record<string, CloudBucketConfig>>;
   readonly drives: Readonly<Record<string, string | CloudDriveConfig | readonly CloudDriveConfig[]>>;
 }
@@ -61,6 +64,7 @@ export function cloudIdentity(bucket: CloudBucketConfig): string {
 
 export type CloudRule = CloudDriveConfig & { readonly driveKey: string };
 export interface CloudRegistry {
+  readonly multipart?: CloudMultipartConfig;
   readonly buckets: Readonly<Record<string, CloudBucketConfig>>;
   readonly rules: readonly CloudRule[];
 }
@@ -71,7 +75,7 @@ const name = /^[a-z][a-z0-9_-]{0,99}$/;
 export function resolveStorageCloud(config: StorageCloudConfig): CloudRegistry {
   assertKnownKeys(
     assertPlainObject(config, 'storage.cloud'),
-    new Set(['buckets', 'drives']),
+    new Set(['buckets', 'drives', 'multipart']),
     'storage.cloud',
   );
   const buckets: Record<string, CloudBucketConfig> = Object.create(null);
@@ -167,5 +171,8 @@ export function resolveStorageCloud(config: StorageCloudConfig): CloudRegistry {
     }
   }
   for (const id of privateIds) if (publicIds.has(id)) invalid();
-  return Object.freeze({ buckets: Object.freeze(buckets), rules: Object.freeze(rules) });
+  return Object.freeze({
+    buckets: Object.freeze(buckets), rules: Object.freeze(rules),
+    ...(config.multipart !== undefined && { multipart: resolveCloudMultipart(config.multipart) }),
+  });
 }

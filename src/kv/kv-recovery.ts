@@ -10,6 +10,7 @@ import { KvError } from './kv-errors';
 import type { KvCheckpointStore } from './kv-checkpoint';
 import type { KvFileJournal } from './kv-journal';
 import { applyKvMutation } from './kv-mutation';
+import { KV_RECOVERY_SCAN } from './kv-journal-reader';
 import type { KvMemoryEngine } from './kv-memory-engine';
 import {
   KV_LEGACY_PERSISTENCE_FORMAT_VERSION,
@@ -66,7 +67,10 @@ export async function recoverKvMemoryEngine(config: KvRecoveryConfig): Promise<K
 
   for await (const result of config.journal.readRecords()) {
     if (!result.ok) {
-      if (result.recoveredTail) {
+      if (result.recoveredTail !== undefined) {
+        // Even skip must never append to an unterminated frame. A custom
+        // reader can report a completed repair, or forward our pending one.
+        if (!result.recoveredTail && !await config.journal[KV_RECOVERY_SCAN](result.error)) continue;
         skippedRecords += 1;
         recoveredTailRecords += 1;
         continue;

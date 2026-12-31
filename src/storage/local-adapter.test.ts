@@ -470,6 +470,35 @@ describe('LocalStorageAdapter crash publication receipts', () => {
     db.dispose();
   });
 
+  test('pressure paces only ordinary retries, advances past blocked receipts and keeps referenced bytes', async () => {
+    const baseDir = await createTestDirectory();
+    const db = createReactiveDB({ mode: 'memory' });
+    defineStorageTables(db);
+    class BusyVolume extends LocalStorageAdapter {
+      pressureLevel: 'busy' | 'critical' | 'normal' = 'critical';
+      override async cleanupPressure() { return this.pressureLevel; }
+      override removeBlobSync(checksum: string) {
+        if (checksum === '0'.repeat(64)) throw new Error('One failed unlink');
+        super.removeBlobSync(checksum);
+      }
+    }
+    const adapter = new BusyVolume(baseDir);
+    const service = new StorageService(db, adapter);
+    try {
+      const insert = db.prepare('INSERT INTO _storage_blobs VALUES (?, ?, ?, ?)');
+      for (let i = 0; i < 15; i++) insert.run(i.toString(16).padStart(64, '0'), 1, 0, i);
+      insert.run('f'.repeat(64), 1, 1, 15);
+      expect(await service.retryBlobCleanup()).toEqual({ attempted: 2, remaining: 14 });
+      adapter.pressureLevel = 'busy';
+      expect(await service.retryBlobCleanup()).toEqual({ attempted: 8, remaining: 6 });
+      expect(await service.retryBlobCleanup({ batchSize: 3, concurrency: 1 })).toEqual({ attempted: 3, remaining: 3 });
+      adapter.pressureLevel = 'normal';
+      expect(await service.retryBlobCleanup()).toEqual({ attempted: 2, remaining: 1 });
+      expect(db.prepare('SELECT ref_count FROM _storage_blobs ORDER BY checksum').all())
+        .toEqual([{ ref_count: 0 }, { ref_count: 1 }]);
+    } finally { await service.stop(); db.dispose(); }
+  });
+
   test('retains the zero-reference row when unlink directory fsync fails', async () => {
     const baseDir = await createTestDirectory();
     const db = createReactiveDB({ mode: 'memory' });

@@ -6,9 +6,10 @@
  * later slices.
  */
 
-import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
 import {
   KvCheckpointStore,
@@ -21,12 +22,15 @@ import {
   type ZeroKvEntry,
 } from './index';
 
-const testRoot = join(process.cwd(), '.zero/kv-recovery-tests');
+let testRoot: string;
 
 describe('KV checkpoint and journal recovery', () => {
   beforeEach(async () => {
+    testRoot = await mkdtemp(join(tmpdir(), 'zero-kv-recovery-'));
+  });
+
+  afterEach(async () => {
     await rm(testRoot, { recursive: true, force: true });
-    await mkdir(testRoot, { recursive: true });
   });
 
   test('restores checkpoint entries and replays newer journal mutations', async () => {

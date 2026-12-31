@@ -6,15 +6,20 @@
  * service methods.
  */
 
-import { appendFile, mkdir, open, readFile, stat, truncate } from 'node:fs/promises';
+import { constants, type BigIntStats } from 'node:fs';
+import { mkdir, open, stat, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 
+import { StoragePressure } from '../persistence/storage-pressure';
 import { systemKvClock } from './kv-clock';
 import { KvError } from './kv-errors';
 import { KV_CHECKPOINT_PRUNE_KEY, type KvMutation } from './kv-mutation';
+import { KV_JOURNAL_LANE, KvJournalGroups } from './kv-journal-group';
+import { decodeJournalLine, KV_RECOVERY_SCAN, readJournalFrames } from './kv-journal-reader';
 import { KvOperationQueue } from './kv-operation-queue';
 import {
   KV_PERSISTENCE_FORMAT_VERSION,
+  normalizeJournalRecord,
   parseKvJournalRecord,
   serializeKvJournalRecord,
   type KvJournalRecord,
@@ -39,7 +44,7 @@ export interface KvJournalCorruptRecord {
   ok: false;
   line: number;
   error: KvError;
-  /** True when recovery safely removed an unterminated final WAL frame. */
+  /** An incomplete final frame. True if repaired, false if still pending. */
   recoveredTail?: boolean;
 }
 
@@ -52,9 +57,22 @@ export interface KvJournalValidRecord {
 /** Result yielded by journal scanning. */
 export type KvJournalReadResult = KvJournalValidRecord | KvJournalCorruptRecord;
 
+// Never re-export this lifecycle capability from the public KV barrel.
+// Standalone/injected journals have caller-owned history and append hooks.
+export const KV_OWNED_JOURNAL = Symbol('kv.ownedJournal');
+
 /** Append-only JSONL journal for durable KV mutations. */
 export class KvFileJournal {
-  private static readonly OPERATION_QUEUE_KEY = 'journal';
+  private serviceOwned = false;
+  private pressure?: StoragePressure;
+  private groups?: KvJournalGroups;
+  private uncheckpointedBytes = 0;
+  private needsSync = false;
+  private fileRevision = 0;
+  private ownedFile?: BigIntStats;
+  private readonly tails = new WeakMap<KvError, {
+    revision: number; offset: number; tailBytes: number; nonblank: boolean;
+  }>();
 
   private readonly baseDir: string | null;
   private readonly fileName: string;
@@ -81,74 +99,210 @@ export class KvFileJournal {
     this.sequence = initialSequence;
   }
 
-  /** Append one mutation and return the durable journal record. */
-  append(mutation: KvMutation): Promise<KvJournalRecord> {
-    const timestamp = mutation.evaluatedAt ?? this.clock.now();
-    return this.operations.run(
-      KvFileJournal.OPERATION_QUEUE_KEY,
-      () => this.appendRecord(mutation, timestamp)
-    );
+  /** @internal Bind maintenance to the exact service-created journal. */
+  static [KV_OWNED_JOURNAL](config: KvJournalConfig) {
+    const journal = new KvFileJournal(config);
+    journal.serviceOwned = true;
+    if (journal.durability !== 'memory') {
+      journal.pressure = new StoragePressure(journal.baseDir!);
+      journal.groups = new KvJournalGroups(journal.operations,
+        (text, last, bytes) => journal.persist(text, last, bytes));
+    }
+    return {
+      journal,
+      pressure: journal.pressure,
+      backlog: () => journal.uncheckpointedBytes,
+      recovered: async () => {
+        try {
+          journal.ownedFile = await stat(journal.path(), { bigint: true });
+          journal.uncheckpointedBytes = Number(journal.ownedFile.size);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw toPersistenceError(error, journal.path());
+          journal.ownedFile = undefined;
+          journal.uncheckpointedBytes = 0;
+        }
+        journal.needsSync = journal.uncheckpointedBytes > 0;
+      },
+      retire: (sequence: number) => journal.retireCovered(sequence),
+    };
   }
 
-  /** @internal Execute one already-queued append. Protected for deterministic fault injection. */
-  protected async appendRecord(mutation: KvMutation, timestamp: number): Promise<KvJournalRecord> {
+  /** Append one mutation and return the corresponding journal record. */
+  append(mutation: KvMutation): Promise<KvJournalRecord> {
+    const timestamp = mutation.evaluatedAt ?? this.clock.now();
+    if (this.groups) {
+      return this.groups.append(offset => serializeRecord(this.record(mutation, timestamp, offset)));
+    }
+    return this.operations.run(KV_JOURNAL_LANE, () => this.appendRecord(mutation, timestamp));
+  }
+
+  private record(mutation: KvMutation, timestamp: number, offset: number): KvJournalRecord {
     if (this.persistenceFailure) throw this.persistenceFailure;
-    if (this.sequence >= Number.MAX_SAFE_INTEGER) {
+    if (this.sequence + offset >= Number.MAX_SAFE_INTEGER) {
       throw new KvError('KV_PERSISTENCE_FAILED', 'KV journal sequence space is exhausted.', {
         sequence: this.sequence,
       });
     }
-    const record: KvJournalRecord = {
+    return {
       version: KV_PERSISTENCE_FORMAT_VERSION,
-      sequence: this.sequence + 1,
+      sequence: this.sequence + offset + 1,
       timestamp,
       mutation: snapshotMutation(mutation),
     };
-    const { serialized, snapshot } = serializeRecord(record);
+  }
 
-    if (this.durability === 'memory') {
-      this.memoryRecords.push(snapshot);
+  /** @internal Execute one already-queued append. Protected for deterministic fault injection. */
+  protected async appendRecord(mutation: KvMutation, timestamp: number): Promise<KvJournalRecord> {
+    const record = this.record(mutation, timestamp, 0);
+    if (this.durability === 'memory' && this.serviceOwned) {
+      // This service never replays RAM on startup. Keep only live entries.
+      const snapshot = normalizeJournalRecord(record);
       this.sequence = snapshot.sequence;
       return snapshot;
     }
+    const { serialized, snapshot } = serializeRecord(record);
+    if (this.durability === 'memory') {
+      this.memoryRecords.push(snapshot);
+      this.sequence = snapshot.sequence;
+    } else {
+      await this.persist(serialized, snapshot.sequence, Buffer.byteLength(serialized));
+    }
+    return snapshot;
+  }
 
+  private async persist(text: string, last: number, bytes: number): Promise<void> {
+    if (this.persistenceFailure) throw this.persistenceFailure;
+    const start = performance.now();
     try {
-      await this.ensureBaseDir();
+      if (!this.serviceOwned || !this.namespaceDurabilityEstablished) await this.ensureBaseDir();
       const journalPath = this.path();
-      await appendFile(journalPath, serialized);
-      if (this.durability === 'always') {
-        await fsyncFile(journalPath);
-        if (!this.namespaceDurabilityEstablished) {
-          await fsyncDirectoryChain(path.dirname(journalPath));
-          this.namespaceDurabilityEstablished = true;
-        }
+      // Use a descriptor for append + fsync on the same file. A buffered
+      // stream flush on its own does not establish strict disk durability.
+      // Only create a new managed file if recovery found none. A missing
+      // prefix must never turn a later group into a successful new journal.
+      const flags = !this.serviceOwned ? 'a'
+        : this.ownedFile ? constants.O_WRONLY | constants.O_APPEND : 'ax';
+      const handle = await open(journalPath, flags);
+      let file: BigIntStats | undefined;
+      try {
+        if (this.serviceOwned) file = await this.verifyDescriptor(handle);
+        this.fileRevision += 1;
+        await handle.writeFile(text);
+        if (this.durability === 'always') await handle.sync();
+      } finally {
+        await handle.close();
       }
+      if (this.durability === 'always' && !this.namespaceDurabilityEstablished) {
+        await fsyncDirectoryChain(path.dirname(journalPath));
+        this.namespaceDurabilityEstablished = true;
+      }
+      if (file) await this.verifyPath(file, this.uncheckpointedBytes + bytes);
     } catch (error) {
-      this.persistenceFailure = toPersistenceError(error, this.path(), snapshot.sequence);
+      this.pressure?.observe(performance.now() - start, true);
+      this.persistenceFailure = toPersistenceError(error, this.path(), this.sequence + 1);
       throw this.persistenceFailure;
     }
+    this.pressure?.observe(performance.now() - start);
+    this.needsSync = this.durability !== 'always';
+    this.uncheckpointedBytes += bytes;
+    this.sequence = last;
+  }
 
-    this.sequence = snapshot.sequence;
-    return snapshot;
+  /** Single-owner invariant. Validate the open descriptor before changing
+   * bytes, and the named file before accepting the result. No history scan. */
+  private async verifyDescriptor(handle: FileHandle, covered = false): Promise<BigIntStats> {
+    const file = await handle.stat({ bigint: true });
+    const expected = this.ownedFile;
+    // Only after durable publication is an already-empty original file the
+    // desired end state. Append and flush always require the entire prefix.
+    const alreadyRetired = covered && file.size === 0n;
+    const changedFile = expected && (expected.dev !== file.dev || expected.ino !== file.ino);
+    const changedPrefix = file.size !== BigInt(this.uncheckpointedBytes)
+      || (expected && expected.mtimeNs !== file.mtimeNs);
+    if (!file.isFile() || changedFile || (!alreadyRetired && changedPrefix)) {
+      throw new KvError('KV_PERSISTENCE_FAILED', 'KV journal changed outside its owner.');
+    }
+    return file;
+  }
+
+  private async verifyPath(file: BigIntStats, bytes: number): Promise<void> {
+    const named = await stat(this.path(), { bigint: true });
+    if (named.dev !== file.dev || named.ino !== file.ino || named.size !== BigInt(bytes)) {
+      throw new KvError('KV_PERSISTENCE_FAILED', 'KV journal changed during persistence.');
+    }
+    this.ownedFile = named;
+  }
+
+  private retireCovered(sequence: number): Promise<void> {
+    this.groups?.seal();
+    return this.operations.run(KV_JOURNAL_LANE, async () => {
+      if (this.persistenceFailure) throw this.persistenceFailure;
+      if (sequence !== this.sequence) {
+        throw new KvError('KV_RECOVERY_FAILED', 'KV journal advanced past the durable checkpoint.');
+      }
+      if (!this.uncheckpointedBytes) return;
+      try {
+        // The checkpoint and its directory entry are already durable. A
+        // crash can leave the covered prefix or an empty log. Both replay
+        // from the checkpoint. Never replace the file under a live writer.
+        const handle = await open(this.path(), 'r+');
+        let file: BigIntStats;
+        try {
+          file = await this.verifyDescriptor(handle, true);
+          if (file.size) {
+            this.fileRevision += 1;
+            await handle.truncate(0);
+          }
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        await this.verifyPath(file, 0);
+        this.needsSync = false;
+        this.uncheckpointedBytes = 0;
+      } catch (error) {
+        this.persistenceFailure = toPersistenceError(error, this.path(), sequence);
+        throw this.persistenceFailure;
+      }
+    });
   }
 
   /** Flush pending journal bytes to disk when the durability mode has a file. */
   flush(): Promise<void> {
-    return this.operations.run(KvFileJournal.OPERATION_QUEUE_KEY, async () => {
+    this.groups?.seal();
+    return this.operations.run(KV_JOURNAL_LANE, async () => {
       if (this.durability === 'memory') return;
       if (this.persistenceFailure) throw this.persistenceFailure;
+      if (this.serviceOwned && !this.needsSync) return;
+      const start = performance.now();
       try {
         const journalPath = this.path();
         // Flushing an untouched journal is a no-op. Opening with append mode
         // would create an empty WAL whose directory entry had not followed the
         // first-append durability path.
-        if (!await pathExists(journalPath)) return;
-        await fsyncFile(journalPath);
+        let handle: FileHandle;
+        try {
+          handle = await open(journalPath, constants.O_WRONLY);
+        } catch (error) {
+          if (!this.serviceOwned && (error as NodeJS.ErrnoException).code === 'ENOENT') return;
+          throw error;
+        }
+        let file: BigIntStats | undefined;
+        try {
+          if (this.serviceOwned) file = await this.verifyDescriptor(handle);
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
         if (!this.namespaceDurabilityEstablished) {
           await fsyncDirectoryChain(path.dirname(journalPath));
           this.namespaceDurabilityEstablished = true;
         }
+        if (file) await this.verifyPath(file, this.uncheckpointedBytes);
+        this.pressure?.observe(performance.now() - start);
+        this.needsSync = false;
       } catch (error) {
+        this.pressure?.observe(performance.now() - start, true);
         this.persistenceFailure = toPersistenceError(error, this.path());
         throw this.persistenceFailure;
       }
@@ -170,64 +324,73 @@ export class KvFileJournal {
     if (sequence > this.sequence) this.sequence = sequence;
   }
 
-  /** Read journal records as valid or corrupt scan results. */
+  /**
+   * Read retained recovery frames. A managed checkpoint can retire all covered
+   * records. Managed RAM keeps no history. Diagnostic reads never repair files.
+   */
   async *readRecords(): AsyncGenerator<KvJournalReadResult> {
     if (this.durability === 'memory') {
       for (const record of this.memoryRecords) yield { ok: true, record };
       return;
     }
 
-    let text = '';
+    const revision = this.fileRevision;
+    let started = false;
     try {
-      text = await readFile(this.path(), 'utf8');
+      for await (const { line, offset, bytes, complete } of readJournalFrames(this.path())) {
+        started = true;
+        if (!complete) {
+          const error = new KvError('KV_JOURNAL_CORRUPT', 'KV journal ends with an incomplete record.', { line });
+          this.tails.set(error, {
+            revision, offset, tailBytes: bytes.byteLength, nonblank: !!Buffer.from(bytes).toString('utf8').trim(),
+          });
+          yield { ok: false, line, recoveredTail: false, error };
+          return;
+        }
+        try {
+          const text = decodeJournalLine(bytes, line);
+          if (text.trim()) yield { ok: true, record: parseKvJournalRecord(text) };
+        } catch (error) {
+          yield {
+            ok: false, line,
+            error: error instanceof KvError
+              ? error
+              : new KvError('KV_JOURNAL_CORRUPT', 'KV journal record is invalid.', { line }),
+          };
+        }
+      }
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if (!started && (error as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw toPersistenceError(error, this.path());
     }
+  }
 
-    const finalNewline = text.lastIndexOf('\n');
-    const hasUnterminatedTail = text.length > 0 && finalNewline !== text.length - 1;
-    const tail = hasUnterminatedTail ? text.slice(finalNewline + 1) : '';
-    const scanText = hasUnterminatedTail ? text.slice(0, finalNewline + 1) : text;
-
-    if (hasUnterminatedTail) {
+  /** @internal Forwarding readers need no extra argument. Only recovery can
+   * consume a proof from this journal, once, before admitting mutations. */
+  async [KV_RECOVERY_SCAN](error: KvError): Promise<boolean> {
+    const tail = this.tails.get(error);
+    if (!tail) throw new KvError('KV_RECOVERY_FAILED', 'No matching journal tail to repair.');
+    this.tails.delete(error);
+    const { revision, offset, tailBytes, nonblank } = tail;
+    this.groups?.seal();
+    return this.operations.run(KV_JOURNAL_LANE, async () => {
       try {
-        await truncate(this.path(), Buffer.byteLength(scanText, 'utf8'));
-        await fsyncFile(this.path());
+        const handle = await open(this.path(), 'r+');
+        try {
+          if (this.fileRevision !== revision || (await handle.stat()).size !== offset + tailBytes) {
+            throw new KvError('KV_PERSISTENCE_FAILED', 'Journal changed while scanning for incomplete records.');
+          }
+          this.fileRevision += 1;
+          await handle.truncate(offset);
+          await handle.sync();
+          return nonblank;
+        } finally {
+          await handle.close();
+        }
       } catch (error) {
         throw toPersistenceError(error, this.path());
       }
-    }
-
-    let lineNumber = 0;
-    for (const line of scanText.split('\n')) {
-      lineNumber += 1;
-      if (!line.trim()) continue;
-      try {
-        yield { ok: true, record: parseKvJournalRecord(line) };
-      } catch (error) {
-        yield {
-          ok: false,
-          line: lineNumber,
-          error: error instanceof KvError
-            ? error
-            : new KvError('KV_JOURNAL_CORRUPT', 'KV journal record is invalid.', { line: lineNumber }),
-        };
-      }
-    }
-
-    if (tail.trim()) {
-      yield {
-        ok: false,
-        line: lineNumber,
-        recoveredTail: true,
-        error: new KvError(
-          'KV_JOURNAL_CORRUPT',
-          'KV journal ended with an incomplete record; the unterminated tail was removed.',
-          { line: lineNumber }
-        ),
-      };
-    }
+    });
   }
 
   private path(): string {
@@ -253,38 +416,12 @@ async function fsyncDirectoryChain(directory: string): Promise<void> {
   }
 }
 
-async function pathExists(filePath: string): Promise<boolean> {
-  try {
-    await stat(filePath);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
-  }
-}
-
 async function fsyncDirectory(directory: string): Promise<void> {
   const handle = await open(directory, 'r');
   try {
     await handle.sync();
   } finally {
     await handle.close();
-  }
-}
-
-async function fsyncFile(filePath: string): Promise<void> {
-  try {
-    const handle = await open(filePath, 'a');
-    try {
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-  } catch (error) {
-    throw new KvError('KV_PERSISTENCE_FAILED', 'KV journal fsync failed.', {
-      path: filePath,
-      error: error instanceof Error ? error.message : String(error),
-    });
   }
 }
 

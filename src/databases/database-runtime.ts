@@ -1,4 +1,5 @@
 import type { PlatformSQLiteService } from '../persistence';
+import { validateWalWorkingSet } from '../persistence/sqlite-connection';
 import { Migrator, type Migration } from '../migrations';
 import { createReactiveDB, type ReactiveDB } from '../sync/reactive-db';
 import type { ReactiveDBConfig, TableSchema } from '../sync/types';
@@ -89,12 +90,12 @@ export class DatabaseRuntime {
         options = { ...options, migrationTableStages: stages };
         if (!options.migrate) assertDatabaseRealmCurrentMigrationSource(options.sqlite.raw, stages!, options.migrations ?? []);
       }
-      const hotPageBudget = captureHotPageBudget(options.sqlite);
+      const budget = capturePageBudget(options.sqlite);
       if (options.migrate && (options.sqlite.mode !== 'ephemeral' || options.migrationTableStages !== undefined)) {
         phase = 'migration';
         runRuntimeMigrations(options);
         phase = 'storage-limit';
-        enforceHotPageBudget(options.sqlite, hotPageBudget);
+        enforcePageBudget(options.sqlite, budget);
         phase = 'migration-durability';
         establishMigrationDurability(options.sqlite);
       }
@@ -109,7 +110,7 @@ export class DatabaseRuntime {
         db.defineTable(table, schema);
       }
       phase = 'storage-limit';
-      enforceHotPageBudget(options.sqlite, hotPageBudget);
+      enforcePageBudget(options.sqlite, budget);
 
       return new DatabaseRuntime(options, db);
     } catch (startupError) {
@@ -359,14 +360,18 @@ function establishMigrationDurability(sqlite: PlatformSQLiteService): void {
   }
 }
 
-interface HotPageBudget {
+interface PageBudget {
+  readonly mode: 'hot' | 'file';
   readonly maxBytes: number;
 }
 
-/** Capture the effective connection-local hot limit before app code can alter it. */
-function captureHotPageBudget(
+/** Capture the connection-local limit before app migration code can alter it. */
+function capturePageBudget(
   sqlite: PlatformSQLiteService,
-): HotPageBudget | null {
+): PageBudget | null {
+  if (sqlite.mode === 'file' && sqlite.walWorkingSetBytes !== undefined) {
+    return Object.freeze({ mode: 'file', maxBytes: sqlite.walWorkingSetBytes });
+  }
   if (sqlite.mode !== 'hot') return null;
   const pageSize = readPositivePragmaInteger(sqlite, 'page_size');
   const maxPages = readPositivePragmaInteger(sqlite, 'max_page_count');
@@ -374,15 +379,19 @@ function captureHotPageBudget(
   if (!Number.isSafeInteger(maxBytes) || maxBytes < pageSize) {
     throw new Error('SQLite reported an invalid hot page budget.');
   }
-  return Object.freeze({ maxBytes });
+  return Object.freeze({ mode: 'hot', maxBytes });
 }
 
 /** Restore the captured byte budget after migrations and table initialization. */
-function enforceHotPageBudget(
+function enforcePageBudget(
   sqlite: PlatformSQLiteService,
-  budget: HotPageBudget | null,
+  budget: PageBudget | null,
 ): void {
   if (budget === null) return;
+  if (budget.mode === 'file') {
+    validateWalWorkingSet(sqlite.raw, budget.maxBytes);
+    return;
+  }
   const pageSize = readPositivePragmaInteger(sqlite, 'page_size');
   const pageCount = readNonNegativePragmaInteger(sqlite, 'page_count');
   const currentMaxPages = readPositivePragmaInteger(sqlite, 'max_page_count');

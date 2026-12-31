@@ -8,14 +8,14 @@ visibility: internal
 system: persistence
 feature: wal
 maturity: supported
-applies_to: ["2.1.1 baseline with unreleased transaction/buffer corrections"]
+applies_to: ["2.20.3 base and unreleased incremental storage changes"]
 modes: [file, hot, ephemeral, Fabric-actor]
 reviewed_against:
   package: "@zero/framework"
-  version: "2.1.1"
-  commit: "a3a5f726768dac890f241a3899c0a1acb66265d9"
+  version: "2.20.3"
+  commit: "0a75e381c7e980ece0d8135995faae6ca4bf6a55"
   snapshot: dirty
-  date: "2026-10-05"
+  date: "2026-12-31"
   evidence_level: source-observed
 ---
 
@@ -44,7 +44,61 @@ already be drained before providers close.
 The manager owns its temporary connection-cached query statement rather than
 leaving a prepared read lock until garbage collection.
 
+## Adaptive checkpoints
+
+The new source option `adaptiveCheckpoint: true` adjusts optional PASSIVE
+work on the existing writer. SQLite still controls commit synchronization
+and automatic checkpoints. Use `synchronous: 'FULL'` for a synchronized WAL
+commit. Scheduling never lowers that requirement.
+
+On SQLite 3.51 and later, a timer samples `wal_checkpoint(NOOP)` counters.
+Native Fabric commits coalesce wakeups around one second. Raw SQL gets the
+ordinary periodic check. Empty backlogs skip the checkpoint. Under normal,
+busy or critical load, optional work targets 25%, 50% or 75% of the automatic
+threshold respectively. Age and low available space take precedence. Busy
+readers get bounded exponential retry. A pinned reader can still delay WAL
+reclamation. Older SQLite retains periodic PASSIVE work. Explicit operations
+and the final TRUNCATE keep their contracts.
+
+The controller uses local sync or checkpoint latency, available filesystem
+space and, on Linux when readable, [kernel I/O stall time](https://docs.kernel.org/accounting/psi.html).
+Missing samples expire. No write test or new daemon is needed. The signal is
+advisory and shared kernel load can include unrelated work. Each owner
+schedules locally with jitter. There is no global queue across processes.
+The automatic checkpoint can still run in the committing thread.
+
+### Optional working set
+
+For a bounded standalone file with enough memory, try the following in a
+disposable qualification first. Keep the real path under the existing owner's
+control. [Fabric has its own topology helper](../fabric/placement.md#incremental-writes-with-a-warm-cache).
+
+```ts
+const db = {
+  mode: 'file',
+  path: './data/app.db',
+  synchronous: 'FULL',
+  adaptiveCheckpoint: true,
+  walWorkingSetBytes: 128 * 1024 * 1024,
+} as const;
+```
+
+The working set uses SQLite's pre-existing WAL and a private pager cache.
+The optional size cap applies to the entire main file at whole-page granularity,
+including free pages. The WAL, memory overhead, transient work and additional
+reader processes are outside that cap. SQLite's DBSTAT module must be available.
+Opening walks live b-trees, trading startup work for cached pages. OS residency
+and hit rate are workload dependent. For growing files omit the cap. A
+migration which raises the limit and grows past it fails before its success
+receipt. Changing placement needs a stopped, verified handoff of the current
+image and all live WAL state. A standalone HOT snapshot can have a different
+path from its original source.
+
 ## Diagnostics
+
+Calling `service.checkpoint?.diagnostics()` returns the last pending page count,
+pressure band and optional checkpoint attempt count when adaptive scheduling
+is active. It performs no synchronous sampling. The observation can be stale.
 
 Successful/failed checkpoints use PERSISTENCE_SQL_CHECKPOINT_COMPLETED/FAILED
 through app-local observability when supplied. Failure events omit SQL and

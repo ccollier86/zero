@@ -8,14 +8,14 @@ visibility: internal
 system: fabric
 feature: configuration
 maturity: supported
-applies_to: ["2.1.1 baseline with unreleased actor environment corrections"]
+applies_to: ["2.20.3 base, unreleased Fabric WAL preset"]
 modes: [single, multiple, shared-row, tenant-database, file, hot]
 reviewed_against:
   package: "@zero/framework"
-  version: "2.1.1"
-  commit: "a3a5f726768dac890f241a3899c0a1acb66265d9"
+  version: "2.20.3"
+  commit: "0a75e381c7e980ece0d8135995faae6ca4bf6a55"
   snapshot: dirty
-  date: "2026-10-05"
+  date: "2026-12-31"
   evidence_level: source-observed
 ---
 
@@ -92,6 +92,8 @@ valid actor configuration.
 | cacheSize | -262144 | safe integer; SQLite positive pages/negative KiB semantics |
 | mmapSize | 1073741824 | non-negative safe integer |
 | walAutocheckpoint | 1000 | positive safe integer |
+| adaptiveCheckpoint (unreleased) | false | boolean, schedules optional PASSIVE work on file writers |
+| walWorkingSetBytes (unreleased) | omitted | positive safe integer up to 1 GiB, file only, no selector, FULL, mmapSize omitted or zero |
 | pageSize | 4096 | positive safe integer; actual SQLite opening remains authoritative |
 | synchronous | NORMAL | OFF/NORMAL/FULL/EXTRA |
 | tempStore | MEMORY | DEFAULT/FILE/MEMORY |
@@ -105,6 +107,16 @@ valid actor configuration.
 Actor persistence telemetry is disabled locally; managed parent database
 observability owns the operational boundary. These settings are not arbitrary
 PRAGMA commands or a native connection escape hatch.
+
+The [WAL configuration helper](./placement.md#incremental-writes-with-a-warm-cache)
+returns a frozen `{ placement, sqlite, readers }` fragment. It selects file,
+FULL, adaptive checkpointing and a separate reader by default. Whole MiB
+options are `writerCacheMiB` (1–256) and `mmapMiB` (0–1024). Alternatively
+`workingSetMiB` (1–1024) controls both the database page limit and writer
+cache. Omit `writerCacheMiB` and omit or zero `mmapMiB` in that case.
+The native positive `walAutocheckpoint` threshold remains in force with
+adaptive checkpoints. Pressure changes the schedule of optional maintenance
+only. Commit synchronization stays FULL.
 
 ### Native cold-open admission (unreleased branch extension)
 

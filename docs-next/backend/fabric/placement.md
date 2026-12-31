@@ -8,14 +8,14 @@ visibility: internal
 system: fabric
 feature: placement
 maturity: supported
-applies_to: ["2.6.0 source; identify the installed archive by commit/hash"]
+applies_to: ["2.20.3 base, unreleased Fabric WAL preset"]
 modes: [single, multiple, shared-row, tenant-database, file, hot]
 reviewed_against:
   package: "@zero/framework"
-  version: "2.6.0"
-  commit: "cb7ffed940232f0889a306d75414e95aeb9e89c7"
+  version: "2.20.3"
+  commit: "0a75e381c7e980ece0d8135995faae6ca4bf6a55"
   snapshot: dirty
-  date: "2026-10-19"
+  date: "2026-12-31"
   evidence_level: source-observed
 ---
 
@@ -43,6 +43,66 @@ scheduling from storage cost.
 For an explicit policy, `default` is required and `hot.maxBytes` is a positive
 safe integer whenever hot is possible. The selector is synchronous; async
 selectors and invalid results fail closed.
+
+## Incremental writes with a warm cache
+
+**Unreleased source option.** Verify the installed `@zero/framework/server`
+export before using this helper. Existing settings are unchanged. For a first
+comparison on 2.20.3, use `placement: 'file'` and `sqlite: { synchronous: 'FULL' }`
+with the existing reader setting.
+
+On a matching server and actor build, put this fragment into a multiple
+topology. Keep the application's existing realm, private root, actor launch
+and tenant isolation.
+
+```ts
+import { createFabricWalConfig } from '@zero/framework/server';
+
+const storage = createFabricWalConfig({ writerCacheMiB: 32, mmapMiB: 64 });
+export const databaseTopology = {
+  ...existingMultipleTopology,
+  ...storage,
+  sqlite: { ...existingMultipleTopology.sqlite, ...storage.sqlite },
+};
+```
+
+Every managed file has its own SQLite WAL. A transaction commits its changed
+pages, including any receipts and tracked changes, with FULL synchronization.
+SQLite checkpoints those pages back into that file when readers allow. An
+active snapshot can delay progress. Leave the native WAL and shared-memory
+files under SQLite's control.
+
+Use `createFabricWalConfig()` for normal growth. It requests a 16 MiB writer
+page cache and a 64 MiB mapping per active file. These are configuration
+targets, with separate memory for read actors. Pass `readers: false` to omit
+the reader processes. Strong reads always run on the writer.
+
+Use `createFabricWalConfig({ workingSetMiB: 256 })` only if every database fits
+with room for schema changes, receipts, history and growth. This limits the
+main database to whole pages within 256 MiB, disables writer mmap, and uses
+SQLite DBSTAT at open to warm the writer's page cache. Startup cost grows with
+the live trees. A missing DBSTAT module or an oversized database prevents open.
+An insert that would exceed the ceiling can fail with SQLite capacity exhaustion.
+Budget separately for WAL growth, reader caches, process overhead and migration
+backups. No pages are locked into RAM.
+
+### Upgrade and rollback
+
+1. Rehearse on isolated, populated copies. Measure peak memory across the
+   maximum active databases, write volume, slow commits, recovery and cold opens.
+2. Drain writes and stop all owners cleanly. Keep a verified recoverable backup
+   including any outstanding WAL state. Preserve the same managed tenant root
+   and database identities. This procedure covers Fabric tenant files only.
+3. Update the server, actor bundle and any downstream durability declarations
+   together. An OAuth adapter that accepts `fabricDurability` should receive
+   `{ mode: storage.placement, synchronous: storage.sqlite.synchronous }` from
+   this same policy. Older declarations of hot/on-write would describe the
+   wrong storage mode.
+4. Verify tenant isolation, stable identities, replay of an acknowledged
+   operation using its original key, and both snapshot and strong reads.
+   To revert, drain and stop again, verify the latest database fits the old
+   image budget and schema, then reopen that state with the previous placement.
+   Restoring an older snapshot would discard intervening commits.
 
 ## Hybrid Example
 

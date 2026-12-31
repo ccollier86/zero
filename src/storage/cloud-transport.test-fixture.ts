@@ -16,6 +16,7 @@ export interface CloudFixture {
   readonly requests: FixtureRequest[];
   readonly multipart: Map<string, Uint8Array[]>;
   intercept?: (request: Request) => Response | undefined | Promise<Response | undefined>;
+  beforePartReply?: (part: number, request: Request) => Promise<void>;
   stop(): void;
 }
 
@@ -67,11 +68,16 @@ export function createCloudFixture(): CloudFixture {
           return new Response(null, { status: 204 });
         }
         if (method === 'PUT') {
-          if (Number(url.searchParams.get('partNumber')) !== list.length + 1) return new Response(null, { status: 409 });
-          list.push(body);
-          return new Response(null, { headers: { etag: '"test-' + list.length + '"' } });
+          const part = Number(url.searchParams.get('partNumber'));
+          if (!Number.isInteger(part) || part < 1 || part > 10_000 || list[part - 1]) return new Response(null, { status: 409 });
+          list[part - 1] = body;
+          await fixture.beforePartReply?.(part, request);
+          return new Response(null, { headers: { etag: '"test-' + part + '"' } });
         }
-        if (method !== 'POST' || !new TextDecoder().decode(body).includes('<CompleteMultipartUpload>')) {
+        const ordered = Array.from(list, (bytes, index) => bytes
+          ? `<Part><PartNumber>${index + 1}</PartNumber><ETag>"test-${index + 1}"</ETag></Part>` : 'missing');
+        if (method !== 'POST' || !list.length || new TextDecoder().decode(body) !==
+          '<CompleteMultipartUpload>' + ordered.join('') + '</CompleteMultipartUpload>') {
           return new Response(null, { status: 400 });
         }
         bytes = new Uint8Array(Buffer.concat(list));

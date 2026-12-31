@@ -8,14 +8,14 @@ visibility: internal
 system: kv
 feature: startup-maintenance-and-stop
 maturity: supported
-applies_to: ["2.1.1 source; new documentation under review"]
+applies_to: ["Source changes on top of 2.20.3, verify installed archive before use"]
 modes: [managed-server, standalone-server]
 reviewed_against:
   package: "@zero/framework"
-  version: "2.1.1"
-  commit: "a3a5f726768dac890f241a3899c0a1acb66265d9"
-  snapshot: clean
-  date: "2026-10-05"
+  version: "2.20.3"
+  commit: "0a75e381c7e980ece0d8135995faae6ca4bf6a55"
+  snapshot: dirty
+  date: "2026-12-31"
   evidence_level: source-observed
 ---
 
@@ -34,11 +34,21 @@ restart after its owning app begins shutdown.
 
 ## Background Work
 
-Durable mode starts periodic fsync and checkpoint loops. Each kind avoids
-overlapping its own pending invocation. Failures stop the corresponding timer
-and emit KV_FLUSH_FAILED/KV_CHECKPOINT_FAILED plus
-KV_BACKGROUND_PERSIST_FAILED. They are not silently treated as successful
-durability; operators must act on the failure.
+Durable mode starts single-flight fsync and checkpoint loops. With the
+built-in stack, clean intervals avoid filesystem work. A due TTL still
+initiates cleanup. Pending syncs, explicit checkpoints and shutdown keep
+their usual guarantees.
+
+Only periodic checkpoints can be paced. With less than 4 MiB of pending
+journal data, local I/O pressure can defer one busy turn or two critical
+turns, up to 60 seconds of extra scheduled delay. A low-space indication,
+due expiry or a larger journal bypasses the deferral. The threshold controls
+pacing only. A burst can generate more bytes before the next timer tick.
+
+A periodic flush failure retires its timer. Checkpoint publication errors
+can retry on a later tick. Failures emit KV_FLUSH_FAILED or KV_CHECKPOINT_FAILED
+and KV_BACKGROUND_PERSIST_FAILED. Treat a sticky journal failure as a reason
+to investigate and recover the owned files before accepting more writes.
 
 Manual flush and checkpoint remain explicit acceptance promises. Memory
 mode has no persistence timers; status reports started/sequence/entries/

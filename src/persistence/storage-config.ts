@@ -15,6 +15,19 @@ const DEFAULT_SNAPSHOT_PATH = './data/app.snapshot.db';
 export function resolveSQLiteStorageConfig(input: SQLiteStorageConfig = {}): ResolvedSQLiteStorageConfig {
   const mode = resolveMode(input);
   const path = resolvePath(input, mode);
+  const workingSet = input.walWorkingSetBytes;
+  if (workingSet !== undefined && (mode !== 'file' || input.synchronous !== 'FULL'
+    || (input.mmapSize !== undefined && input.mmapSize !== 0)
+    || !Number.isSafeInteger(workingSet) || workingSet <= 0 || workingSet > 1024 ** 3)) {
+    throw new Error('walWorkingSetBytes requires file mode, FULL, no mmap and a positive byte limit up to 1 GiB.');
+  }
+  if (input.adaptiveCheckpoint !== undefined && typeof input.adaptiveCheckpoint !== 'boolean') {
+    throw new TypeError('adaptiveCheckpoint must be boolean.');
+  }
+  if ((workingSet !== undefined || input.adaptiveCheckpoint)
+    && input.walAutocheckpoint !== undefined && input.walAutocheckpoint > 2_147_483_647) {
+    throw new Error('walAutocheckpoint must fit a signed SQLite integer.');
+  }
   const snapshotPath = mode === 'hot'
     ? input.snapshotPath ?? (path === DEFAULT_DB_PATH ? DEFAULT_SNAPSHOT_PATH : path)
     : null;
@@ -32,8 +45,10 @@ export function resolveSQLiteStorageConfig(input: SQLiteStorageConfig = {}): Res
       ? normalizePositiveInteger(input.hotMaxBytes, 'hotMaxBytes')
       : null,
     emitTelemetry: input.emitTelemetry ?? true,
-    cacheSize: input.cacheSize ?? -262_144,
-    mmapSize: input.mmapSize ?? 1_073_741_824,
+    ...(input.adaptiveCheckpoint === true && mode === 'file' ? { adaptiveCheckpoint: true } : {}),
+    ...(workingSet === undefined ? {} : { walWorkingSetBytes: workingSet }),
+    cacheSize: workingSet === undefined ? input.cacheSize ?? -262_144 : -Math.ceil(workingSet / 1024),
+    mmapSize: workingSet === undefined ? input.mmapSize ?? 1_073_741_824 : 0,
     walAutocheckpoint: normalizePositiveInteger(input.walAutocheckpoint ?? 1000, 'walAutocheckpoint'),
     pageSize: normalizePositiveInteger(input.pageSize ?? 4096, 'pageSize'),
     synchronous: input.synchronous ?? 'NORMAL',
