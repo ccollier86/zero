@@ -12,7 +12,7 @@ docker run --rm --init --platform linux/amd64 \
   --mount type=bind,src=/absolute/qualified-framework.tgz,dst=/input/framework.tgz,readonly \
   --mount type=bind,src=/absolute/source/src/messaging/test-support/managed-deployment,dst=/fixture,readonly \
   --mount type=bind,src=/absolute/new-diagnostics-directory,dst=/evidence \
-  oven/bun:1.4.4-slim@sha256:13b43f8bb2c63f5d89c56205c4279b85620363296a00ada33ff7ad568f3688e7 \
+  oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d \
   bun --no-env-file /fixture/run.ts
 ```
 

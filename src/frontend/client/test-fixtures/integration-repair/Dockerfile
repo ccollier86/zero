@@ -1,4 +1,4 @@
-FROM oven/bun:1.4.4-slim@sha256:13b43f8bb2c63f5d89c56205c4279b85620363296a00ada33ff7ad568f3688e7
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d
 COPY framework.tgz /input/framework.tgz
 WORKDIR /qualification
 COPY package.json ./package.json

@@ -1,5 +1,7 @@
 /** Supported native runtime boundary. Pure compatibility checks only: no app config, environment files, services or persistent state are opened. */
 export const MINIMUM_BUN_VERSION = '1.4.4';
+/** Preferred toolchain for development and new projects. Existing installations retain the runtime floor. */
+export const PREFERRED_BUN_VERSION = '1.5.0';
 export const BUN_ENGINE_RANGE = `>=${MINIMUM_BUN_VERSION}`;
 
 /** Reject affected/prerelease runtimes; ordinary version/build metadata follows Bun's semver rules. */

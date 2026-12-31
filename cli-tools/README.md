@@ -33,12 +33,12 @@ move, rerun the installer from the clone's new location.
 
 ## Install prerequisites
 
-Use a Mac supported by Bun, with Git and Bun **1.3.14 or newer**; 1.3.14 is the
-version pinned in this checkout's `packageManager`. Apple Silicon and Intel
+Use Git and **Bun 1.5.0** for new development. Existing Zero apps retain a
+minimum of Bun 1.4.4. For local testing, Apple Silicon and Intel
 Macs use the same setup script. The recipient also needs GitHub access to this
 private organization repository.
 
-If Git is unavailable, run this and finish Apple's installation dialog:
+On macOS, install Git through the command line tools when needed.
 
 ```sh
 xcode-select --install
@@ -49,7 +49,7 @@ For a new Bun installation, this uses the framework's pinned version. The
 Homebrew and adding Bun to your shell's PATH.
 
 ```sh
-curl -fsSL https://bun.com/install | bash -s "bun-v1.3.14"
+curl -fsSL https://bun.com/install | bash -s "bun-v1.5.0"
 export PATH="$HOME/.bun/bin:$PATH"
 bun --version
 git --version

@@ -10,7 +10,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/pr
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { assertSupportedBunRuntime, BUN_ENGINE_RANGE, MINIMUM_BUN_VERSION } from '../runtime/bun-runtime';
+import { assertSupportedBunRuntime, BUN_ENGINE_RANGE, MINIMUM_BUN_VERSION, PREFERRED_BUN_VERSION } from '../runtime/bun-runtime';
 import { assertRegularDirectoryTree, resolveSafeScaffoldPaths } from './scaffold-safety';
 import { commitStagedScaffold } from './scaffold-transaction';
 
@@ -125,7 +125,7 @@ async function writeGeneratedPackageJson(
     private: true,
     type: 'module',
     engines: { bun: BUN_ENGINE_RANGE },
-    packageManager: `bun@${MINIMUM_BUN_VERSION}`,
+    packageManager: `bun@${PREFERRED_BUN_VERSION}`,
     scripts: {
       dev: 'bun --watch app/server.ts',
       start: 'bun app/server.ts',

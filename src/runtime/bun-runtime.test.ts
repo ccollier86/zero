@@ -7,6 +7,7 @@ import {
   getUnsupportedBunRuntimeError,
   isSupportedBunVersion,
   MINIMUM_BUN_VERSION,
+  PREFERRED_BUN_VERSION,
   UnsupportedBunRuntimeError,
 } from './bun-runtime';
 
@@ -27,8 +28,9 @@ describe('supported Bun runtime', () => {
   });
 
   test('keeps package requirements aligned with the actual startup check', () => {
+    expect(isSupportedBunVersion(PREFERRED_BUN_VERSION)).toBe(true);
     expect(manifest.engines.bun).toBe(BUN_ENGINE_RANGE);
-    expect(manifest.packageManager).toBe(`bun@${MINIMUM_BUN_VERSION}`);
+    expect(manifest.packageManager).toBe(`bun@${PREFERRED_BUN_VERSION}`);
   });
 
   test('provides a stable actionable error without application context', () => {

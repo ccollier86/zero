@@ -20,7 +20,7 @@ try {
     '--label', 'dev.storage.disposable=true', '--label', 'dev.storage.project=zero-platform', '--label', 'dev.storage.run-id=' + runId,
     '--network', 'none', '--memory', '512m', '--cpus', '2', '--pids-limit', '32', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
     '--mount', 'type=bind,src=' + fileURLToPath(new URL('./qualify-worker-ipc-probe.ts', import.meta.url)) + ',dst=/qualify/probe.ts,readonly',
-    '--entrypoint', '/usr/local/bin/bun', 'oven/bun:1.4.4', '--no-env-file', '/qualify/probe.ts']);
+    '--entrypoint', '/usr/local/bin/bun', 'oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8', '--no-env-file', '/qualify/probe.ts']);
   console.log(result.stdout); if (result.stderr) console.log(result.stderr);
   if (result.code !== 0) throw new Error('The isolated Linux IPC probe did not pass.');
 } finally {

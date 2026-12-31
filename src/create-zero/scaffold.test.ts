@@ -13,7 +13,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { scaffoldZeroApp } from './scaffold';
 import { buildZeroApp } from '../build/build-app';
-import { BUN_ENGINE_RANGE, MINIMUM_BUN_VERSION } from '../runtime/bun-runtime';
+import { BUN_ENGINE_RANGE, MINIMUM_BUN_VERSION, PREFERRED_BUN_VERSION } from '../runtime/bun-runtime';
 
 async function createTempRoot(): Promise<string> {
   const baseDir = packageScratch;
@@ -58,7 +58,7 @@ describe('scaffoldZeroApp', () => {
       };
       expect(packageJson.dependencies['@zero/framework']).toBe('file:../zero-framework');
       expect(packageJson.engines.bun).toBe(BUN_ENGINE_RANGE);
-      expect(packageJson.packageManager).toBe(`bun@${MINIMUM_BUN_VERSION}`);
+      expect(packageJson.packageManager).toBe(`bun@${PREFERRED_BUN_VERSION}`);
       expect(packageJson.devDependencies['@types/node']).toBe('25.3.3');
       expect(packageJson.scripts.doctor).toBe('zero doctor --config ./zero.config.ts');
       expect(packageJson.scripts.build).toBe('zero build --config ./zero.config.ts --entry ./app/server.ts --outdir ./dist');

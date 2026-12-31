@@ -13,7 +13,7 @@ const archive = values.get('--archive'), commit = values.get('--commit'), report
 if (!archive || !report || !isAbsolute(archive) || !isAbsolute(report) || !/^[a-f0-9]{40}$/.test(commit ?? '')
   || !resolve(report).startsWith('/Volumes/code-bank/artifacts/zero-platform/diagnostics/')) throw new Error('Explicit candidate identity and external diagnostic destination required.');
 const context = 'colima-zero-workers', socket = 'unix:///Volumes/code-bank/docker/colima/zero-workers/docker.sock';
-const image = 'oven/bun@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d';
+const image = 'oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8';
 const docker = (args: string[]) => ['docker', '--context', context, ...args];
 if ((await command(docker(['context', 'inspect', context, '--format', '{{.Endpoints.docker.Host}}']))).trim() !== socket) throw new Error('Only the exact local external Zero Colima engine is admitted.');
 const owned = await ownedWorkerFixture('jobs-installed-linux'), runId = crypto.randomUUID(), name = 'zero-jobs-installed-' + runId;

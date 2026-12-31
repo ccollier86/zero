@@ -38,7 +38,7 @@ explicit rather than inferred from a developer machine:
 - qualify the encoded Bun 1.4.4 minimum against the declared
   OS/architecture/filesystem matrix; do not restore the affected 1.3.14 floor.
 
-The current source encodes Bun 1.4.4 for the source/local release channel.
+The source toolchain uses Bun 1.5.0 and retains a 1.4.4 compatibility floor.
 Earlier releases encoded 1.3.14. That runtime has a native asynchronous HTTP
 client-abort crash; see [Bun's repair](https://github.com/oven-sh/bun/pull/32120).
 The first 1.4.0 candidate removed that abort crash but stalled a separate
@@ -47,8 +47,9 @@ checked before managed startup/config resolution, build config
 imports, scaffold/update mutations and runtime Doctor config imports. The
 read-only source-only Doctor remains available without booting an application.
 Qualification must exercise real aborts and browser delivery, not only the
-version check. Use the new minimum for source, bundle, compiled executable,
-matching actor processes and pinned Linux/amd64 Docker proof. Rebuild compiled
+version check. Qualify the pinned toolchain across source, bundle, compiled
+executable, matching actor processes and Linux/amd64 Docker. Retest the minimum
+separately for existing installations. Rebuild compiled
 servers because upgrading the host does not replace their embedded Bun.
 Updating this runtime requirement is not a database conversion or a reason to
 edit migration checksums, recreate identities or clear retained evidence.

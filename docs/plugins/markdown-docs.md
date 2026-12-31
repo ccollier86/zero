@@ -29,7 +29,8 @@ bun add file:/path/to/artifacts/zero-plugin-docs-0.1.1.tgz
 ```
 
 Use framework 2.6.0 or newer within major 2, React/React DOM 19.2 or newer within
-major 19, and Bun 1.3.14+. If the framework is itself an
+major 19, and a compatible Bun runtime. Current Zero requires Bun 1.4.4+
+and recommends 1.5.0. If the framework is itself an
 unpublished saved archive, keep the root `@zero/framework` dependency and root
 override pointing to that same archive so Bun resolves the plugin's framework
 peer to the installed package. The normal updater preserves that override

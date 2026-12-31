@@ -7,7 +7,7 @@ import { ownedWorkerFixture } from '../src/workers/test-support/owned-fixture';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const context = 'colima-zero-workers';
 const socket = 'unix:///Volumes/code-bank/docker/colima/zero-workers/docker.sock';
-const image = 'oven/bun:1.4.4';
+const image = 'oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8';
 let emulatedSmoke = false, selectedArchive: string | undefined, platform = 'linux/amd64';
 const supplied = new Set<string>();
 for (let index = 2; index < Bun.argv.length; index++) {

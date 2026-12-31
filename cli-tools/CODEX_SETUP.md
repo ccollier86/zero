@@ -18,7 +18,7 @@ can be created with the saved package. Carry setup through verification.
    existing Zero commands, workspace location and storage conventions. Use the
    recipient's directories, not the original author's `/Volumes/code-bank` or
    home directory. If compatible Bun is already installed, keep it. This
-   checkout pins Bun 1.3.14 and requires at least that version. Install missing
+   checkout prefers Bun 1.5.0 and requires at least 1.4.4. Install missing
    prerequisites using the README; an Apple installation dialog or GitHub
    browser login may require the recipient to complete that step.
 2. Inspect `git remote -v`. The source for this shared setup is
