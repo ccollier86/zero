@@ -1532,7 +1532,7 @@ browserTest('required direct receipts follow both real reader cursors on phone a
 }, 90000);
 
 browserTest('direct read times require two opt-ins, an acknowledged read and continuing consent in the open panel', async () => {
-  const f = await fixture();
+  const f = await fixture('notices');
   const admin = await lease!.browser.newPage(), peer = await lease!.browser.newPage();
   const errors: string[] = [];
   for (const page of [admin, peer]) {
@@ -1554,17 +1554,18 @@ browserTest('direct read times require two opt-ins, an acknowledged read and con
   const transcript = admin.locator('.zero-messaging-transcript');
   const input = admin.getByRole('textbox', { name: 'Message', exact: true });
   try {
+    await f.send('Incoming before consent');
     await Promise.all([admin.goto(f.base + '/workspace?manual'), peer.goto(f.base + '/workspace?user=peer')]);
     for (const page of [admin, peer]) {
       await page.locator(direct).click();
-      await page.locator('.zero-messaging-transcript').getByText('Synthetic native history 55', { exact: true }).waitFor();
+      await page.locator('.zero-messaging-transcript').getByText('Incoming before consent', { exact: true }).waitFor();
     }
     await change(admin, true);
     await input.fill('Before both opted in'); await input.press('Enter');
     await peer.locator('.zero-messaging-transcript').getByText('Before both opted in', { exact: true }).waitFor();
     await change(peer, true);
     const confirmed = peer.waitForResponse(response => response.url().endsWith('/read') && response.request().method() === 'POST'
-      && response.request().postDataJSON()?.throughSequence === 57);
+      && response.request().postDataJSON()?.throughSequence === 3);
     await input.fill('After both opted in'); await input.press('Enter');
     await peer.bringToFront();
     expect((await confirmed).ok()).toBe(true);
