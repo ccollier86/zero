@@ -12,6 +12,17 @@ function barrier() {
 
 const overloaded = { code: 'KV_OVERLOADED', metadata: { journaled: false } };
 
+test('set rejects invalid options asynchronously and releases its reservation', async () => {
+  const service = new KvService({ durability: 'memory', maxPendingMutations: 1 });
+  await service.start();
+  try {
+    const failed = service.set('key', 1, { get kind(): never { throw new Error('bad kind'); } });
+    await expect(failed).rejects.toThrow('bad kind');
+    expect(service.backlog()).toMatchObject({ pendingMutations: 0, pendingBytes: 0 });
+    expect((await service.set('key', 2)).version).toBe(1);
+  } finally { await service.stop(); }
+});
+
 test('pending limits must be positive safe integers', () => {
   for (const bad of [0, -1, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1, null as never]) {
     expect(() => new KvService({ maxPendingMutations: bad })).toThrow('maxPendingMutations');
@@ -89,6 +100,31 @@ test('pending UTF-8 bytes include nested values, release on failure and never ex
     expect(service.backlog()).toMatchObject({ pendingBytes: 0, pendingMutations: 0 });
     expect((await service.set('b', 'x'.repeat(22))).version).toBe(2);
     expect(service.get<{ k: string[] }>('a')).toEqual({ k: ['🎧'] });
+  } finally { await service.stop(); }
+});
+
+test('counters charge one numeric result before append and release it on settlement', async () => {
+  const service = new KvService({ durability: 'memory', maxPendingBytes: 10 });
+  await service.start();
+  try {
+    const tooLarge = { code: 'KV_LIMIT_INVALID' };
+    await expect(service.increment('abc')).rejects.toMatchObject(tooLarge);
+    await expect(service.counters.decrement('abc')).rejects.toMatchObject(tooLarge);
+    expect(service.status().sequence).toBe(0);
+    expect(service.has('abc')).toBe(false);
+
+    const first = service.counters.increment('a', 3);
+    expect(service.backlog().pendingBytes).toBe(9);
+    // A second key fits, but both numeric results cannot be pending together.
+    const second = service.decrement('b');
+    await expect(second).rejects.toMatchObject(overloaded);
+    expect(await first).toBe(3);
+    expect(service.has('b')).toBe(false);
+    const exact = service.decrement('é', 2);
+    expect(service.backlog().pendingBytes).toBe(10);
+    expect(await exact).toBe(-2);
+    expect(service.status().sequence).toBe(2);
+    expect(service.backlog()).toMatchObject({ rejected: 3, pendingMutations: 0, pendingBytes: 0 });
   } finally { await service.stop(); }
 });
 

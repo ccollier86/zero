@@ -1,5 +1,27 @@
 /** Byte-preserving JSONL framing for large, populated journals. */
+import type { BigIntStats } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { KvError } from './kv-errors';
+
+/** Pin the exact journal generation across startup, including an absent file. */
+export async function journalIdentity(path: string): Promise<BigIntStats | undefined> {
+  try {
+    const file = await stat(path, { bigint: true });
+    if (!file.isFile()) throw new Error('Expected a regular KV journal file.');
+    return file;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw new KvError('KV_PERSISTENCE_FAILED', 'Unable to inspect the KV journal during startup.');
+  }
+}
+
+export function assertSameJournal(expected: BigIntStats | undefined, actual: BigIntStats | undefined): void {
+  if (expected === undefined && actual === undefined) return;
+  if (!expected || !actual || !actual.isFile() || expected.dev !== actual.dev || expected.ino !== actual.ino
+    || expected.size !== actual.size || expected.mtimeNs !== actual.mtimeNs || expected.ctimeNs !== actual.ctimeNs) {
+    throw new KvError('KV_PERSISTENCE_FAILED', 'The KV journal changed during recovery.');
+  }
+}
 
 interface JournalFrame {
   line: number;
@@ -15,8 +37,8 @@ export const KV_RECOVERY_SCAN = Symbol('kv.recoveryScan');
  * Keep only the current line across chunks. Decode after framing so invalid
  * UTF-8 cannot change a repair offset or swallow the next valid record.
  */
-export async function* readJournalFrames(filePath: string): AsyncGenerator<JournalFrame> {
-  const reader = Bun.file(filePath).stream().getReader();
+export async function* readJournalFrames(fd: number): AsyncGenerator<JournalFrame> {
+  const reader = Bun.file(fd).stream().getReader();
   let done = false;
   let line = 1;
   let offset = 0;

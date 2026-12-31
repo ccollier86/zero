@@ -35,6 +35,26 @@ describe('native WAL working set', () => {
     expect(resolveSQLiteStorageConfig({ mode: 'hot' }).snapshotEnabled).toBe(true);
   });
 
+  test('warms a populated file whose application owns a dbstat table', async () => {
+    const path = await ownedPath();
+    const original = createPlatformSQLiteService({ mode: 'file', path, emitTelemetry: false });
+    try {
+      original.raw.exec('CREATE TABLE dbstat (id INTEGER PRIMARY KEY); INSERT INTO dbstat VALUES (1)');
+    } finally { original.close(); }
+
+    const warmed = createPlatformSQLiteService({ ...options, path });
+    try {
+      expect(warmed.raw.query('SELECT id FROM dbstat').values()).toEqual([[1]]);
+      warmed.raw.run('INSERT INTO dbstat VALUES (2)');
+    } finally { warmed.close(); }
+
+    const reopened = createPlatformSQLiteService({ ...options, path });
+    try {
+      expect(reopened.raw.query('SELECT id FROM dbstat ORDER BY id').values()).toEqual([[1], [2]]);
+      expect(reopened.raw.query('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' });
+    } finally { reopened.close(); }
+  });
+
   test('opens populated HOT, enforces a page budget, preserves a rollback to HOT', async () => {
     const path = await ownedPath();
     const openHot = () => createPlatformSQLiteService({ mode: 'hot', path, snapshotPath: path, emitTelemetry: false });

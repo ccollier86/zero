@@ -193,13 +193,13 @@ export class KvService {
     if (this.started) return;
     try {
       if (!this.memoryOnly) {
-        const recovery = await recoverKvMemoryEngine({
+        const replay = () => recoverKvMemoryEngine({
           engine: this.engine,
           checkpoint: this.checkpointStore,
           journal: this.journal,
           corruptRecordPolicy: this.corruptRecordPolicy,
         });
-        await this.ownedJournal?.recovered();
+        const recovery = this.ownedJournal ? await this.ownedJournal.recover(replay) : await replay();
         this.deferredCheckpoints = 0;
         if (recovery.recoveredTailRecords > 0) {
           this.emitCode(OBS_CODES.KV_JOURNAL_TAIL_RECOVERED, {
@@ -283,8 +283,8 @@ export class KvService {
 
   /** Persist a set mutation, then apply it to the memory engine. */
   set<T = unknown>(key: string, value: T, options: KvSetOptions = {}): Promise<ZeroKvEntry<T>> {
-    const kind = options.kind;
-    const ttlMs = options.ttlMs;
+    let kind: KvSetOptions['kind'];
+    let ttlMs: KvSetOptions['ttlMs'];
     let preparedValue: T;
     return this.runKeyMutation(key, async (evaluatedAt) => {
       const applied = await this.appendAndApply({
@@ -303,7 +303,9 @@ export class KvService {
       }
       return entry;
     }, permit => {
+      kind = options.kind;
       assertKvKind(kind);
+      ttlMs = options.ttlMs;
       preparedValue = snapshotKvValue(value, permit);
     });
   }
@@ -442,7 +444,7 @@ export class KvService {
 
   /** Increment a numeric counter and persist the mutation. */
   increment(key: string, delta = 1, options: { ttlMs?: number | null } = {}): Promise<number> {
-    return this.runKeyMutation(key, async (evaluatedAt) => {
+    return this.runKeyMutation(key, async (evaluatedAt, permit) => {
       if (!Number.isFinite(delta)) {
         throw new KvError('KV_VALUE_INVALID', 'KV increment mutation delta must be finite.', { key, delta });
       }
@@ -464,6 +466,8 @@ export class KvService {
       const expiresAt = options.ttlMs === undefined
         ? current?.expiresAt ?? this.resolveExpiresAt(undefined, null, evaluatedAt)
         : this.resolveExpiresAt(options.ttlMs, null, evaluatedAt);
+      // Match the numeric set estimate without cloning an already validated number.
+      permit.charge(Float64Array.BYTES_PER_ELEMENT);
       const applied = await this.appendAndApply({
         op: 'increment',
         key,

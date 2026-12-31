@@ -76,8 +76,8 @@ export function createDatabaseReadQuerySession(
  * Keep file and hot reads on the verified actor handle. The writer lane owns
  * the read transaction and query_only fence through statement cleanup. A hot
  * handle is already private to this actor and has the current sequence even
- * when the last durable image lags. Standalone ephemeral callers can still
- * request a separate readonly copy by omitting reusePinnedHandle.
+ * when the last durable image lags. Standalone callers without a pinned
+ * handle retain strict parameter checking even if their writer is non-strict.
  */
 export function openDatabaseWriterReadQuerySession(
   runtime: DatabaseRuntime,
@@ -86,8 +86,7 @@ export function openDatabaseWriterReadQuerySession(
   let database: Database | null = null;
   let primaryFailure: unknown | null = null;
   try {
-    if (runtime.sqlite.mode === 'file' || runtime.sqlite.mode === 'hot'
-      || options?.reusePinnedHandle === true) {
+    if (runtime.sqlite.mode === 'file' || options?.reusePinnedHandle === true) {
       assertWriterQueryOnly(runtime.sqlite.raw);
       // Never reopen the canonical pathname here. The actor binding has already
       // proved this exact native handle's physical and logical identity, while a

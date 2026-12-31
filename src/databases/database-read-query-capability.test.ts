@@ -140,13 +140,29 @@ describe('registered database read-query capability', () => {
     }
   });
 
+  test('an unbound fresh HOT writer retains strict named parameter validation for registered reads', () => {
+    const writer = new Database(':memory:');
+    try {
+      writer.run('CREATE TABLE records (id INTEGER PRIMARY KEY)');
+      writer.run('PRAGMA query_only = ON');
+      const session = openDatabaseWriterReadQuerySession({
+        sqlite: { mode: 'hot', raw: writer },
+      } as unknown as Parameters<typeof openDatabaseWriterReadQuerySession>[0]);
+      withDatabaseReadQuerySession(session, ({ database }) => {
+        const statement = database.query('SELECT id FROM records WHERE id = $id');
+        expect(() => statement.get({})).toThrow();
+        expect(statement.get({ id: 1 })).toBeNull();
+      });
+    } finally { writer.close(); }
+  });
+
   test('requires query_only before exposing a verified file or hot writer handle', () => {
     const writer = new Database(':memory:', { strict: true });
     try {
       for (const mode of ['file', 'hot']) {
         expectDatabaseCode(() => openDatabaseWriterReadQuerySession({
           sqlite: { mode, path: '/unused/tenant.sqlite', raw: writer },
-        } as unknown as Parameters<typeof openDatabaseWriterReadQuerySession>[0]),
+        } as unknown as Parameters<typeof openDatabaseWriterReadQuerySession>[0], { reusePinnedHandle: mode === 'hot' }),
         'DATABASE_EXECUTOR_FAILED');
       }
     } finally {
@@ -160,7 +176,7 @@ describe('registered database read-query capability', () => {
       writer.run('PRAGMA query_only = ON');
       const session = openDatabaseWriterReadQuerySession({
         sqlite: { mode: 'hot', raw: writer },
-      } as unknown as Parameters<typeof openDatabaseWriterReadQuerySession>[0]);
+      } as unknown as Parameters<typeof openDatabaseWriterReadQuerySession>[0], { reusePinnedHandle: true });
       let iterator!: IterableIterator<unknown>;
       let statement!: DatabaseReadQueryStatement;
       expect(() => withDatabaseReadQuerySession(session, ({ database }) => {

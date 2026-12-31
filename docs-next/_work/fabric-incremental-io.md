@@ -198,3 +198,38 @@ descriptor between writes. Under changing disk contention it showed no
 consistent latency improvement across both runtimes, so the branch keeps
 descriptor lifetime scoped to each group. The host ran other tests during
 measurements. Compare within a run and repeat before setting capacity targets.
+
+### Review of bef293a2
+
+New regressions failed on the first commit and passed after the review fixes.
+
+- KV recovery now pins the scanned journal across repair and admission. An
+  equally sized replacement cannot inherit permission to truncate. A restart
+  of the same service rejects a sequence older than its last known state.
+  A brand-new process still requires a coherent backup to detect a missing
+  directory or an externally restored older generation.
+- Counter results count toward pending bytes. Invalid set options reject the
+  promise and release the slot. Prepared value estimates exclude caller-owned
+  candidates waiting for a decision, including completed loader results.
+- Only the verified Fabric binding opts into fast HOT reads on behalf of the
+  writer engine. An unbound engine preserves its strict parameter checks.
+  Warming uses the virtual table through the fresh connection's temp schema
+  even when the application has a table named dbstat.
+- Overlapping local cleanup passes recheck the rotating cursor after pressure
+  sampling and skip checksums already being retried.
+
+The repeat 134 MiB fixture still averaged 16,481 write-call bytes for a receipt
+and count on both runtimes. Repeating the strict KV test during other work on
+the shared Linux volume produced much lower absolute throughput than the first
+sample. For 32 independent writes, the median of three runs on Bun 1.5.0
+went from 252 to 7,712 mutations/s. Bun 1.4.4 went from 205 to 7,744. For
+sequential writes the medians went from 227 to 252 and from 256 to 232,
+respectively. Grouping helped in both comparisons. No reliable improvement
+was demonstrated for sequential writes.
+
+After the review, each runtime passed 1,363 selected tests across KV (129),
+persistence (47), storage (253), databases (738), configuration and scaffold
+(28) and migrations (168). The project passed TypeScript no-emit. A separate
+Linux check abandoned 256 journal scans immediately after the first record
+on each runtime. The file descriptor count stayed at six in both processes.
+The live deployment and physical durability limits above still apply.

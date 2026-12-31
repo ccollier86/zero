@@ -15,7 +15,7 @@ import { systemKvClock } from './kv-clock';
 import { KvError } from './kv-errors';
 import { KV_CHECKPOINT_PRUNE_KEY, type KvMutation } from './kv-mutation';
 import { KV_JOURNAL_LANE, KvJournalGroups } from './kv-journal-group';
-import { decodeJournalLine, KV_RECOVERY_SCAN, readJournalFrames } from './kv-journal-reader';
+import { assertSameJournal, decodeJournalLine, journalIdentity, KV_RECOVERY_SCAN, readJournalFrames } from './kv-journal-reader';
 import { KvOperationQueue } from './kv-operation-queue';
 import {
   KV_PERSISTENCE_FORMAT_VERSION,
@@ -70,8 +70,9 @@ export class KvFileJournal {
   private needsSync = false;
   private fileRevision = 0;
   private ownedFile?: BigIntStats;
+  private recovery?: { file?: BigIntStats; nextSequence?: number };
   private readonly tails = new WeakMap<KvError, {
-    revision: number; offset: number; tailBytes: number; nonblank: boolean;
+    file: BigIntStats; revision: number; offset: number; tailBytes: number; nonblank: boolean;
   }>();
 
   private readonly baseDir: string | null;
@@ -112,19 +113,30 @@ export class KvFileJournal {
       journal,
       pressure: journal.pressure,
       backlog: () => journal.uncheckpointedBytes,
-      recovered: async () => {
-        try {
-          journal.ownedFile = await stat(journal.path(), { bigint: true });
-          journal.uncheckpointedBytes = Number(journal.ownedFile.size);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw toPersistenceError(error, journal.path());
-          journal.ownedFile = undefined;
-          journal.uncheckpointedBytes = 0;
-        }
-        journal.needsSync = journal.uncheckpointedBytes > 0;
-      },
+      recover: <T>(run: () => Promise<T>) => journal.recoverOwned(run),
       retire: (sequence: number) => journal.retireCovered(sequence),
     };
+  }
+
+  /** Publish the recovered sequence only if it still describes the scanned file. */
+  private async recoverOwned<T>(run: () => Promise<T>): Promise<T> {
+    const path = this.path();
+    this.recovery = { file: await journalIdentity(path) };
+    try {
+      const result = await run();
+      const { file, nextSequence } = this.recovery;
+      assertSameJournal(file, await journalIdentity(path));
+      if (nextSequence === undefined || nextSequence < this.sequence) {
+        throw new KvError('KV_RECOVERY_FAILED', 'Recovered KV history precedes the last known sequence.');
+      }
+      this.ownedFile = file;
+      this.uncheckpointedBytes = Number(file?.size ?? 0n);
+      this.needsSync = this.uncheckpointedBytes > 0;
+      this.sequence = nextSequence;
+      return result;
+    } finally {
+      this.recovery = undefined;
+    }
   }
 
   /** Append one mutation and return the corresponding journal record. */
@@ -321,7 +333,8 @@ export class KvFileJournal {
         sequence,
       });
     }
-    if (sequence > this.sequence) this.sequence = sequence;
+    if (this.recovery) this.recovery.nextSequence = sequence;
+    else if (sequence > this.sequence) this.sequence = sequence;
   }
 
   /**
@@ -335,14 +348,22 @@ export class KvFileJournal {
     }
 
     const revision = this.fileRevision;
-    let started = false;
+    let handle: FileHandle;
     try {
-      for await (const { line, offset, bytes, complete } of readJournalFrames(this.path())) {
-        started = true;
+      handle = await open(this.path(), 'r');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw toPersistenceError(error, this.path());
+      if (this.recovery) assertSameJournal(this.recovery.file, undefined);
+      return;
+    }
+    try {
+      const file = await handle.stat({ bigint: true });
+      if (this.recovery) assertSameJournal(this.recovery.file, file);
+      for await (const { line, offset, bytes, complete } of readJournalFrames(handle.fd)) {
         if (!complete) {
           const error = new KvError('KV_JOURNAL_CORRUPT', 'KV journal ends with an incomplete record.', { line });
           this.tails.set(error, {
-            revision, offset, tailBytes: bytes.byteLength, nonblank: !!Buffer.from(bytes).toString('utf8').trim(),
+            file, revision, offset, tailBytes: bytes.byteLength, nonblank: !!Buffer.from(bytes).toString('utf8').trim(),
           });
           yield { ok: false, line, recoveredTail: false, error };
           return;
@@ -360,8 +381,9 @@ export class KvFileJournal {
         }
       }
     } catch (error) {
-      if (!started && (error as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw toPersistenceError(error, this.path());
+    } finally {
+      await handle.close();
     }
   }
 
@@ -377,12 +399,16 @@ export class KvFileJournal {
       try {
         const handle = await open(this.path(), 'r+');
         try {
-          if (this.fileRevision !== revision || (await handle.stat()).size !== offset + tailBytes) {
+          assertSameJournal(tail.file, await handle.stat({ bigint: true }));
+          if (this.fileRevision !== revision || tail.file.size !== BigInt(offset + tailBytes)) {
             throw new KvError('KV_PERSISTENCE_FAILED', 'Journal changed while scanning for incomplete records.');
           }
           this.fileRevision += 1;
           await handle.truncate(offset);
           await handle.sync();
+          const repaired = await handle.stat({ bigint: true });
+          assertSameJournal(repaired, await journalIdentity(this.path()));
+          if (this.recovery) this.recovery.file = repaired;
           return nonblank;
         } finally {
           await handle.close();

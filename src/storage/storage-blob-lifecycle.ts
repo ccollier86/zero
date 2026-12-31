@@ -66,6 +66,7 @@ export class StorageBlobLifecycle {
   private readonly durableLeases: StorageBlobLeaseCoordinator;
   private readonly stmts;
   private cleanupCursor: Readonly<{ createdAt: number; checksum: string }> | null = null;
+  private readonly retrying = new Set<string>();
   private unsafeDeleteWarningEmitted = false;
 
   constructor(
@@ -173,6 +174,18 @@ export class StorageBlobLifecycle {
     });
   }
 
+  /** Read a rotating page without reserving any rows during a pressure sample. */
+  private cleanupPage(limit: number): BlobRecord[] {
+    const cursor = this.cleanupCursor;
+    if (cursor) {
+      const page = this.stmts.listZeroAfter.all(
+        cursor.createdAt, cursor.createdAt, cursor.checksum, limit,
+      ) as BlobRecord[];
+      if (page.length) return page;
+    }
+    return this.stmts.listZeroFirst.all(limit) as BlobRecord[];
+  }
+
   /** Retry a bounded, rotating batch of retained zero-reference rows. */
   async retryCleanup(
     options: StorageBlobCleanupOptions = {},
@@ -189,40 +202,35 @@ export class StorageBlobLifecycle {
       MAX_CLEANUP_CONCURRENCY,
       'cleanup concurrency',
     );
-    let blobs = this.cleanupCursor
-      ? this.stmts.listZeroAfter.all(
-          this.cleanupCursor.createdAt,
-          this.cleanupCursor.createdAt,
-          this.cleanupCursor.checksum,
-          batchSize,
-        ) as BlobRecord[]
-      : this.stmts.listZeroFirst.all(batchSize) as BlobRecord[];
-    if (blobs.length === 0 && this.cleanupCursor) {
-      this.cleanupCursor = null;
-      blobs = this.stmts.listZeroFirst.all(batchSize) as BlobRecord[];
-    }
-    // Limit only automatic retry work, after confirming a backlog. A smaller
-    // pass advances the rotating cursor by exactly the number actually tried.
     const observedCursor = this.cleanupCursor;
+    let blobs = this.cleanupPage(batchSize);
     let slots = concurrency;
     if (blobs.length > 1 && options.batchSize === undefined && options.concurrency === undefined
       && this.adapter instanceof LocalStorageAdapter) {
       const load = await this.adapter.cleanupPressure();
-      if (load !== 'normal') {
-        blobs = blobs.slice(0, load === 'critical' ? 2 : 8);
-        slots = load === 'critical' ? 1 : 2;
-      }
+      const limit = load === 'critical' ? 2 : load === 'busy' ? 8 : batchSize;
+      slots = load === 'critical' ? 1 : load === 'busy' ? 2 : concurrency;
+      // A concurrent pass can advance the cursor during sampling. Reselect
+      // only in that case, then advance synchronously before dispatching work.
+      if (this.cleanupCursor !== observedCursor) blobs = this.cleanupPage(limit);
+      else if (blobs.length > limit) blobs = blobs.slice(0, limit);
     }
     const last = blobs.at(-1);
-    if (last && this.cleanupCursor === observedCursor) {
-      this.cleanupCursor = { createdAt: last.created_at, checksum: last.checksum };
-    }
+    this.cleanupCursor = last ? { createdAt: last.created_at, checksum: last.checksum } : null;
+    // A concurrent pass can wrap past the final page before earlier leases
+    // have settled. Count only this pass's attempts, including failed removals.
+    if (this.retrying.size) blobs = blobs.filter(blob => !this.retrying.has(blob.checksum));
+    for (const blob of blobs) this.retrying.add(blob.checksum);
     // A paused checksum lease consumes one slot without stalling the others.
     let index = 0;
     const cleanup = async () => {
       while (index < blobs.length) await this.queueCleanup(blobs[index++]!.checksum);
     };
-    await Promise.all(Array.from({ length: Math.min(slots, blobs.length) }, cleanup));
+    try {
+      await Promise.all(Array.from({ length: Math.min(slots, blobs.length) }, cleanup));
+    } finally {
+      for (const blob of blobs) this.retrying.delete(blob.checksum);
+    }
     const { count } = this.stmts.countZero.get() as { count: number };
     return Object.freeze({ attempted: blobs.length, remaining: count });
   }

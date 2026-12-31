@@ -124,3 +124,59 @@ test('managed writes validate recovered history before the first new group', asy
     await expect(service.stop()).rejects.toMatchObject(failed);
   }
 });
+
+test('recovery never truncates a replacement of the same length as a torn journal', async () => {
+  const config = { baseDir, durability: 'always' as const };
+  const replacement = join(baseDir, 'new');
+  await new KvFileJournal({ ...config, fileName: 'new' }).append({ op: 'set', key: 'kept', value: true });
+  const valid = await Bun.file(replacement).text();
+  await writeFile(path, 'x'.repeat(valid.length));
+  class SwapBeforeRepair extends KvFileJournal {
+    override async *readRecords() {
+      for await (const result of super.readRecords()) {
+        if (!result.ok) await rename(replacement, path);
+        yield result;
+      }
+    }
+  }
+  await expect(recoverKvMemoryEngine({
+    engine: new KvMemoryEngine(), checkpoint: new KvCheckpointStore(config),
+    journal: new SwapBeforeRepair(config),
+  })).rejects.toMatchObject(failed);
+  expect(await Bun.file(path).text()).toBe(valid);
+});
+
+test('a replacement between the end of replay and admission fails startup', async () => {
+  const config = { baseDir, durability: 'always' as const };
+  await new KvFileJournal(config).append({ op: 'set', key: 'prior', value: 1 });
+  const service = new KvService(config);
+  const scan = service.journal.readRecords.bind(service.journal);
+  service.journal.readRecords = async function* () {
+    yield* scan();
+    await rename(path, path + '.prior');
+    await writeFile(path, '');
+  };
+  try {
+    await expect(service.start()).rejects.toMatchObject(failed);
+    await expect(service.set('later', 2)).rejects.toMatchObject({ code: 'KV_SERVICE_NOT_RUNNING' });
+  } finally {
+    await service.stop();
+  }
+});
+
+test('restarting the same owner cannot silently roll back its last applied sequence', async () => {
+  const service = new KvService({ baseDir, durability: 'always' });
+  await service.start();
+  await service.set('kept', true);
+  await service.stop();
+  await rename(join(baseDir, 'checkpoint.json'), join(baseDir, 'saved'));
+  try {
+    await expect(service.start()).rejects.toMatchObject({ code: 'KV_RECOVERY_FAILED' });
+    expect(service.status().started).toBe(false);
+    await rename(join(baseDir, 'saved'), join(baseDir, 'checkpoint.json'));
+    await service.start();
+    expect(service.get<boolean>('kept')).toBe(true);
+  } finally {
+    await service.stop();
+  }
+});

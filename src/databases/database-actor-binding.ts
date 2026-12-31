@@ -246,7 +246,9 @@ export function openWriterBinding(
       fileGuard.assertCurrent();
     }
     loggingSource = payload.logging ? new LoggingActorSource(runtime.db, payload.logging) : null;
-    engine = new DatabaseWriterOperationEngine({ runtime, realm, writerPolicy: payload.writerPolicy });
+    engine = new DatabaseWriterOperationEngine({
+      runtime, realm, writerPolicy: payload.writerPolicy, reusePinnedHandle: true,
+    });
     snapshotSessions = new DatabaseTenantSyncSnapshotSessionStore({
       runtime,
       catalog: createDatabaseRealmOperationCatalog(realm),

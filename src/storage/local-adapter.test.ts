@@ -470,6 +470,31 @@ describe('LocalStorageAdapter crash publication receipts', () => {
     db.dispose();
   });
 
+  test('overlapping local cleanup passes claim distinct rows after awaiting pressure', async () => {
+    const baseDir = await createTestDirectory();
+    const db = createReactiveDB({ mode: 'memory' });
+    defineStorageTables(db);
+    const sample = Promise.withResolvers<'critical'>();
+    class DelayedVolume extends LocalStorageAdapter {
+      override cleanupPressure() { return sample.promise; }
+    }
+    const service = new StorageService(db, new DelayedVolume(baseDir));
+    try {
+      const insert = db.prepare('INSERT INTO _storage_blobs VALUES (?, ?, ?, ?)');
+      const keys = Array.from({ length: 6 }, (_, i) => String(i).repeat(64));
+      for (const key of keys) insert.run(key, 1, 0, 100);
+
+      const pending = Array.from({ length: 4 }, () => service.retryBlobCleanup());
+      sample.resolve('critical');
+      const passes = await Promise.all(pending);
+      expect(passes.map(pass => pass.attempted)).toEqual([2, 2, 2, 0]);
+      expect(db.prepare('SELECT checksum FROM _storage_blobs').all()).toEqual([]);
+    } finally {
+      await service.stop();
+      db.dispose();
+    }
+  });
+
   test('pressure paces only ordinary retries, advances past blocked receipts and keeps referenced bytes', async () => {
     const baseDir = await createTestDirectory();
     const db = createReactiveDB({ mode: 'memory' });

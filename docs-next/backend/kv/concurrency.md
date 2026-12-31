@@ -57,10 +57,12 @@ bytes, limits and cumulative rejections. No keys or values are exposed.
 
 Admission counts a miss before dispatching a loader. It counts key bytes
 and charges prepared values during the existing snapshot traversal. A failed
-CAS comparison does not examine a replacement. Caller-owned objects awaiting
-that decision, the loader's working memory, live entries and checkpoints
-fall outside the byte estimate. Bound request bodies and upstream concurrency
-as well. Configure live capacity separately.
+CAS comparison does not examine a replacement. Numeric counter results cost
+the same eight bytes as a numeric set. Caller-owned objects awaiting a CAS
+decision, a completed loader result awaiting its key decision, the loader's
+working memory, live entries and checkpoints fall outside the byte estimate.
+Limit individual loader results, request bodies and upstream concurrency as
+well. Configure live capacity separately.
 
 On `KV_OVERLOADED`, this individual mutation has no new journal record.
 Reduce parallelism. Retry only when the operation and its surrounding effects

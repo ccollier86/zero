@@ -87,7 +87,14 @@ past rejected records, with safe skipped-recovery telemetry.
 A complete frame with invalid UTF-8 counts as corruption. A malformed
 checkpoint fails recovery even when the journal policy is `skip`.
 Only startup recovery can trim an unterminated final frame. It checks the
-journal revision and file length under the append queue before truncation.
+journal revision, device, inode, byte length and modification and change
+times on the file descriptor under the append queue before truncation.
+The built-in service verifies the journal again before publishing its
+recovered sequence. If the file changes during replay, stop and investigate
+the owner and recover a coherent checkpoint and journal pair.
+Restarting the same service also rejects history behind its last known
+sequence. A new process has no such in-memory reference. If both files are
+missing, it cannot distinguish lost history from an empty directory.
 Diagnostic `readRecords()` scans never repair bytes and require a quiet
 owner for a coherent view.
 

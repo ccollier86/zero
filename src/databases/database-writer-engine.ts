@@ -83,6 +83,8 @@ export type {
 } from './database-writer-contracts';
 
 export interface DatabaseWriterOperationEngineOptions {
+  /** @internal Only for the bound Fabric writer with an admitted source handle. */
+  readonly reusePinnedHandle?: boolean;
   /** @internal Trusted one-time bind data, interpreted only by imported realm code. */
   readonly writerPolicy?: DatabaseSerializableValue;
   /** Open, writer-owned runtime dedicated to this engine's database file. */
@@ -107,6 +109,7 @@ export class DatabaseWriterOperationEngine {
   readonly realm: DatabaseRealm;
 
   private readonly catalog: DatabaseOperationCatalog;
+  private readonly readOptions?: { readonly reusePinnedHandle: true };
   private readonly receipts: DatabaseReceiptLedger<
     DatabaseCommitResult<DatabaseWriterCommitValue>
   >;
@@ -117,6 +120,7 @@ export class DatabaseWriterOperationEngine {
   readonly writerPolicyFingerprint: string | undefined;
 
   constructor(options: DatabaseWriterOperationEngineOptions) {
+    if (options.reusePinnedHandle) this.readOptions = { reusePinnedHandle: true };
     this.runtime = options.runtime;
     this.realm = options.realm;
     this.writerPolicy = normalizeDatabaseWriterAdmission(options.realm, options.writerPolicy);
@@ -174,6 +178,7 @@ export class DatabaseWriterOperationEngine {
         this.realm,
         this.catalog,
         operation,
+        this.readOptions,
       )
       : this.executeWrite(operation, receiptFingerprint, beforeCommit);
   }

@@ -156,7 +156,9 @@ function warmWalWorkingSet(db: Database, maxBytes: number): void {
   validateWalWorkingSet(db, maxBytes);
   // DBSTAT aggregate mode avoids a JS row per page. Require the module rather
   // than silently claiming to have warmed a database on an unsupported build.
-  readPreparedRow(db, "SELECT sum(pageno) AS pages FROM dbstat('main', 1)");
+  // Resolve the virtual table through this fresh handle's empty temp schema.
+  // An application table named dbstat in main would otherwise shadow it.
+  readPreparedRow(db, "SELECT sum(pageno) AS pages FROM temp.dbstat('main', 1)");
 }
 
 /** Restore the page ceiling and reject an altered durability contract after migration. */
