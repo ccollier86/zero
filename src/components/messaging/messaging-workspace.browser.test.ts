@@ -1408,7 +1408,7 @@ browserTest('phone jump counts incoming rows, yields to touch and preserves the 
 }, 90_000);
 
 browserTest('required direct receipts follow both real reader cursors on phone and desktop and disappear on block', async () => {
-  const f = await fixture(false, 100, false, false, 'required');
+  const f = await fixture('notices', 100, false, false, 'required');
   const admin = await lease!.browser.newPage();
   const peer = await lease!.browser.newPage({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true });
   const errors: string[] = [], sharingRequests: string[] = [];
@@ -1436,8 +1436,9 @@ browserTest('required direct receipts follow both real reader cursors on phone a
     await page.keyboard.press('Escape');
   };
   try {
+    await f.send('Initial check for both people');
     // Delay the two actual visible-end cursor writes so both copies can be observed before either acknowledgment.
-    for (const [page, sequence, gate] of [[admin, 55, adminGate], [peer, 56, peerGate]] as const) {
+    for (const [page, sequence, gate] of [[admin, 1, adminGate], [peer, 2, peerGate]] as const) {
       await page.route('**/read', async route => {
         const request = route.request();
         if (request.method() === 'POST' && request.postDataJSON()?.throughSequence === sequence) await gate.promise;
@@ -1447,14 +1448,14 @@ browserTest('required direct receipts follow both real reader cursors on phone a
     await Promise.all([admin.goto(f.base + '/workspace'), peer.goto(f.base + '/workspace?user=peer')]);
     await admin.locator(direct).waitFor();
     await peer.locator(direct).tap();
-    const first = bubble(peer, 'Synthetic native history 55');
+    const first = bubble(peer, 'Initial check for both people');
     await check(first, 'accepted');
     await settings(peer);
     // An inbox preview supplies no read evidence. Opening and focusing the visible end does.
     await admin.bringToFront();
-    const firstRead = confirmed(admin, 55);
+    const firstRead = confirmed(admin, 1);
     await admin.locator(direct).click();
-    const receivedFirst = bubble(admin, 'Synthetic native history 55');
+    const receivedFirst = bubble(admin, 'Initial check for both people');
     await check(receivedFirst, 'accepted');
     await check(first, 'accepted');
     adminGate.resolve();
@@ -1473,7 +1474,7 @@ browserTest('required direct receipts follow both real reader cursors on phone a
     await check(reply, 'accepted');
     await peer.locator(direct).filter({ hasText: text }).waitFor();
     await peer.bringToFront();
-    const secondRead = confirmed(peer, 56);
+    const secondRead = confirmed(peer, 2);
     await peer.locator(direct).tap();
     const receivedReply = bubble(peer, text);
     await check(receivedReply, 'accepted');
