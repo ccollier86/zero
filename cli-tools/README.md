@@ -1,6 +1,6 @@
 # Zero CLI setup for a Mac
 
-This folder installs the same four Zero commands used to create and maintain
+This folder installs the same five Zero commands used to create and maintain
 local projects. Give your collaborator access to the private
 [CollabMDorg/zero repository](https://github.com/CollabMDorg/zero), have them clone
 it, and ask Codex to follow [CODEX_SETUP.md](./CODEX_SETUP.md).
@@ -55,7 +55,7 @@ bun --version
 git --version
 ```
 
-If a compatible Bun is already installed, keep it. These four tools can be
+If a compatible Bun is already installed, keep it. These five tools can be
 installed without first running `bun install` in the framework clone.
 
 ## Clone the organization repository
@@ -104,7 +104,7 @@ git fetch collabmd main
 Codex must inspect existing local work before updating `main`; use a new clone
 when the existing checkout serves another project.
 
-## Install the four commands
+## Install the five commands
 
 From the organization clone:
 
@@ -120,6 +120,7 @@ records this Mac's paths, and installs these commands:
 | `zero-new` | Create a new project and install its dependencies | `zero-new ../my-zero-app --name my-zero-app` |
 | `zero-update` | Update an existing app to the selected saved framework | `zero-update ../my-zero-app --dry-run` |
 | `zero-doctor` | Diagnose the framework installed in an app | Run `zero-doctor` inside the app |
+| `zero-sdk` | Show, install or verify private native clients by commit | `zero-sdk list` · [Examples](../docs-next/cli/tooling/dispatch.md#native-sdks) |
 | `zero-release` | Select/package local committed `main`, or inspect the saved package | `zero-release --status` |
 
 It adds a managed PATH block to `~/.zshrc` (or `$ZDOTDIR/.zshrc`), preserving
@@ -158,7 +159,8 @@ These are Git hooks in the framework clone.
 Open a new Terminal window so it reads the PATH configuration:
 
 ```sh
-command -v zero-new zero-update zero-doctor zero-release
+command -v zero-new zero-update zero-doctor zero-sdk zero-release
+zero-sdk list
 zero-release --status
 ```
 

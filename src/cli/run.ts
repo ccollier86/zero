@@ -34,6 +34,11 @@ switch (command) {
   case 'migrate':
     process.exitCode = await runBunScript('../migrations/run.ts', commandArgs);
     break;
+  case 'sdk': {
+    const { runNativeSdk } = await import('../local-tools/sdk');
+    process.exitCode = await runNativeSdk(commandArgs);
+    break;
+  }
   case 'plugins': {
     const { providerSetup } = await import('./plugins');
     try {
@@ -91,6 +96,7 @@ function printUsage(): void {
   console.log('  build    Build declared plugin content/assets and the existing app entry');
   console.log('  doctor   Run platform doctor');
   console.log('  migrate  Migrate the Zero system database or inspect an app schema');
+  console.log('  sdk      List, configure, install or verify Swift, Rust and Kotlin Android clients');
   console.log('  plugins  List bundled providers and print setup instructions');
   console.log('  pdf      Install or inspect the PDF Chromium runtime');
   console.log('  update   Safely update Zero in an existing app');

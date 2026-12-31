@@ -10,7 +10,7 @@ Paste this into Codex with this repository open:
 
 ## Instructions for Codex
 
-The intended outcome is working `zero-new`, `zero-update`, `zero-doctor` and
+The intended outcome is working `zero-new`, `zero-update`, `zero-doctor`, `zero-sdk` and
 `zero-release` commands on the recipient's Mac, plus evidence that a new app
 can be created with the saved package. Carry setup through verification.
 
@@ -36,7 +36,7 @@ can be created with the saved package. Carry setup through verification.
    per-user Mac directories and reuses `src/local-tools/install.ts`. If this
    Mac has an established external storage policy, set all four path overrides
    documented in the README. The installer is authorized by this setup request
-   to install the four commands and its managed zsh PATH block. For another
+   to install the five commands and its managed zsh PATH block. For another
    shell use `--no-path` and add the command and Bun directories to that shell's
    own configuration. Preserve unrelated settings and command files.
 5. Verify the generated runtime `config.json` records the **actual absolute
@@ -48,9 +48,9 @@ can be created with the saved package. Carry setup through verification.
    location if the checkout moves, rather than copying another person's
    wrappers or patching four path strings by hand.
 6. In a fresh interactive zsh (`zsh -ic`, respecting `ZDOTDIR`), confirm Bun and
-   all four commands resolve to the intended install. Use `which -a` if an old
+   all five commands resolve to the intended install. Use `which -a` if an old
    command shadows them. Check each command's `--help` and
-   `zero-release --status`. Confirm status identifies `main` and the same
+   `zero-sdk list` and `zero-release --status`. Confirm status identifies `main` and the same
    commit as `git rev-parse main` in this clone.
 7. Use a fresh test directory under the recipient's workspace or scratch
    location. Run `zero-new <directory> --name zero-setup-check`, install the

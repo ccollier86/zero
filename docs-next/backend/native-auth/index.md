@@ -38,11 +38,60 @@ The server and clients are separate contracts. Register the client in
 [Guardian's native provider](../guardian/native-provider.md), then choose the
 runtime that should own credentials.
 
+## Standalone native clients
+
+Use [ZeroSwift](https://github.com/ccollier86/zero-swift) for Apple SwiftPM, [Zero Android](https://github.com/ccollier86/zero-android) for Kotlin with Gradle or [Zero Rust](https://github.com/ccollier86/zero-rust) for a Rust host with optional desktop and Tauri adapters. These private repositories have independent source pins. See [native SDK setup](../../cli/tooling/dispatch.md#native-sdks) for the Zero CLI commands. The historical `zero-native-auth` preview below has its own API and lifecycle.
+
+### Native chat
+
+Use `zero sdk list --json` to identify the exact client sources. Install and
+verify those revisions before building. Upgrade both the Zero server and its
+messaging actor to source containing `d7e3223d` for the combined options below.
+The original 2.21.0 updater archive predates these options. Installing an SDK
+alone does not change a server. See [messaging configuration](../messaging/configuration.md)
+and the [upgrade guide](../../guides/upgrade.md) before changing flags.
+
+| Client | Direct message receipt on a history snapshot | Typing handle | Private peer photo handle |
+| --- | --- | --- | --- |
+| Swift | `ZeroMessage.readAt` from `client.messaging.projections.messages(in:)` | `client.messaging.typing(in: id)` | `client.messaging.peerAvatar(for: userID, in: id)` |
+| Kotlin | `ChatMessage.readAt` from `chat.watchMessages(id)` | `chat.typing(id)` | `chat.peerAvatar(id, userId)` |
+| Rust | `Message.read_at` from `chat.watch_messages(id, Default::default())` | `chat.typing(id, Visibility::Conversation)` | `chat.peer_avatar(id, user_id)` |
+
+Here `chat` is the session's messaging client. Rust uses the default `sync`
+feature for typing and the optional `avatar` feature for photos. The optional
+Tauri plugin exposes account commands. Keep chat in the authorized native host.
+
+- **Reads.** Sharing defaults to mutual. In that mode only a sender can
+  request read details and both people must have opted in. With
+  `messaging.directReadReceipts: 'required'`, omit the user switch and observe
+  one history page per active view. Replace the optional Unix millisecond value
+  even when the message revision stays the same. For an eligible direct
+  message, either participant can show two checks when the server returns a
+  time. Clear it on omission, edits, disconnection or loss of access. Only
+  advance the read cursor after presentation.
+  [Clearing notifications](../messaging/notifications.md) is a separate opt-in.
+- **Activity.** Keep one handle per composer. Observe `watch()`, call `set` on
+  actual activity and `clear()` on send, blur or dismissal. Drop stale members
+  on disconnect and cancel the subscription when leaving. Reading requires
+  `messaging:read`, publishing also needs `messaging:write`. Reserve staff
+  visibility for authorized private support notes.
+- **Photos.** Enable private Guardian avatars and opt in with
+  `messaging.nativePeerAvatars: true`. Require both `profile` and
+  `messaging:read` and a positive server capability. Resolve the handle in
+  the active conversation, then use Swift `client.avatarData(for:)`, Kotlin
+  `session.messagingAvatarData(photo)` or Rust
+  `session.peer_avatar_data(&photo, max_bytes)`. Show a placeholder on
+  absence or denial. Discard handles and bytes on replacement, leaving the
+  conversation, account change or access loss.
+
 ## Choose The Owner
 
 | Client | Credential owner | Distribution status |
 | --- | --- | --- |
 | Framework TypeScript `@zero/framework/native` | Host-supplied secure vault/browser/callback runtime. | Framework public source surface. |
+| Kotlin `dev.zero:zero-android` | One client per account, Android Keystore and browser callbacks | Private Gradle included build for API 26+ |
+| Swift `ZeroSwift` | One verified actor per account and protected Apple storage | Private SwiftPM preview |
+| Rust `zero-sdk` | One verified client per account, host-owned executor and optional desktop vault | Private Cargo preview with optional Tauri plugin |
 | Rust `zero-native-auth` + Tauri plugin | One Rust controller; UI receives safe command results. | Independent private 0.0.0 preview; host OS adapters not bundled. |
 | Chrome `@zero/chrome-auth` | One MV3 service worker with Chrome storage. | Independent private 0.0.0 preview; real framework peer/release gates outstanding. |
 

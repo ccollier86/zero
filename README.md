@@ -113,11 +113,15 @@ for the evidence behind Guardian's shipped profiles.
 The exact Administration Organization contract is documented in
 [Platform Administration Organization](./docs/auth/platform-administration.md).
 
+## Native client SDKs
+
+Use [native SDK setup](docs-next/cli/tooling/dispatch.md#native-sdks) for independent, revision-pinned SwiftPM, Rust and Kotlin Android clients. Run `zero-sdk list` with the workstation tools from this checkout.
+
 ## Create A Local App
 
 For a collaborator setting up a Mac from the private `CollabMDorg/zero` clone,
 use the [Mac CLI setup kit](./cli-tools/README.md). It includes a portable
-installer for the four commands and [Codex setup instructions](./cli-tools/CODEX_SETUP.md)
+installer for the five commands and [Codex setup instructions](./cli-tools/CODEX_SETUP.md)
 that record the recipient's checkout and installation paths.
 
 Install the local tools once, then generate a package-mode app from the saved
