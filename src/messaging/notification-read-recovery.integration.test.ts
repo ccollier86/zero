@@ -232,7 +232,8 @@ test('request-bound launch reconciliation accepts exact visible notices only and
     const auth = { userId: bob.id, sessionKind: 'native', scope: ['messaging:read', 'messaging:write'] };
     const authority: MessagingAuthority = { scope, assertCurrentAuthoritySync() {},
       access: { requireUser: () => ({ ...auth, userId: current }), requireAuthorizationScope() {} } as unknown as RequestAuthorizationAccess };
-    const service = (enabled = true) => new MessagingService({ ...f.deps, jobs, config: { ...f.deps.config, markReadOnCursor: enabled },
+    const service = (enabled = true) => new MessagingService({ runtime: f.deps.runtime, directory: f.deps.directory,
+      jobs, config: { ...f.deps.config, markReadOnCursor: enabled },
       attachments: { forAuthority: () => ({}) } as unknown as MessagingAttachmentService });
     expect(service(false).forAuthority(authority).reconcileNotificationReads).toBeUndefined();
     expect(service().projectionForAuthority(authority).reconcileNotificationReads).toBeUndefined();
