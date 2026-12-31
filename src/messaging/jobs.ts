@@ -13,6 +13,9 @@ import { executeMessagingJob, type MessagingJobContext, type MessagingJobExecuti
 import { MESSAGING_JOB_PRINCIPAL, MESSAGING_JOB_WORKFLOW } from './jobs-workflow';
 import { TERMINAL_MESSAGING_JOBS, type MessagingJobRow, type MessagingJobState } from './job-model';
 import { messagingHash, messagingId } from './validation';
+import { reconcileMessagingNoticeReads } from './notification-read-execution';
+import type { MessagingActor } from './realm-model';
+import { MessagingNoticeReadWorker } from './notification-read-worker';
 import type { MessagingNotificationContext } from './notification-queries';
 
 export const ZERO_MESSAGING_JOBS = createZeroRuntimeServiceKey<MessagingJobs>('Managed messaging jobs');
@@ -20,6 +23,7 @@ export class MessagingJobs {
   private stopped = false;
   private workflow: WorkflowService | null = null;
   private pool: MessagingWorkPool;
+  private reads?: MessagingNoticeReadWorker;
   private readonly pending = new Map<string, ServiceDataScope>();
   private readonly cursors = new Map<string, string>();
   private readonly rescan = new Set<string>();
@@ -34,6 +38,11 @@ export class MessagingJobs {
   start(workflow: WorkflowService): void {
     this.assertOpen(); if (this.workflow) { if (this.workflow !== workflow) throw unavailable(); return; }
     this.workflow = workflow;
+    if (this.deps.config.markReadOnCursor) this.reads = new MessagingNoticeReadWorker(this.deps, () => {
+      this.assertOpen();
+      if (this.workflow !== workflow) throw unavailable();
+      workflowDeferredStarts(workflow).assertRuntimeCurrent();
+    });
     this.removeWorkflow = this.deps.system.onChange(change => {
       if (this.workflow !== workflow) return;
       if (change.table !== 'workflow_instances' || !change.row || !['completed', 'failed', 'cancelled'].includes(String(change.row.status))) return;
@@ -49,16 +58,23 @@ export class MessagingJobs {
     clearTimeout(this.timer); this.timer = undefined;
     this.removeWorkflow?.(); this.removeWorkflow = null;
     this.scheduled.clear(); this.cursors.clear();
-    await Promise.all([this.pumping, this.pool.close()]);
+    const reads = this.reads; this.reads = undefined;
+    await Promise.all([this.pumping, this.pool.close(), reads?.close()]);
     if (!this.stopped) this.pool = new MessagingWorkPool(this.deps.config.jobConcurrency);
   }
   wake(scope: ServiceDataScope): void {
     if (this.stopped) return;
+    this.reads?.wake(scope);
     // New work may sort before the current page, but must not reset an active
     // scan on every completion. Finish that scan, then wrap once if dirtied;
     // otherwise a busy conversation can starve older jobs on later pages.
     const key = serviceDataScopeKey(scope); this.pending.set(key, scope); this.rescan.add(key);
     if (this.workflow && !this.timer && !this.pumping) this.arm(0);
+  }
+  /** @internal Explicit, bounded receipt reconciliation. Uses the request
+   * authority throughout and never grants a user access to the job queue. */
+  reconcileNotificationReads(scope: ServiceDataScope, actor: MessagingActor, ids: readonly string[], check: () => void, signal?: AbortSignal): Promise<void> {
+    return reconcileMessagingNoticeReads(this.deps, scope, actor, ids, () => { this.assertOpen(); signal?.throwIfAborted(); check(); }, signal);
   }
   execute(context: StepContext<{ jobId: string }>): Promise<{ jobId: string; state: MessagingJobState }> {
     if (context.execution.kind !== 'system' || context.execution.principal !== MESSAGING_JOB_PRINCIPAL || context.execution.legacyCompatibility) return Promise.reject(unavailable());
@@ -86,7 +102,7 @@ export class MessagingJobs {
   async close(): Promise<void> {
     if (this.stopped) return; this.stopped = true; clearTimeout(this.timer); this.removeWorkflow?.(); this.removeWorkflow = null;
     this.pending.clear(); this.cursors.clear(); this.rescan.clear();
-    try { await this.pool.close(); } finally { await this.pumping?.catch(() => {}); this.scheduled.clear(); }
+    try { await Promise.all([this.pool.close(), this.reads?.close()]); } finally { await this.pumping?.catch(() => {}); this.scheduled.clear(); }
   }
   diagnostics() { return { activeAndQueued: this.pool.size, admitted: this.scheduled.size, pendingScopes: this.pending.size, concurrency: this.pool.capacity, ready: this.workflow !== null && !this.stopped }; }
   private assertOpen(): void { if (this.stopped) throw unavailable(); }
@@ -152,6 +168,12 @@ export class MessagingJobs {
           'notice-redispatch:' + messagingHash([scopeId, job.id, job.dispatch_generation]), check);
         this.wake(scope); return;
       }
+    }
+    if (job.kind === 'notification' && job.workflow_id && this.deps.config.markReadOnCursor && job.attempts > 0) {
+      await this.deps.runtime.write(scope, 'messaging.notification.read-recover',
+        { scopeId, id: job.id, generation: job.dispatch_generation, workflowId: job.workflow_id },
+        'notice-recover:' + messagingHash([scopeId, job.id, job.dispatch_generation]), check);
+      this.reads?.wake(scope);
     }
     const policy = this.deps.config.assistants[job.assistant_id ?? 'default'];
     const claimed = await this.deps.runtime.write<{ state: MessagingJobState }>(scope, 'messaging.job.claim', { scopeId, id: job.id, nonce, policyHash: policy?.policyHash ?? null, leaseMs: 10000 }, 'job-reconcile:' + nonce, check);

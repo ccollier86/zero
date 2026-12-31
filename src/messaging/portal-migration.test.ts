@@ -1,5 +1,10 @@
 /** Release-pinned migration history. Portal routing appends indexes; it must never rewrite published 2.8.0 migrations. */
 import { expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createPlatformSQLiteService } from '../persistence';
+import { DatabaseRuntime } from '../databases/database-runtime';
 import { messagingRealm } from './realm';
 
 test('portal indexes, membership history and group lookup preserve published messaging migrations', () => {
@@ -16,7 +21,7 @@ test('portal indexes, membership history and group lookup preserve published mes
     'd9012328296a7f4799792efe76d87fb4795af186a807e8fdfe048629e1cbbccb',
     'cc4c85546d3a9142f05994472055c6c43a8fb4fd2431ed265a7a6375bf3b09c2',
   ];
-  expect(messagingRealm.version).toBe('17');
+  expect(messagingRealm.version).toBe('18');
   expect(messagingRealm.migrationChecksums.slice(0, 9).map(value => value.checksum)).toEqual(released);
   // Pin both additions from the Zero 2.12.0 main release (9d5cf1c6).
   expect(messagingRealm.migrationChecksums.slice(9, 11)).toEqual([
@@ -30,5 +35,34 @@ test('portal indexes, membership history and group lookup preserve published mes
   ]);
   // Pin the mention column from Zero 2.16.1 (c468128c).
   expect(messagingRealm.migrationChecksums[14]).toEqual({ version: '015', checksum: 'd9cf22f3f9227907df40dcad828707e2fd074161cdd4e889ec670e6db101cb1e' });
-  expect(messagingRealm.migrationChecksums.slice(15).map(entry => entry.version)).toEqual(['016', '017']);
+  // Preserve the 2.21.0 indexes and append only the empty cursor queue.
+  expect(messagingRealm.migrationChecksums.slice(15, 17)).toEqual([
+    { version: '016', checksum: '4dc1e44383a6932cac8b511604a7a48b3f5db433169268d4462ebd3fa7dd8e26' },
+    { version: '017', checksum: '761a4a88ab04ba2c0a5d4096a5c89358c5e164c80d42166ebd7189d2201f0d18' },
+  ]);
+  expect(messagingRealm.migrationChecksums.slice(17).map(entry => entry.version)).toEqual(['018']);
+});
+
+test('opening a populated revision 17 actor adds only the empty indexed receipt queue', () => {
+  const root = mkdtempSync(join(tmpdir(), 'zero-queue-upgrade-')), path = join(root, 'private.db');
+  const { messaging_notification_reads: queue, ...existing } = messagingRealm.tables;
+  const open = (upgrade: boolean) => DatabaseRuntime.open({ id: 'notice-upgrade', role: 'named',
+    sqlite: createPlatformSQLiteService({ mode: 'file', path }), ownsSQLite: true, migrate: true, migrationLog() {},
+    migrations: upgrade ? messagingRealm.migrations : messagingRealm.migrations.slice(0, 17), tables: upgrade ? messagingRealm.tables : existing });
+  try {
+    expect(queue).toBeDefined();
+    const old = open(false);
+    const block = { id: 'block', scope_id: 'application', participant_id: 'alice', target_id: 'bob', created_at: 123 };
+    try { old.db.createStrict('messaging_blocks', block); } finally { old.close(); }
+    const current = open(true);
+    try {
+      expect(current.db.get('messaging_blocks', block.id)).toMatchObject(block);
+      const db = current.db.getRawDatabase();
+      const query = 'SELECT * FROM messaging_notification_reads WHERE scope_id=? ORDER BY queued_at,id LIMIT 1';
+      expect(db.query(query).all('application')).toEqual([]);
+      const plan = db.query<{ detail: string }, [string]>('EXPLAIN QUERY PLAN ' + query).all('application').map(row => row.detail).join(' ');
+      expect(plan).toContain('INDEX messaging_notice_read_work');
+      expect(plan).not.toMatch(/SCAN|TEMP B-TREE/);
+    } finally { current.close(); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -60,6 +60,64 @@ invented as native user accounts, and global staff authority does not broadcast
 a conversation to all staff. Native unread/seen/read receipts remain distinct
 from messaging's conversation read cursor.
 
+## Acknowledge covered alerts
+
+This opt-in requires a matching server and messaging actor with migration
+018. The original 2.21.0 release predates it. Keep Guardian, the native
+notification service and Torrent enabled. Preserve the existing notification
+path and any delivery callback.
+
+```ts
+const messaging = {
+  notifications: { path: '/app/messages', markReadOnCursor: true },
+}
+```
+
+When a user advances a chat cursor, Zero records work in the same private
+transaction. A bounded worker marks that user's matching native message
+and mention notices read in SYSTEM. It verifies the native publication
+receipt, scope, current recipient and message. Client-supplied IDs or a
+lookalike alert never authorize a change. Later messages, other conversations
+and other recipients keep their own state. Completion of a racing publication
+also checks the cursor, including mentions admitted during the grace period.
+
+The cursor response confirms the chat commit. Notification synchronization
+is asynchronous. An interrupted worker resumes persisted work. Subscribe
+to native notifications for the resulting badge state. This option does
+not call the app's delivery callback again, cancel a device push or clear
+unrelated alerts. A bell action alone never advances a chat cursor or
+discloses a peer timestamp. The [direct receipt policy](./configuration.md#direct-read-times)
+is independent. Leaving this option off preserves separate read states.
+
+### Recheck existing notices at launch
+
+Enabling the option leaves historical bell state intact. To clear retained
+alerts for messages the user already read, pass the unread notification IDs
+from a visible page to a signed-in, write-authorized
+[managed endpoint](../runtime/server-services.md). On the server, use the
+request's `zero.messaging` service. Supply at most 12 IDs per call.
+
+```ts
+const reconcile = zero.messaging?.reconcileNotificationReads
+if (reconcile) {
+  await reconcile(visibleUnreadIds, { signal: request.signal })
+}
+```
+
+This optional server method is available with `markReadOnCursor`. Native
+sessions need both `messaging:read` and `messaging:write`. Zero provides no
+new public HTTP route. Use the app's existing authenticated launch or
+sync action and keep the request alive until the promise settles.
+
+Zero checks each notice against the current user's target, active membership,
+message sequence, private send-time audience and exact retained native effect.
+An unknown ID, a copied chat label or a later message cannot authorize a read.
+The call returns no per-ID results. A successful call commits eligible bell
+receipts without advancing a conversation cursor or changing peer read evidence.
+A retry preserves existing timestamps. Process only visible batches as needed
+and refresh the badge from the notification projection. No background
+history scan runs at startup.
+
 ## Mention notices
 
 In Zero 2.16.0, a direct or group message with an explicit

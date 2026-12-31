@@ -8,6 +8,7 @@ import type { JobConversation } from './job-model';
 import { captureGroupReuse, groupRoster, matchingGroup } from './matching-group';
 import { captureDirectReuse, matchingDirect } from './matching-direct';
 import { endGroupMembership } from './membership-history';
+import { queueMessagingNoticeRead } from './notification-reads';
 import { recordMessagingRead } from './read-sharing';
 
 /** Check current admission before resolving an existing receipt or an exact conversation match. */
@@ -94,10 +95,11 @@ export function changeMessagingConversation(context: DatabaseWriteCommandContext
 }
 export function markMessagingRead(context: DatabaseWriteCommandContext, input: unknown): unknown {
   return messagingCommand(context, () => {
-    const r = messagingRecord(input, ['actor', 'id', 'requestId', 'throughSequence']), actor = captureMessagingActor(r.actor), { conversation, member } = conversationMember(context, actor, r.id);
+    const r = messagingRecord(input, ['actor', 'id', 'requestId', 'throughSequence', 'markReadOnCursor']), actor = captureMessagingActor(r.actor), { conversation, member } = conversationMember(context, actor, r.id);
     const through = messagingInteger(r.throughSequence, 0, staffTimeline(conversation, member) ? conversation.internal_sequence : conversation.public_sequence);
     return messagingIntent(context, actor, r.requestId, ['read', conversation.id, through], () => {
       recordMessagingRead(context, actor, conversation, member, through);
+      if (r.markReadOnCursor === true) queueMessagingNoticeRead(context, conversation, member, through);
       const next = Math.max(through, member.read_sequence); context.db.update('messaging_members', member.id, { read_sequence: next }); return { throughSequence: next };
     });
   });

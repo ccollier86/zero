@@ -6,6 +6,7 @@ import { withReactiveDBCommitAdmission } from '../sync/reactive-db-commit-admiss
 import type { MessagingJobExecutionDependencies } from './job-execution';
 import type { MessagingJobState } from './job-model';
 import { withinMentionReadGrace, type MessagingNotificationContext } from './notification-queries';
+import { currentNoticeRecipient, messagingNoticeEffect } from './notification-receiver';
 import { messagingHash } from './validation';
 
 /** Acceptance means a native effect receipt (possibly an empty audience), never human read or external-provider delivery. */
@@ -30,28 +31,21 @@ export async function executeMessagingNotification(deps: MessagingJobExecutionDe
   const individual = source.recipients.some(recipient => !!recipient.mentionMembership);
   const allowed = (id: string, related?: ReadonlySet<string>) => {
     const recipient = recipients.get(id);
-    return !!recipient && members.has(id) && (related ? related.has(id) : !source.relationshipEpoch)
+    return !!recipient && members.has(id)
       && (!source.readMentionIds?.includes(id) || withinMentionReadGrace(source.job.created_at))
-      && deps.directory.notificationRecipient(scope, id, recipient.staff, source.conversationKind)
-      && (!source.inboxId || (recipient.staff ? deps.directory.inboxStaffRecipient?.(scope, id, source.inboxId) === true : deps.directory.inboxRecipient?.(scope, id, source.inboxId) === true))
-      && (!source.supportEntryId || !recipient.staff || deps.directory.supportRecipient?.(scope, id, source.supportEntryId) === true)
-      && (!source.managedGroupId || related !== undefined || deps.directory.groupRecipient?.(scope, id, source.managedGroupId) === true)
-      && (!source.internalAssistantId || deps.directory.assistantRecipient?.(scope, id, source.internalAssistantId) === true);
+      && currentNoticeRecipient(deps.directory, scope, id, recipient.staff, source, related);
   };
   const publications = await withReactiveDBCommitAdmission(deps.system, () => {
     check();
     const related = deps.directory.relationshipRecipients?.(scope, source);
     const publish = (ids: readonly string[], mention: boolean) => {
       const accepted = new Set<string>();
-      const effect = individual ? 'zero.messaging.recipient:' + messagingHash([jobId, ids[0]]) : 'zero.messaging:' + jobId;
-      const receipt = deps.notifications!.notifyUsersOnce(effect, ids,
-        { title: 'New message', actionUrl: source.path + '?conversation=' + encodeURIComponent(source.job.conversation_id),
-          presentation: { kind: 'chat', conversationId: source.job.conversation_id, messageId: source.job.message_id,
-            ...(mention ? { mention: true } : {}) } }, source.noticeSenderId, scope, check, id => {
-          if (!allowed(id, related)) return false;
-          accepted.add(id);
-          return true;
-        });
+      const { effect, params } = messagingNoticeEffect(jobId, source.job.conversation_id, source.job.message_id, source.path!, individual, ids, mention);
+      const receipt = deps.notifications!.notifyUsersOnce(effect, ids, params, source.noticeSenderId, scope, check, id => {
+        if (!allowed(id, related)) return false;
+        accepted.add(id);
+        return true;
+      });
       return { receipt, accepted };
     };
     // HTTP and Sync expose target_value. Isolate BOTH groups so even the ordinary
@@ -64,7 +58,9 @@ export async function executeMessagingNotification(deps: MessagingJobExecutionDe
   // One representative notice on the private job. Permanent receipts for all effects
   // remain authoritative even after visible notices have been deleted.
   const notificationId = publications.find(({ receipt }) => receipt.notificationId)?.receipt.notificationId ?? null;
-  const result = await deps.runtime.write<{ state: MessagingJobState }>(scope, 'messaging.notification.complete', { ...input, notificationId }, key('complete'), check, signal);
+  const markReads = deps.config.markReadOnCursor;
+  const result = await deps.runtime.write<{ state: MessagingJobState }>(scope, 'messaging.notification.complete',
+    { ...input, notificationId, ...(markReads ? { markReadOnCursor: true } : {}) }, key(markReads ? 'complete-with-reads' : 'complete'), check, signal);
   const onAccepted = deps.config.onNoticeAccepted;
   if (onAccepted && !signal.aborted) {
     // The audience is capped at 100. Share the existing best-effort time budget

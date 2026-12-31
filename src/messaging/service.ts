@@ -6,6 +6,7 @@ import { serviceDataScopeKey, type ServiceDataScope } from '../auth/service-data
 import type { LoggingRuntime } from '../logging/logging-runtime';
 import { runWithLoggingAttribution } from '../logging/logging-attribution';
 import type { ResolvedMessagingConfig } from './config';
+import type { MessagingJobs } from './jobs';
 import type { MessagingRuntime } from './runtime';
 import { createZeroRuntimeServiceKey } from '../runtime/zero-app-runtime';
 import type { ReceiptProjection } from './read-evidence';
@@ -52,7 +53,7 @@ export interface MessagingDirectory {
   inboxStaffRecipient?(scope: ServiceDataScope, userId: string, inboxId: string): boolean;
   inboxRecipient?(scope: ServiceDataScope, userId: string, inboxId: string): boolean;
 }
-export interface MessagingDependencies { readonly runtime: MessagingRuntime; readonly config: ResolvedMessagingConfig; readonly directory: MessagingDirectory; readonly attachments: MessagingAttachmentService; readonly logging?: LoggingRuntime; readonly jobs?: { wake(scope: ServiceDataScope): void }; readonly groups?: { ensure(scope: ServiceDataScope): Promise<void> }; readonly getEphemeral?: () => import('../sync/ephemeral-channel').EphemeralChannel | null; readonly relationships?: MessagingRelationshipReader;
+export interface MessagingDependencies { readonly runtime: MessagingRuntime; readonly config: ResolvedMessagingConfig; readonly directory: MessagingDirectory; readonly attachments: MessagingAttachmentService; readonly logging?: LoggingRuntime; readonly jobs?: Pick<MessagingJobs, 'wake'> & Partial<Pick<MessagingJobs, 'reconcileNotificationReads'>>; readonly groups?: { ensure(scope: ServiceDataScope): Promise<void> }; readonly getEphemeral?: () => import('../sync/ephemeral-channel').EphemeralChannel | null; readonly relationships?: MessagingRelationshipReader;
   /** Optional Guardian composition, evaluated only after ordinary messaging identity admission. */
   readonly privateAvatar?: (auth: AuthContext, subjectId: string) => UserAvatarPresentation | null }
 export const ZERO_MESSAGING = createZeroRuntimeServiceKey<MessagingService>('Managed messaging service');
@@ -227,7 +228,17 @@ export class MessagingService {
       peer([messagingId(userId)]);
       return write<T>('messaging.contact', { action, userId: messagingId(userId), ...(expectedRevision === undefined ? {} : { expectedRevision: messagingInteger(expectedRevision) }) }, options, action === 'request' || action === 'block' ? [userId] : [], () => peer([userId]));
     };
+    const jobs = this.deps.jobs;
+    const reconcile = jobs?.reconcileNotificationReads?.bind(jobs);
     const api: MessagingServerApi = {
+      ...(recordReads && this.deps.config.notifications && this.deps.config.markReadOnCursor && reconcile ? {
+        reconcileNotificationReads: async (ids: readonly string[], options?: { readonly signal?: AbortSignal }) => {
+          const captured = actor(true), check = final(captured, true);
+          const signal = options === undefined ? undefined : messagingRecord(options, ['signal']).signal;
+          if (signal !== undefined && !(signal instanceof AbortSignal)) messagingFail('MESSAGING_INPUT_INVALID', 422);
+          await reconcile(scope, captured, ids, check, signal);
+        },
+      } : {}),
       assistants: {
         list: options => audit('assistants', null, async () => {
           const captured = actor(), check = final(captured); check(); options?.signal?.throwIfAborted();
@@ -346,7 +357,10 @@ export class MessagingService {
         addParticipant: (id, revision, userId, opts) => changeConversation(id, revision, 'add', messagingId(userId), opts),
         transferOwnership: (id, revision, userId, opts) => changeConversation(id, revision, 'transfer', messagingId(userId), opts),
         removeParticipant: async (id, revision, participantId, opts) => { await write('messaging.conversation.change', { id: messagingId(id), expectedRevision: messagingInteger(revision), action: 'remove', value: messagingId(participantId) }, opts); return { removed: true }; },
-        markRead: (id, throughSequence, opts) => afterCommit(write<{ throughSequence: number }>('messaging.conversation.read', { id: messagingId(id), throughSequence: messagingInteger(throughSequence, 0) }, opts), async accepted => {
+        markRead: (id, throughSequence, opts) => afterCommit(write<{ throughSequence: number }>('messaging.conversation.read', {
+          id: messagingId(id), throughSequence: messagingInteger(throughSequence, 0),
+          ...(this.deps.config.notifications && this.deps.config.markReadOnCursor ? { markReadOnCursor: true } : {}),
+        }, opts), async accepted => {
           const current = await conversation(id, opts.signal); return { throughSequence: accepted.throughSequence, unreadCount: current.unreadCount };
         }),
         readSharing: (id, opts) => audit('read.sharing', messagingId(id), () => readSharing(id, opts?.signal)),

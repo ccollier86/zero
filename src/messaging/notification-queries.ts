@@ -26,7 +26,7 @@ export function withinMentionReadGrace(createdAt: number): boolean {
 }
 
 /** The old array remains valid as-is, including for receipt replay after upgrading a populated app. */
-function notificationAudience(audience: MessagingNotificationAudience | null) {
+export function notificationAudience(audience: MessagingNotificationAudience | null) {
   const stored: unknown = audience ? JSON.parse(audience.recipients_json) : [];
   const peer = Array.isArray(stored) ? null : messagingRecord(stored, ['version', 'senderId', 'recipients']);
   if (peer && peer.version !== 2) messagingFail('MESSAGING_JOB_CONFLICT');

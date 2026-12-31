@@ -19,7 +19,8 @@ export interface MessagingSubscription {
   readonly retainedMessages?: ReadonlySet<string>;
 }
 type Before = { conversation: ConversationRow | null; recipients: string[]; staff: string[]; privateNote: boolean; actorId: string | null; peerId: string | null; queueKey: string; changedGroupMessageId?: string };
-const NO_PUBLIC_CHANGE = new Set(['messaging.owner.bind', 'messaging.attachment.allocate', 'messaging.attachment.accept', 'messaging.attachment.retire', 'messaging.job.dispatch', 'messaging.notification.complete', 'messaging.notification.redispatch']);
+const NO_PUBLIC_CHANGE = new Set(['messaging.owner.bind', 'messaging.attachment.allocate', 'messaging.attachment.accept', 'messaging.attachment.retire', 'messaging.job.dispatch', 'messaging.notification.complete', 'messaging.notification.redispatch',
+  'messaging.notification.read-complete', 'messaging.notification.read-recover']);
 
 /** The parent strips this envelope before returning the ordinary public command result. Exact transport replay is not a new change. */
 export function withMessagingCommitHints(commands: DatabaseWriteCommandRegistry): DatabaseWriteCommandRegistry {

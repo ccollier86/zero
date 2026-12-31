@@ -23,6 +23,20 @@ reviewed_against:
 
 [Guides index](./index.md) · [Documentation index](../index.md)
 
+## Messaging source changes after 2.21.0
+
+Verify the exact server and worker source together before opting in.
+[Required direct receipts](../backend/messaging/configuration.md#direct-read-times)
+leave existing preference values intact. [Cursor-based notification reads](../backend/messaging/notifications.md#acknowledge-covered-alerts)
+default off and require native notifications and Torrent. Messaging realm
+018 adds a private pending-work table and queue index on open, including
+when the switch is off. Rehearse against a populated copy and keep a coherent
+backup before rollout. Update all messaging owners and actors together.
+For a policy rollback disable the optional settings on the current build.
+Do not downgrade a migrated realm with an older worker or discard live files.
+Independent native clients need their own SDK revision to decode inline
+read times. Older clients can use the existing detail endpoint.
+
 ## 2.21.0 incremental storage and Bun tooling
 
 This update requires no schema migration. The development

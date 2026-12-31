@@ -14,6 +14,8 @@ import { MESSAGING_ATTACHMENT_TABLES } from './attachment-model';
 import { allocateMessagingAttachment, acceptMessagingAttachment, retireMessagingAttachment } from './attachment-commands';
 import { readMessagingAttachment, pendingMessagingAttachments } from './attachment-queries';
 import { withMessagingCommitHints } from './commit-hints';
+import { MESSAGING_NOTIFICATION_READ_TABLES, MESSAGING_NOTIFICATION_READ_MIGRATION,
+  eligibleMessagingNoticeReads, finishMessagingNoticeReads, pendingMessagingNoticeReads } from './notification-reads';
 import { MESSAGING_JOB_TABLES } from './job-model';
 import { claimMessagingJob, beginMessagingJobCall, receiveMessagingJobResult, publishMessagingJobResult, reviewMessagingJob, bindMessagingJobDispatch, handoffMessagingJob } from './job-commands';
 import { pendingMessagingJobs, readMessagingJobContext } from './job-queries';
@@ -22,7 +24,7 @@ import { listMessagingReviews, readMessagingReview } from './review-queries';
 import { resolveMessagingReview } from './review-commands';
 import { MESSAGING_NOTIFICATION_TABLES } from './notification-model';
 import { readMessagingNotification } from './notification-queries';
-import { completeMessagingNotification, redispatchMessagingNotification } from './notification-commands';
+import { completeMessagingNotification, recoverMessagingNoticeRead, redispatchMessagingNotification } from './notification-commands';
 import { openMessagingAssistant } from './assistant-commands';
 import { reconcileMessagingGroup } from './group-commands';
 import { MESSAGING_READ_SHARING_TABLES, MESSAGING_READ_SHARING_MIGRATION } from './read-sharing-model';
@@ -40,7 +42,7 @@ function query(handler: (context: Parameters<DatabaseReadQueryHandler>[0], input
   };
 }
 export const messagingRealm = defineDatabaseRealm({
-  name: 'zero-messaging', version: '17', tables: { ...MESSAGING_TABLES, ...MESSAGING_READ_SHARING_TABLES, ...MESSAGING_ATTACHMENT_TABLES, ...MESSAGING_JOB_TABLES, ...MESSAGING_REVIEW_TABLES, ...MESSAGING_NOTIFICATION_TABLES,
+  name: 'zero-messaging', version: '18', tables: { ...MESSAGING_TABLES, ...MESSAGING_NOTIFICATION_READ_TABLES, ...MESSAGING_READ_SHARING_TABLES, ...MESSAGING_ATTACHMENT_TABLES, ...MESSAGING_JOB_TABLES, ...MESSAGING_REVIEW_TABLES, ...MESSAGING_NOTIFICATION_TABLES,
     messaging_members: { ...MESSAGING_TABLES.messaging_members!, relationship_epoch: 'TEXT', history_generation: 'INTEGER NOT NULL DEFAULT 0', has_voluntary_history: 'INTEGER NOT NULL DEFAULT 0' },
     messaging_messages: { ...MESSAGING_TABLES.messaging_messages!, edit_conversation_revision: 'INTEGER NOT NULL DEFAULT 0', mentions_json: 'TEXT' },
     messaging_history_periods: { id: 'TEXT PRIMARY KEY', scope_id: 'TEXT NOT NULL', participant_id: 'TEXT NOT NULL', member_id: 'TEXT NOT NULL', conversation_id: 'TEXT NOT NULL',
@@ -172,7 +174,7 @@ export const messagingRealm = defineDatabaseRealm({
           WHERE visibility='conversation' AND deleted=0 AND ${filter}`);
       }
     }
-  } }],
+  } }, MESSAGING_NOTIFICATION_READ_MIGRATION],
   commands: withMessagingCommitHints(withMessagingVisitorGuards({
     'messaging.visitor.create': createMessagingVisitor, 'messaging.visitor.revoke': revokeMessagingVisitor,
     'messaging.owner.bind': (context, input) => messagingCommand(context, () => {
@@ -194,10 +196,13 @@ export const messagingRealm = defineDatabaseRealm({
     'messaging.job.publish': publishMessagingJobResult, 'messaging.job.review': reviewMessagingJob, 'messaging.job.dispatch': bindMessagingJobDispatch,
     'messaging.job.handoff': handoffMessagingJob,
     'messaging.review.resolve': resolveMessagingReview,
+    'messaging.notification.read-complete': finishMessagingNoticeReads, 'messaging.notification.read-recover': recoverMessagingNoticeRead,
     'messaging.notification.complete': completeMessagingNotification, 'messaging.notification.redispatch': redispatchMessagingNotification,
   })),
   // Session resolution is a closed server transport query, never general Sync.
-  queries: { 'messaging.visitor.session': query(readMessagingVisitor), 'messaging.assistant.route': query(readMessagingAssistantRoute),
+  queries: { 'messaging.notification.read-pending': query(pendingMessagingNoticeReads),
+    'messaging.notification.read-eligible': query(eligibleMessagingNoticeReads),
+    'messaging.visitor.session': query(readMessagingVisitor), 'messaging.assistant.route': query(readMessagingAssistantRoute),
     'messaging.group.match': query(readMatchingGroup),
     'messaging.direct.match': query(readMatchingDirect),
     'messaging.history.periods': query(listMessagingHistoryPeriods), 'messaging.history.messages': query(listMessagingHistoryMessages),

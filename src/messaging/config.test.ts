@@ -121,3 +121,13 @@ test('direct receipt policy defaults to mutual and requires an exact explicit in
     expect(() => resolve({ directReadReceipts })).toThrow();
   }
 });
+
+test('native notification acknowledgement is independent of the direct receipt policy and opt-in only', () => {
+  const resolve = (notifications: unknown) => resolveMessagingConfig({ notifications } as never, '/synthetic', resolveAuthBehaviorConfig());
+  for (const setting of [undefined, false, true, {}, { markReadOnCursor: false }]) {
+    const config = resolve(setting);
+    expect(config && config.markReadOnCursor === true).toBe(false);
+  }
+  expect(resolve({ markReadOnCursor: true })).toMatchObject({ notifications: true, directReadReceipts: 'mutual', markReadOnCursor: true });
+  for (const markReadOnCursor of [null, 'false', 1, [], {}]) expect(() => resolve({ markReadOnCursor })).toThrow();
+});

@@ -47,7 +47,12 @@ export interface MessagingConfig {
   groups?: Readonly<Record<string, MessagingGroupConfig>>;
   /** Trusted application admission for private direct chats and managed groups. */
   relationships?: MessagingRelationshipPolicy;
-  notifications?: boolean | { path?: string; onAccepted?: MessagingNoticeAccepted };
+  notifications?: boolean | {
+    path?: string;
+    onAccepted?: MessagingNoticeAccepted;
+    /** Acknowledge this recipient's matching native alerts on actual cursor advances. */
+    markReadOnCursor?: boolean;
+  };
   /** Maximum parallel I/O activities by default, not one global serialized AI queue. */
   jobs?: { concurrency?: number | 'max' };
 }
@@ -67,6 +72,7 @@ export interface ResolvedMessagingConfig {
   readonly relationships?: MessagingRelationshipPolicy;
   readonly notifications: boolean; readonly notificationPath: string; readonly jobConcurrency: number;
   readonly onNoticeAccepted?: MessagingNoticeAccepted;
+  readonly markReadOnCursor?: boolean;
 }
 /** Explicit auth:false never becomes an unauthenticated messaging service. */
 export function resolveMessagingConfig(input: boolean | MessagingConfig | undefined, projectRoot: string, auth: NormalizedAuthBehaviorConfig | null): ResolvedMessagingConfig | false {
@@ -100,7 +106,10 @@ export function resolveMessagingConfig(input: boolean | MessagingConfig | undefi
   if (Object.keys(supportEntries).length + inboxIds.length > 32 || inboxIds.some(id => Object.hasOwn(supportEntries, id))) throw new Error('[messaging] Support entries and inboxes require unique names and at most 32 combined destinations.');
   const defaultSupportInbox = support === false || support.defaultInbox === undefined ? inboxIds.length === 1 ? inboxIds[0]! : null : messagingText(support.defaultInbox, 64);
   if (defaultSupportInbox !== null && !Object.hasOwn(supportInboxes, defaultSupportInbox)) throw new Error('[messaging] The default support inbox is not configured.');
-  const notice = r.notifications === undefined || r.notifications === false ? false : r.notifications === true ? {} : messagingRecord(r.notifications, ['path', 'onAccepted']);
+  const notice = r.notifications === undefined || r.notifications === false ? false : r.notifications === true ? {} : messagingRecord(r.notifications, ['path', 'onAccepted', 'markReadOnCursor']);
+  if (notice && notice.markReadOnCursor !== undefined && typeof notice.markReadOnCursor !== 'boolean') {
+    throw new TypeError('[messaging] markReadOnCursor must be boolean.');
+  }
   const onNoticeAccepted = notice === false ? undefined : notice.onAccepted;
   if (onNoticeAccepted !== undefined && typeof onNoticeAccepted !== 'function') throw new Error('[messaging] Notification acceptance hooks must be functions.');
   const notificationPath = messagingNotificationPath(notice === false ? '/messages' : notice.path ?? '/messages');
@@ -115,6 +124,7 @@ export function resolveMessagingConfig(input: boolean | MessagingConfig | undefi
     ...assistantConfiguration, supportEntries, supportInboxes, defaultSupportInbox, groups,
     ...(typeof r.relationships === 'function' ? { relationships: r.relationships as MessagingRelationshipPolicy } : {}),
     notifications: notice !== false, notificationPath, jobConcurrency,
+    ...(notice && notice.markReadOnCursor === true ? { markReadOnCursor: true } : {}),
     ...(typeof onNoticeAccepted === 'function' ? { onNoticeAccepted: onNoticeAccepted as MessagingNoticeAccepted } : {}) });
 }
 function packagedMessagingActor(projectRoot: string): string {

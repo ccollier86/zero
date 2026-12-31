@@ -13,6 +13,7 @@ delete tables.messaging_messages!.mentions_json;
 delete tables.messaging_history_periods;
 delete tables.messaging_read_sharing;
 delete tables.messaging_read_events;
+delete tables.messaging_notification_reads;
 export const prePortalMessagingRealm = defineDatabaseRealm({
   name: messagingRealm.name, version: '9', tables,
   migrations: messagingRealm.migrations.filter(value => value.version <= '009'),
