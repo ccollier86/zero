@@ -8,13 +8,13 @@ visibility: internal
 system: fabric
 feature: placement
 maturity: supported
-applies_to: ["2.20.3 base, unreleased Fabric WAL preset"]
+applies_to: ["2.21.0"]
 modes: [single, multiple, shared-row, tenant-database, file, hot]
 reviewed_against:
   package: "@zero/framework"
   version: "2.20.3"
-  commit: "0a75e381c7e980ece0d8135995faae6ca4bf6a55"
-  snapshot: dirty
+  commit: "8ca40dead3b80d7bf8e8d6ebf9a1e7d4ce085643"
+  snapshot: clean
   date: "2026-12-31"
   evidence_level: source-observed
 ---
@@ -46,7 +46,7 @@ selectors and invalid results fail closed.
 
 ## Incremental writes with a warm cache
 
-**Unreleased source option.** Verify the installed `@zero/framework/server`
+**Added in 2.21.0.** Verify the installed `@zero/framework/server`
 export before using this helper. Existing settings are unchanged. For a first
 comparison on 2.20.3, use `placement: 'file'` and `sqlite: { synchronous: 'FULL' }`
 with the existing reader setting.

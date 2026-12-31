@@ -8,13 +8,13 @@ visibility: internal
 system: fabric
 feature: configuration
 maturity: supported
-applies_to: ["2.20.3 base, unreleased Fabric WAL preset"]
+applies_to: ["2.21.0"]
 modes: [single, multiple, shared-row, tenant-database, file, hot]
 reviewed_against:
   package: "@zero/framework"
   version: "2.20.3"
-  commit: "0a75e381c7e980ece0d8135995faae6ca4bf6a55"
-  snapshot: dirty
+  commit: "8ca40dead3b80d7bf8e8d6ebf9a1e7d4ce085643"
+  snapshot: clean
   date: "2026-12-31"
   evidence_level: source-observed
 ---
@@ -92,8 +92,8 @@ valid actor configuration.
 | cacheSize | -262144 | safe integer; SQLite positive pages/negative KiB semantics |
 | mmapSize | 1073741824 | non-negative safe integer |
 | walAutocheckpoint | 1000 | positive safe integer |
-| adaptiveCheckpoint (unreleased) | false | boolean, schedules optional PASSIVE work on file writers |
-| walWorkingSetBytes (unreleased) | omitted | positive safe integer up to 1 GiB, file only, no selector, FULL, mmapSize omitted or zero |
+| adaptiveCheckpoint (2.21.0) | false | boolean, schedules optional PASSIVE work on file writers |
+| walWorkingSetBytes (2.21.0) | omitted | positive safe integer up to 1 GiB, file only, no selector, FULL, mmapSize omitted or zero |
 | pageSize | 4096 | positive safe integer; actual SQLite opening remains authoritative |
 | synchronous | NORMAL | OFF/NORMAL/FULL/EXTRA |
 | tempStore | MEMORY | DEFAULT/FILE/MEMORY |

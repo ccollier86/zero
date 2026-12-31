@@ -8,14 +8,14 @@ visibility: internal
 system: storage
 feature: blobs
 maturity: supported
-applies_to: ["2.1.1 source; new documentation under review"]
+applies_to: ["2.21.0"]
 modes: [single, multi, application, organization, personal, shared-cas]
 reviewed_against:
   package: "@zero/framework"
-  version: "2.1.1"
-  commit: "a3a5f726768dac890f241a3899c0a1acb66265d9"
+  version: "2.20.3"
+  commit: "8ca40dead3b80d7bf8e8d6ebf9a1e7d4ce085643"
   snapshot: clean
-  date: "2026-10-05"
+  date: "2026-12-31"
   evidence_level: source-observed
 ---
 
@@ -63,7 +63,7 @@ Cleanup/reconciliation uses bounded batches, cursors, retryable jobs and
 maintenance wakeups. Operational success means actual metadata/publication
 outcomes, not a fire-and-forget Promise.
 
-The incremental I/O source branch paces automatic local retries for retained
+Zero 2.21.0 paces automatic local retries for retained
 zero-reference rows. Under load each pass shrinks from 32 attempts with four
 slots to eight with two, or two with one when pressure is critical. The cursor
 advances through each selected page. If cleanup passes overlap, they recheck

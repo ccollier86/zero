@@ -17,6 +17,8 @@ publication, search, and production agent bundles.
 
 ## Available Material
 
+- [Incremental storage](./fabric-incremental-io.md) records the Fabric, KV and file storage changes tested for 2.21.0.
+- [Conversation list and shared items](./chat-inbox.md) records the inbox acceptance checks for 2.17.0.
 - [Floating chat and conversation settings](./floating-chat.md) covers
   the launcher, minimized chats, optional Messages page, shared settings
   layout and acceptance checks proposed after Zero 2.17.0.

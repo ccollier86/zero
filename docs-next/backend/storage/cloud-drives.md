@@ -8,14 +8,14 @@ visibility: internal
 system: storage
 feature: cloud-drives
 maturity: experimental
-applies_to: ["2.19.0"]
+applies_to: ["2.21.0"]
 modes: [single, multi, application, organization, shared-cas]
 reviewed_against:
   package: "@zero/framework"
-  version: "2.19.0"
-  commit: "c4aae225180f6736821dd0885bbcc84595f30e56"
-  snapshot: dirty
-  date: "2026-12-18"
+  version: "2.20.3"
+  commit: "8ca40dead3b80d7bf8e8d6ebf9a1e7d4ce085643"
+  snapshot: clean
+  date: "2026-12-31"
   evidence_level: source-observed
 ---
 
@@ -101,7 +101,7 @@ independent of file placement.
 
 ## Tune multipart uploads
 
-This option is available in the incremental I/O source branch. Verify that
+Zero 2.21.0 adds multipart concurrency. Verify that
 your installed package exposes `storage.cloud.multipart` before enabling it.
 With no change to configuration, uploads still send one part at a time.
 An upgrade requires no data migration for this setting.

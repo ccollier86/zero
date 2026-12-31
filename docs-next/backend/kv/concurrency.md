@@ -8,13 +8,13 @@ visibility: internal
 system: kv
 feature: atomicity-and-ordering
 maturity: supported
-applies_to: ["Source changes on top of 2.20.3, verify installed archive before use"]
+applies_to: ["2.21.0"]
 modes: [managed-server, standalone-server]
 reviewed_against:
   package: "@zero/framework"
   version: "2.20.3"
-  commit: "0a75e381c7e980ece0d8135995faae6ca4bf6a55"
-  snapshot: dirty
+  commit: "8ca40dead3b80d7bf8e8d6ebf9a1e7d4ce085643"
+  snapshot: clean
   date: "2026-12-31"
   evidence_level: source-observed
 ---

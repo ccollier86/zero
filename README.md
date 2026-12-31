@@ -391,7 +391,7 @@ backend app code, or grows source files past the responsibility threshold.
 ## Current Package State
 
 Zero is Bun-first and exports TypeScript source through the package export
-map. This branch pins Bun 1.5.0 for development and new scaffolds. Existing
+map. Zero 2.21.0 pins Bun 1.5.0 for development and new scaffolds. Existing
 apps, CI and Docker can continue using Bun 1.4.4 or newer.
 Bun 1.3.14 has a native crash when clients cancel asynchronous HTTP streams;
 the [upstream repair](https://github.com/oven-sh/bun/pull/32120) is included in

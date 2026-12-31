@@ -1,6 +1,6 @@
 ---
 id: zero.guides.chat-alerts
-type: guide
+type: how-to
 audience: [developer, agent, operator]
 owner: messaging
 status: verified
@@ -12,6 +12,8 @@ applies_to: ["2.16.0", "2.16.1", "2.17.0", "2.18.0"]
 ---
 
 # Enable presence, mentions and chat alerts
+
+[Guides](./index.md)
 
 [Upgrade guide](./upgrade.md) · [Chat workspace](../frontend/messaging/workspace.md) · [Sound policy](../frontend/notifications/sounds.md)
 

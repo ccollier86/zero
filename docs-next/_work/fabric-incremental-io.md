@@ -1,4 +1,15 @@
+---
+id: zero.work.fabric-incremental-io
+type: inventory
+status: draft
+owner: fabric
+audience: [developer, agent]
+visibility: internal
+---
+
 # PT-ZERO-PERF-1231 · Incremental storage and pressure control
+
+[Working evidence](./index.md)
 
 Base 0a75e381. Source work only. No change to a consumer or its selected placement.
 The target is less work per mutation under the same acknowledgement, recovery,
@@ -233,3 +244,17 @@ persistence (47), storage (253), databases (738), configuration and scaffold
 Linux check abandoned 256 journal scans immediately after the first record
 on each runtime. The file descriptor count stayed at six in both processes.
 The live deployment and physical durability limits above still apply.
+
+## 2.21.0 release scope
+
+The owner approved focused verification for this source and local updater
+release on 2026-12-31. The separate private Chrome SDK fixture was unavailable.
+The two complete repository sweeps and private preview checks are outside
+this exception's verification evidence. The exception applies only to 2.21.0.
+
+Check the committed package from a clean checkout. Include TypeScript, package
+exports and installation, storage and migration suites, Fabric actor tests,
+dependency regressions, the build and audit, plus a real disposable app update
+from 2.20.3. Verify the installed digest and public WAL preset using a real
+two-tenant gateway before handing off. A successful local check establishes
+neither host-specific throughput nor production power-loss recovery.

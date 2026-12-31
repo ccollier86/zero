@@ -2,6 +2,14 @@
 
 All notable Zero Platform changes are tracked here.
 
+## 2.21.0 - 2026-12-31
+
+- Add [createFabricWalConfig](docs-next/backend/fabric/placement.md#incremental-writes-with-a-warm-cache) for incremental file writes with FULL synchronization, optional snapshot readers and pressure-aware checkpoint scheduling. Existing HOT placement still saves the whole image on each on-write commit. Registered HOT reads avoid a full image copy.
+- Bound [pending KV mutations](docs-next/backend/kv/concurrency.md#pressure-and-admission), share strict syncs across ready writes and retire journal records covered by a durable checkpoint. Handle `KV_OVERLOADED` and keep the checkpoint and journal together for backups and rollback.
+- Pace local storage cleanup and allow [bounded multipart transfers](docs-next/backend/storage/cloud-drives.md#tune-multipart-uploads) on S3 and R2. Transfers remain serial by default.
+- Update DOMPurify, parse5, Vite and the locked es-toolkit and semver versions to address six dependency audit findings.
+- Pin Bun 1.5.0 for development and new apps. Existing apps still support Bun 1.4.4. No schema migration is required. [Upgrade and transition instructions](docs-next/guides/upgrade.md#2210-incremental-storage-and-bun-tooling) cover draining owners, rebuilding actors and verifying recovery.
+
 ## 2.20.3 - 2026-12-21
 
 - Fix an intermittent [Google and GitHub sign-in](docs-next/backend/guardian/social-login.md) failure when required Sync rejects the initial signed-out connection. The browser finishes the provider return once and shows the specific cancellation message if the user cancelled. Rebuild browser assets after updating. No new migration.

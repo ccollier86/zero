@@ -1,4 +1,15 @@
+---
+id: zero.work.chat-inbox
+type: inventory
+status: draft
+owner: messaging
+audience: [developer, agent]
+visibility: internal
+---
+
 # Conversation list and shared items
+
+[Working evidence](./index.md)
 
 The native Zero workspace serves both narrow and wide layouts. A person should be able to find someone, open the right private chat, and retrieve something shared without leaving Messages. Keep the existing Guardian scope, notification policy, private attachment storage, and single AppProvider.
 

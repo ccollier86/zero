@@ -1,4 +1,15 @@
+---
+id: zero.frontend.runtime.time-zone
+type: how-to
+status: draft
+owner: frontend-runtime
+audience: [developer, agent]
+visibility: internal
+---
+
 # Viewer time zones
+
+[Frontend runtime](./index.md)
 
 Available in `@zero/framework` 2.20.2. A viewer's time zone determines how Zero displays an instant, interprets a wall-clock entry and evaluates notification quiet hours. Guardian stores the preference on the user's private profile across workspaces. Application code that handles custom dates can use the same public APIs.
 

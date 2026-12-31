@@ -8,7 +8,7 @@ visibility: internal
 system: cross-system
 feature: upgrade
 maturity: supported
-applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1", "2.17.0", "2.18.0", "2.19.0", "2.20.0", "2.20.1", "2.20.2", "2.20.3"]
+applies_to: ["2.6.0", "2.7.0", "2.8.0", "2.9.0", "2.10.0", "2.10.1", "2.14.0", "2.14.1", "2.15.0", "2.15.1", "2.15.2", "2.16.0", "2.16.1", "2.17.0", "2.18.0", "2.19.0", "2.20.0", "2.20.1", "2.20.2", "2.20.3", "2.21.0"]
 modes: [single, multi, simple-RBAC, advanced-RBAC, single-topology, Fabric]
 reviewed_against:
   package: "@zero/framework"
@@ -23,9 +23,9 @@ reviewed_against:
 
 [Guides index](./index.md) · [Documentation index](../index.md)
 
-## Incremental storage and Bun tooling on the feature branch
+## 2.21.0 incremental storage and Bun tooling
 
-These changes are unreleased. They require no schema migration. The development
+This update requires no schema migration. The development
 and new-app toolchain pin is Bun 1.5.0. Existing apps retain the Bun 1.4.4
 minimum. Rebuild compiled executables to change the embedded runtime.
 

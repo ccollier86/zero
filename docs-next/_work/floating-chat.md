@@ -1,6 +1,6 @@
 ---
 id: zero.work.floating-chat
-type: plan
+type: inventory
 status: draft
 owner: messaging
 audience: [developer, agent]
@@ -8,6 +8,8 @@ visibility: internal
 ---
 
 # Answer messages without leaving the current task
+
+[Working evidence](./index.md)
 
 **Zero 2.18.0 implementation record.** A signed-in person working elsewhere
 in an app can open Messages, answer a chat and return to the same field or

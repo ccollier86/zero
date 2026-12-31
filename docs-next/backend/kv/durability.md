@@ -8,13 +8,13 @@ visibility: internal
 system: kv
 feature: journal-checkpoint-recovery
 maturity: supported
-applies_to: ["Source changes on top of 2.20.3, verify installed archive before use"]
+applies_to: ["2.21.0"]
 modes: [managed-server, standalone-server]
 reviewed_against:
   package: "@zero/framework"
   version: "2.20.3"
-  commit: "0a75e381c7e980ece0d8135995faae6ca4bf6a55"
-  snapshot: dirty
+  commit: "8ca40dead3b80d7bf8e8d6ebf9a1e7d4ce085643"
+  snapshot: clean
   date: "2026-12-31"
   evidence_level: source-observed
 ---
@@ -37,7 +37,7 @@ Graceful flush/stop improves final persistence; it does not retroactively make
 everysec acknowledgment equal to always under sudden power failure.
 Filesystem/runtime guarantees still govern physical durability.
 
-## Grouped append in this source revision
+## Grouped append in 2.21.0
 
 The default service can write up to 64 ready records together, splitting
 encoded groups at 256 KiB. A larger individual value travels alone. No
@@ -105,12 +105,14 @@ to hand-edit journals or combine independent instances.
 
 ## Upgrade and rollback
 
-These changes are in source after the 2.20.3 baseline. The file names,
-format versions, durability defaults and sequence rules are unchanged.
+Zero 2.21.0 retains the existing file names,
+format versions, durability defaults and sequence rules.
 Stop the one owner, back up the directory as a unit and test upgrades on an
 isolated copy. A 2.20.3 reader can restore the current checkpoint with an
-empty journal or a newer suffix. Preserve the pair on rollback. Restoring
-only an older checkpoint could silently discard acknowledged mutations.
+empty journal or a newer suffix. Preserve the pair on rollback. A fresh process can mistake a missing
+checkpoint and an empty journal for an unused store. A missing journal
+suffix can also silently discard acknowledged mutations. Verify the complete
+backup before reopening either version.
 
 A service journal contains recovery data. Never depend on `readRecords()`
 as an audit history. Use a standalone `KvFileJournal` when its explicit

@@ -8,14 +8,14 @@ visibility: internal
 system: fabric
 feature: concurrency
 maturity: supported
-applies_to: ["2.6.0 source; identify the installed archive by commit/hash"]
+applies_to: ["2.21.0"]
 modes: [single, multiple, shared-row, tenant-database, file, hot]
 reviewed_against:
   package: "@zero/framework"
-  version: "2.6.0"
-  commit: "b2a65aee5f103826afd484f77471a28d41fe4a86"
-  snapshot: dirty
-  date: "2026-10-19"
+  version: "2.20.3"
+  commit: "8ca40dead3b80d7bf8e8d6ebf9a1e7d4ce085643"
+  snapshot: clean
+  date: "2026-12-31"
   evidence_level: source-observed
 ---
 
@@ -50,7 +50,7 @@ Hot placement owns a RAM-active image and durability policy. Do not treat a
 file WAL reader as a second connection to another process's private RAM image;
 placement-specific routing remains managed by Fabric.
 
-In the unreleased Fabric changes, a bound actor's hot `query()` executes on the
+In Zero 2.21.0, a bound actor's hot `query()` executes on the
 already verified writer handle inside the same sequence snapshot. The
 `query_only` guard stays enabled until all statement capabilities are sealed.
 This eliminates a whole-database copy per registered read. It preserves the
