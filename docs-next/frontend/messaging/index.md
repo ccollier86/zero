@@ -83,8 +83,9 @@ are the headless assembly/lifecycle API; see their [full manual](./workspace.md)
 An attachment references Zero Storage's drive/path/checksum, never raw bytes,
 credentials or a permanent download URL. These types do not grant access.
 `MessageBubble.formatTime` accepts the application's shared locale/time-zone
-formatter. The fallback is UTC HH:mm so server/browser hydration never depends
-on their independently configured local clocks or locales.
+formatter. The default server and first browser render use a stable UTC
+label such as `13:05 UTC`. A configured viewer zone or an explicit
+`TimeZoneProvider` override also applies to standalone bubbles.
 
 ## Guardian Presence And Avatar Shape
 

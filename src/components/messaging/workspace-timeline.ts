@@ -33,7 +33,7 @@ const GROUP_WINDOW_MS = 5 * 60_000;
 const MAX_GROUP_SIZE = 4;
 
 /** Give SSR and the browser's first render identical text independent of locale and clock. */
-function utcTimestamp(date: Date): Timestamp {
+export function utcTimestamp(date: Date): Timestamp {
   const [day, time] = date.toISOString().split('T') as [string, string];
   return { key: day, day, time: time.slice(0, 5) + ' UTC', sent: day + ' ' + time.slice(0, 8) + ' UTC' };
 }

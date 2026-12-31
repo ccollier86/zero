@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { TimeZoneProvider } from '../../frontend/client/user-time-zone';
 import { ClientProvider } from '../../frontend/client/client-context';
 import type { NativeMessagingAttachmentDisplay, MessagingMessageDisplay } from '../../messaging/presentation';
 import type { Client } from '../../frontend/client/sdk';
@@ -113,6 +114,11 @@ test('messaging preserves explicit dot/badge variants and carries avatar shape t
 });
 test('message time defaults to hydration-stable UTC and accepts an explicit application formatter', () => {
   const message = { id: 'm', author: { id: 'u', label: 'User', kind: 'user' as const }, text: 'Hello', createdAt: Date.UTC(2026, 9, 24, 13, 5) };
-  expect(renderToStaticMarkup(createElement(MessageBubble, { message }))).toContain('13:05 UTC');
+  const rendered = renderToStaticMarkup(createElement(MessageBubble, { message }));
+  expect(rendered).toContain('13:05 UTC');
+  expect(rendered).toContain('title="2026-10-24 13:05:00 UTC"');
+  const timeZone = 'America/Los_Angeles';
+  const local = renderToStaticMarkup(createElement(TimeZoneProvider, { timeZone, children: createElement(MessageBubble, { message }) }));
+  expect(local).toContain(new Date(message.createdAt).toLocaleTimeString(undefined, { timeZone, timeStyle: 'short' }));
   expect(renderToStaticMarkup(createElement(MessageBubble, { message, formatTime: () => 'Application time' }))).toContain('Application time');
 });

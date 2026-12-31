@@ -14,7 +14,7 @@ import { MessagingAvatar } from './messaging-avatar';
 import { Popover, PopoverContent, PopoverTrigger } from '../popover';
 import { useMessageHold } from './use-message-hold';
 import { useChatPopover } from './use-chat-popover';
-import type { WorkspaceTimelineEntry } from './workspace-timeline';
+import { utcTimestamp, type WorkspaceTimelineEntry } from './workspace-timeline';
 import { cn } from '../../lib/utils';
 import type { MessagingMention } from '../../messaging/contracts';
 import { MAX_MESSAGING_MENTIONS, validMentionRange } from '../../messaging/mention-boundaries';
@@ -68,8 +68,9 @@ function MessageBubbleDisplay<Attachment extends MessagingAttachmentDisplay>({ m
   const hold = useMessageHold(() => setDetails(true), !!timeline && validDate);
   const delivery = (own || incomingReceipt) && message.delivery && <MessageDeliveryIndicator state={message.delivery} readByYou={!own} />;
   const author = <span>{own ? 'You' : message.author.label}{message.author.kind === 'assistant' && <span className="zero-messaging-assistant-tag">AI</span>}</span>;
-  const timestamp = validDate && <time dateTime={date.toISOString()} title={timeline?.sent ?? date.toLocaleString(undefined, { timeZone, dateStyle: 'full', timeStyle: 'long' })}>
-    {formatTime ? formatTime(message.createdAt) : timeline?.time ?? date.toLocaleTimeString(undefined, { timeZone, timeStyle: 'short' })}
+  const displayTime = timeline ?? (validDate && timeZone === 'UTC' ? utcTimestamp(date) : undefined);
+  const timestamp = validDate && <time dateTime={date.toISOString()} title={displayTime?.sent ?? date.toLocaleString(undefined, { timeZone, dateStyle: 'full', timeStyle: 'long' })}>
+    {formatTime ? formatTime(message.createdAt) : displayTime?.time ?? date.toLocaleTimeString(undefined, { timeZone, timeStyle: 'short' })}
   </time>;
   return <article data-slot="message-bubble" data-message-id={message.id} data-message-sequence={sequence} data-own={own || undefined} className={cn('zero-messaging-message', className)} aria-label={`Message from ${message.author.label}`}>
     {!own && !timeline?.continuation && <MessagingAvatar participant={message.author} actions={avatarActions} className="zero-messaging-message-avatar" />}
